@@ -219,6 +219,28 @@
     head, down to three sweeps, and from one pixel a frame on the stretch under
     the head is the image itself.
 
+    Plots (p): under the whereogram, on its horizontal axis -- the same stretch
+    of the file, zoomed with it, the playback head a faint upright through them
+    -- the first moment of every frame across its strip, and the satellite's
+    roll, pitch and yaw when an attitude falls within the recording. The
+    moment is sum C_j (j - 32.5) / sum C_j over the 65 pixels, j the pixel's
+    row in the whereogram from 0 at the top, C_j its counts less a threshold
+    and never below zero: 2000 DN to start, the pedestal the counts sit on,
+    moved with [ and ]. Its strip runs the way the whereogram does, larger
+    values lower, so the trace follows the ridge it measures. The attitudes
+    are the extended beacons' and the ADCS SD-card logs', a dot at each record
+    and a line between records two minutes apart or less. Each strip is scaled
+    to what it shows, its range printed at its right-hand end, and the times of
+    the stretch's two ends are under the last. The whereogram keeps its width
+    and gives up height to them. h hides the aux panel above them, and the
+    whereogram and the plots move up into the room it leaves.
+
+    Keys: F1 puts every key up in a dialog over the window, and F1 or Esc
+    takes it down again (Esc quits the viewer only while the dialog is
+    closed). The keys go on working behind it; the mouse does not, so a press
+    on the dialog lands on nothing under it. The line along the foot of the
+    window names only the few keys used most.
+
     Time ruler: a press on the whereogram jumps to that moment in the recording
     and dragging scrubs, and while the button is down the drag also measures.
     The stretch between where the press landed and the pointer is marked on the
@@ -2028,6 +2050,9 @@ typedef struct {
     int    clean_frames;   // frames a cleaned value was built for
     int    bg_samples;     // images whose first frame was fit to be a sample
     int    bg_short;       // images whose window lost at least one to that test
+    int    plots;          // the plots under the whereogram are on (p)
+    int    hide_aux;       // the aux panel is hidden, the whereogram moved up (h)
+    int    mom_thr;        // DN taken off every pixel before the first moment ([ and ])
 } view_t;
 
 // Column of frame k within its image, from the inner-dome TARGET voltage (the
@@ -3220,6 +3245,7 @@ static void step_frame(view_t *v, int dir, int wrap)
 static Font  g_ui_font;
 static int   g_ui_font_loaded = 0;
 static float g_ui_font_spacing = 1.0f;
+static char  g_ui_font_path[1024];
 
 static int load_ui_font(void)
 {
@@ -3236,15 +3262,18 @@ static int load_ui_font(void)
     snprintf(cands[n++], sizeof cands[0], "assets/SourceCodePro-Regular.ttf");
     snprintf(cands[n++], sizeof cands[0], "../assets/SourceCodePro-Regular.ttf");
 
-    // Load the printable-ASCII range at a large base size and let raylib scale
-    // it down per draw with bilinear filtering, so small text stays crisp.
+    // The printable-ASCII range at a large base size, for the globe's labels,
+    // which come in sizes of their own: mipmapped, so shrinking it to them
+    // samples a level near the size drawn instead of skipping texels.
     int cp[95];
     for (int c = 0x20; c <= 0x7E; c++) cp[c - 0x20] = c;
     for (int i = 0; i < n; i++) {
         if (!FileExists(cands[i])) continue;
         g_ui_font = LoadFontEx(cands[i], 48, cp, 95);
         if (g_ui_font.texture.id != 0) {
-            SetTextureFilter(g_ui_font.texture, TEXTURE_FILTER_BILINEAR);
+            GenTextureMipmaps(&g_ui_font.texture);
+            SetTextureFilter(g_ui_font.texture, TEXTURE_FILTER_TRILINEAR);
+            snprintf(g_ui_font_path, sizeof g_ui_font_path, "%s", cands[i]);
             return 1;
         }
     }
@@ -3252,10 +3281,59 @@ static int load_ui_font(void)
     return 0;
 }
 
+// The viewer's own text is drawn from a font made at the size it is drawn
+// at, times the display's pixel scale (2 on a Retina screen), so each glyph
+// lands on whole screen pixels just as the font's outlines were smoothed into
+// them. The one 48-pixel font shrunk to every size, 11 to 20, came out
+// ragged: sampling a texture shrunk three or four times skips most of it. A
+// size is made the first time it is drawn, and made again when the window
+// moves to a screen of another scale.
+#define UI_FONT_MAX_SIZE 48
+static Font  g_size_font[UI_FONT_MAX_SIZE + 1];
+static float g_size_font_scale = 0.0f;
+
+static void unload_size_fonts(void)
+{
+    for (int i = 0; i <= UI_FONT_MAX_SIZE; i++) {
+        if (g_size_font[i].texture.id != 0) UnloadFont(g_size_font[i]);
+        g_size_font[i] = (Font){ 0 };
+    }
+}
+
+// Called once a frame, before anything is drawn: a font made for one scale
+// must not be thrown away part-way through a frame that has drawn with it.
+static void check_font_scale(void)
+{
+    float scale = GetWindowScaleDPI().x;
+    if (scale <= 0.0f) scale = 1.0f;
+    if (scale != g_size_font_scale) {
+        unload_size_fonts();
+        g_size_font_scale = scale;
+    }
+}
+
+static const Font *font_for(int size)
+{
+    if (size < 1 || size > UI_FONT_MAX_SIZE || g_size_font_scale <= 0.0f) return &g_ui_font;
+    Font *f = &g_size_font[size];
+    if (f->texture.id == 0) {
+        int cp[95];
+        for (int c = 0x20; c <= 0x7E; c++) cp[c - 0x20] = c;
+        *f = LoadFontEx(g_ui_font_path, (int) lroundf((float) size * g_size_font_scale), cp, 95);
+        if (f->texture.id == 0) {
+            *f = (Font){ 0 };
+            return &g_ui_font;
+        }
+        SetTextureFilter(f->texture, TEXTURE_FILTER_BILINEAR);
+    }
+    return f;
+}
+
 static void draw_text(const char *s, int x, int y, int size, Color c)
 {
     if (g_ui_font_loaded)
-        DrawTextEx(g_ui_font, s, (Vector2){ (float) x, (float) y }, (float) size, g_ui_font_spacing, c);
+        DrawTextEx(*font_for(size), s, (Vector2){ (float) x, (float) y }, (float) size,
+                   g_ui_font_spacing, c);
     else
         DrawText(s, x, y, size, c);
 }
@@ -3264,7 +3342,7 @@ static void draw_text(const char *s, int x, int y, int size, Color c)
 static int text_width(const char *s, int size)
 {
     if (g_ui_font_loaded)
-        return (int) MeasureTextEx(g_ui_font, s, (float) size, g_ui_font_spacing).x;
+        return (int) MeasureTextEx(*font_for(size), s, (float) size, g_ui_font_spacing).x;
     return MeasureText(s, size);
 }
 
@@ -3303,6 +3381,145 @@ static int key_repeat(int key, float *cooldown)
 // The two lines along the bottom of the window -- the export outcome and the
 // help -- run the full width, so the left column stops above them.
 #define FOOTER_H          48
+
+// ---- the key reference (F1) ------------------------------------------------
+//
+// Every key, in a dialog over the window, since one help line along the foot
+// ran off the edge of any window narrower than about 2000 pixels. A row with
+// no key is a heading; a row with neither starts the second column.
+typedef struct {
+    const char *key;
+    const char *what;
+} help_row_t;
+
+static const help_row_t g_help[] = {
+    { NULL, "Moving around" },
+    { "Up / Down",         "previous / next experiment" },
+    { "Left / Right",      "previous / next image" },
+    { "shift-Left/Right",  "a frame at a time" },
+    { "F2",                "fine stepping: plain keys go by frame" },
+    { "Space",             "play / pause (shift: by frame)" },
+    { ", / .",             "slower / faster" },
+    { "click whereogram",  "jump there; drag scrubs and measures" },
+    { "wheel whereogram",  "zoom about the playback head" },
+    { NULL, "Image" },
+    { "f",                 "steps per sweep: auto, 8, 16" },
+    { "s",                 "zoom" },
+    { "a",                 "colour scale: image, experiment, manual" },
+    { "r",                 "colour scale back to auto (image)" },
+    { "z / x",             "manual minimum down / up (shift: x5)" },
+    { "c / v",             "manual maximum down / up (shift: x5)" },
+    { "m",                 "colour map" },
+    { NULL, "Plots" },
+    { "p",                 "plots under the whereogram on / off" },
+    { "h",                 "hide the aux panel: more room for them" },
+    { "[ / ]",             "first-moment threshold -/+ 50 DN" },
+    { "shift-[ / ]",       "the same, 500 DN" },
+    { NULL, NULL },
+    { NULL, "Cleaning" },
+    { "b",                 "cleaning on / off" },
+    { "shift-B",           "the step cleaning stops after" },
+    { "k",                 "night reference background (dark frames)" },
+    { "n",                 "images in the sliding background" },
+    { "e",                 "sliding background: median or mean" },
+    { NULL, "Globe" },
+    { "drag",              "turn it" },
+    { "two-finger drag",   "turn it about the satellite" },
+    { "scroll / pinch",    "zoom" },
+    { "g",                 "back to the whole Earth and track" },
+    { NULL, "Experiments and data" },
+    { "t",                 "tag the experiment as a favourite" },
+    { "shift-T",           "favourites only" },
+    { "d",                 "write re-download commands for the gaps" },
+    { "F5",                "re-read the database (or the file)" },
+    { "shift-F5",          "rebuild the cached recordings too" },
+    { "F1 / Esc",          "close this" },
+    { "q",                 "quit" },
+};
+#define N_HELP ((int) (sizeof g_help / sizeof g_help[0]))
+
+#define HELP_SIZE   14   // text size of a row
+#define HELP_HEAD   15   // and of a heading
+#define HELP_LINE   19   // row pitch
+#define HELP_PAD    22   // inside the panel's edge
+#define HELP_GAP    36   // between the two columns
+
+// The rows of one column, [r0, r1): how tall it is and how wide its keys and
+// their descriptions run.
+static void help_column(int r0, int r1, int *h, int *kw, int *ww)
+{
+    *h = 0; *kw = 0; *ww = 0;
+    for (int r = r0; r < r1; r++) {
+        const help_row_t *e = &g_help[r];
+        if (e->key == NULL) {
+            int w = text_width(e->what, HELP_HEAD);
+            if (w > *kw + *ww) *ww = w - *kw;
+            *h += HELP_LINE + (r > r0 ? 8 : 0);
+            continue;
+        }
+        int a = text_width(e->key, HELP_SIZE), b = text_width(e->what, HELP_SIZE);
+        if (a > *kw) *kw = a;
+        if (b > *ww) *ww = b;
+        *h += HELP_LINE;
+    }
+}
+
+static void draw_help_column(int r0, int r1, int x, int y, int kw)
+{
+    for (int r = r0; r < r1; r++) {
+        const help_row_t *e = &g_help[r];
+        if (e->key == NULL) {
+            if (r > r0) y += 8;
+            draw_text(e->what, x, y, HELP_HEAD, (Color){ 120, 220, 160, 255 });
+        } else {
+            draw_text(e->key, x, y, HELP_SIZE, RAYWHITE);
+            draw_text(e->what, x + kw + 16, y, HELP_SIZE, LIGHTGRAY);
+        }
+        y += HELP_LINE;
+    }
+}
+
+// The dialog, centred over a dimmed window: two columns where the window is
+// wide enough for them, else one; cut at the window's edge where it is too
+// short even for that.
+static void draw_help(void)
+{
+    int split = 0;
+    while (split < N_HELP && (g_help[split].key != NULL || g_help[split].what != NULL)) split++;
+    int h1, k1, w1, h2, k2, w2;
+    help_column(0, split, &h1, &k1, &w1);
+    help_column(split + 1, N_HELP, &h2, &k2, &w2);
+    int c1 = k1 + 16 + w1, c2 = k2 + 16 + w2;
+
+    int sw = GetScreenWidth(), sh = GetScreenHeight();
+    int two = 2 * HELP_PAD + c1 + HELP_GAP + c2 <= sw - 40;
+    int title_h = 34, foot_h = 26;
+    int kmax = k1 > k2 ? k1 : k2, wmax = w1 > w2 ? w1 : w2;
+    int pw = two ? 2 * HELP_PAD + c1 + HELP_GAP + c2
+                 : 2 * HELP_PAD + kmax + 16 + wmax;
+    int ph = 2 * HELP_PAD + title_h + foot_h + (two ? (h1 > h2 ? h1 : h2) : h1 + 8 + h2);
+    int px = (sw - pw) / 2, py = (sh - ph) / 2;
+    if (px < 0) px = 0;
+    if (py < 0) py = 0;
+
+    DrawRectangle(0, 0, sw, sh, (Color){ 0, 0, 0, 150 });
+    DrawRectangle(px, py, pw, ph, (Color){ 28, 28, 34, 250 });
+    DrawRectangleLines(px, py, pw, ph, (Color){ 90, 90, 105, 255 });
+    BeginScissorMode(px, py, pw, ph);
+    int x = px + HELP_PAD, y = py + HELP_PAD;
+    draw_text("mpi_viewer keys", x, y, 20, RAYWHITE);
+    y += title_h;
+    if (two) {
+        draw_help_column(0, split, x, y, k1);
+        draw_help_column(split + 1, N_HELP, x + c1 + HELP_GAP, y, k2);
+    } else {
+        draw_help_column(0, split, x, y, kmax);
+        draw_help_column(split + 1, N_HELP, x, y + h1 + 8, kmax);
+    }
+    draw_text("F1 or Esc closes this. The keys still work while it is open; the mouse does not.",
+              x, py + ph - HELP_PAD - 14, 13, GRAY);
+    EndScissorMode();
+}
 
 // ---- re-download telecommand export ----------------------------------------
 //
@@ -3713,6 +3930,326 @@ static int image_nearest_byte(const view_t *v, const experiment_t *s, long byte)
     return best;
 }
 
+// ---- plots under the whereogram ----------------------------------------------
+//
+// p puts time series under the whereogram, on its horizontal axis -- the same
+// stretch of the file, zoomed with it, and the playback head drawn through
+// them as a faint upright: the first moment of every frame across its strip,
+// and the satellite's roll, pitch and yaw whenever an attitude falls within
+// the recording. The whereogram keeps its width and gives up height to them.
+
+// The threshold the first moment starts on: the 2000 DN pedestal both the
+// instrument's output and the cleaned counts sit on, so only what stands above
+// it counts.
+#define MOMENT_THR_DEFAULT  2000
+
+// The strips' geometry: the room left under the whereogram for its two lines
+// of text, the gap between strips, the most a strip is drawn tall and the
+// least worth drawing, the least the whereogram is squeezed to, and how far up
+// from the window's foot the last strip stops, leaving a line for the times of
+// the two ends of the stretch beneath it.
+#define PLOT_UNDER_WG  42
+#define PLOT_GAP        4
+#define PLOT_MAX_H    240
+#define PLOT_MIN_H     20
+#define PLOT_WG_MIN_H  20
+#define PLOT_BOTTOM    (FOOTER_H + 20)
+
+#define PLOT_BG       ((Color){ 24, 24, 30, 255 })
+#define PLOT_FRAME    ((Color){ 70, 70, 80, 255 })
+#define PLOT_ZERO     ((Color){ 60, 60, 72, 255 })
+#define PLOT_HEAD     ((Color){ 255, 255, 255, 70 })
+#define PLOT_MOMENT   ((Color){ 220, 220, 230, 255 })
+#define PLOT_ROLL     ((Color){ 232, 128, 104, 255 })
+#define PLOT_PITCH    ((Color){ 120, 220, 160, 255 })
+#define PLOT_YAW      ((Color){ 120, 170, 240, 255 })
+
+// The first moment of frame k across its strip, in pixels from the middle:
+// sum C_j (j - npix/2) / sum C_j, with C_j = max(counts_j - thr, 0) and j the
+// pixel's row in the whereogram, 0 at the top. The middle is 32.5 on the
+// 65-pixel strip flown so far. The counts are whatever the whereogram shows,
+// as they came down or cleaned. Returns 0, leaving *out alone, when nothing
+// stands above the threshold, there being no centre to give.
+static int frame_moment(const view_t *v, const experiment_t *s, int k, double thr,
+                        double *out)
+{
+    const double mid = s->npix / 2.0;
+    double sum = 0.0, sum_y = 0.0;
+    for (int j = 0; j < s->npix; j++) {
+        double c = pix_val(v, s, k, j) - thr;
+        if (c <= 0.0) continue;
+        sum += c;
+        sum_y += c * ((double) j - mid);
+    }
+    if (sum <= 0.0) return 0;
+    *out = sum_y / sum;
+    return 1;
+}
+
+// Every frame's first moment, NAN where the frame is not drawn or nothing in
+// it stands above the threshold.
+static void compute_moments(const view_t *v, const experiment_t *s, double *mom)
+{
+    for (int k = 0; k < s->nframes; k++) {
+        mom[k] = NAN;
+        if (s->fr_bad[k] || !frame_shown(v, s, k)) continue;
+        double m;
+        if (frame_moment(v, s, k, (double) v->mom_thr, &m)) mom[k] = m;
+    }
+}
+
+// The recording's clock against its bytes, for setting a moment in time on
+// the whereogram's horizontal axis, which is the file: every frame that
+// carries a capture time, in file order, less any whose time runs backward
+// from the one before.
+typedef struct {
+    int     n;
+    double *byte;   // the frame's offset in the file
+    double *ts;     // its capture time, unix ms
+} timeline_t;
+
+static void free_timeline(timeline_t *tl)
+{
+    free(tl->byte);
+    free(tl->ts);
+    tl->byte = tl->ts = NULL;
+    tl->n = 0;
+}
+
+static void build_timeline(timeline_t *tl, const experiment_t *s)
+{
+    free_timeline(tl);
+    tl->byte = (double *) malloc((size_t) (s->nframes + 1) * sizeof *tl->byte);
+    tl->ts = (double *) malloc((size_t) (s->nframes + 1) * sizeof *tl->ts);
+    if (tl->byte == NULL || tl->ts == NULL) { free_timeline(tl); return; }
+    for (int k = 0; k < s->nframes; k++) {
+        if (s->fr_ts[k] < 0) continue;
+        if (tl->n > 0 && (s->fr_ts[k] < tl->ts[tl->n - 1]
+                          || (double) s->fr_off[k] <= tl->byte[tl->n - 1]))
+            continue;
+        tl->byte[tl->n] = (double) s->fr_off[k];
+        tl->ts[tl->n] = s->fr_ts[k];
+        tl->n++;
+    }
+}
+
+// Read one column of the timeline against the other: the value in `to` where
+// `from` would be x, by straight lines between frames and, past either end,
+// at the rate the whole recording ran. Needs two frames with different times.
+static double timeline_map(const timeline_t *tl, const double *from, const double *to,
+                           double x)
+{
+    int n = tl->n;
+    if (x <= from[0] || x >= from[n - 1]) {
+        double r = (to[n - 1] - to[0]) / (from[n - 1] - from[0]);
+        return x <= from[0] ? to[0] - (from[0] - x) * r : to[n - 1] + (x - from[n - 1]) * r;
+    }
+    int lo = 0, hi = n - 1;
+    while (hi - lo > 1) {
+        int mid = lo + (hi - lo) / 2;
+        if (from[mid] <= x) lo = mid;
+        else                hi = mid;
+    }
+    if (from[hi] == from[lo]) return to[lo];
+    return to[lo] + (x - from[lo]) * (to[hi] - to[lo]) / (from[hi] - from[lo]);
+}
+
+static int timeline_ok(const timeline_t *tl)
+{
+    return tl->n >= 2 && tl->ts[tl->n - 1] > tl->ts[0];
+}
+
+// The range a strip is drawn over: the values' own, opened out to at least
+// min_span about their middle, so a steady trace is not blown up into its
+// last digit of noise, and then by a tenth either side so no point sits on
+// the frame.
+static void strip_range(double mn, double mx, double min_span, double *lo, double *hi)
+{
+    if (mx - mn < min_span) {
+        double c = (mn + mx) / 2.0;
+        mn = c - min_span / 2.0;
+        mx = c + min_span / 2.0;
+    }
+    double pad = (mx - mn) / 10.0;
+    *lo = mn - pad;
+    *hi = mx + pad;
+}
+
+// Where a value lands in a strip from y, h tall, drawn over lo .. hi. down
+// puts the larger values lower, the way the whereogram's own rows run.
+static float strip_y(double val, int y, int h, double lo, double hi, int down)
+{
+    double f = (val - lo) / (hi - lo);
+    if (down) f = 1.0 - f;
+    return (float) y + (float) h * (float) (1.0 - f);
+}
+
+// A strip's frame and words: the quantity at the top left, inside, and the
+// values at its top and bottom edges at the right, with a faint rule at zero
+// when zero is in range.
+static void draw_strip(int x, int y, int w, int h, const char *name,
+                       double lo, double hi, int down)
+{
+    DrawRectangle(x, y, w, h, PLOT_BG);
+    if (lo < 0.0 && hi > 0.0) {
+        int zy = (int) strip_y(0.0, y, h, lo, hi, down);
+        DrawRectangle(x, zy, w, 1, PLOT_ZERO);
+    }
+    DrawRectangleLines(x - 1, y - 1, w + 2, h + 2, PLOT_FRAME);
+    draw_text(name, x + 4, y + 2, 11, LIGHTGRAY);
+    if (h < 2 * 12) return;
+    const char *top = TextFormat("%.2f", down ? lo : hi);
+    draw_text(top, x + w - 4 - text_width(top, 11), y + 2, 11, GRAY);
+    const char *bot = TextFormat("%.2f", down ? hi : lo);
+    draw_text(bot, x + w - 4 - text_width(bot, 11), y + h - 13, 11, GRAY);
+}
+
+// The first-moment strip: a dot for each frame on show at its own slot.
+static void plot_moment(const view_t *v, const experiment_t *s, const double *mom,
+                        int x, int y, int w, int h, long q0, long span)
+{
+    double *val = (double *) malloc((size_t) s->nframes * sizeof *val);
+    long n = 0;
+    if (val != NULL)
+        for (int k = 0; k < s->nframes; k++) {
+            long q = s->fr_off[k] / s->stride;
+            if (q >= q0 && q < q0 + span && !isnan(mom[k])) val[n++] = mom[k];
+        }
+    // The 1st to 99th percentile, as the colour scales take: a frame with
+    // only a pixel or two over the threshold puts its moment anywhere on
+    // the strip, and a handful of those would set the scale for the rest.
+    double lo = -1.0, hi = 1.0;
+    if (n > 0) {
+        qsort(val, (size_t) n, sizeof *val, cmp_double);
+        strip_range(val[(n - 1) / 100], val[(n - 1) * 99 / 100], 1.0, &lo, &hi);
+    }
+    free(val);
+    draw_strip(x, y, w, h,
+               TextFormat("first moment, px from the middle  (threshold %d DN, [ ])", v->mom_thr),
+               lo, hi, 1);
+    BeginScissorMode(x, y, w, h);
+    for (int k = 0; k < s->nframes; k++) {
+        long q = s->fr_off[k] / s->stride;
+        if (q < q0 || q >= q0 + span || isnan(mom[k])) continue;
+        float px = (float) x + (float) (((double) (q - q0) + 0.5) * w / (double) span);
+        float py = strip_y(mom[k], y, h, lo, hi, 1);
+        DrawRectangle((int) px, (int) py - 1, 2, 2, PLOT_MOMENT);
+    }
+    EndScissorMode();
+}
+
+// One attitude angle against the whereogram's axis: a dot at each record and
+// a line between records no further apart than the globe trusts one for.
+// tl_ms and tr_ms are the times of the stretch's two edges; the records
+// handed in run a little past both, so the line reaches the edges.
+static void plot_angle(const experiment_t *s, const timeline_t *tl, const double *ts,
+                       const globe_attitude_t *att, int na, int which, const char *name,
+                       Color col, double tl_ms, double tr_ms,
+                       int x, int y, int w, int h, long q0, long span)
+{
+    const double gap_ms = BEACON_ATTITUDE_MAX_AGE_S * 1000.0;
+    double mn = DBL_MAX, mx = -DBL_MAX;
+    for (int i = 0; i < na; i++) {
+        double a = which == 0 ? att[i].roll_deg : which == 1 ? att[i].pitch_deg : att[i].yaw_deg;
+        if (ts[i] >= tl_ms && ts[i] <= tr_ms) {
+            if (a < mn) mn = a;
+            if (a > mx) mx = a;
+        }
+        // Where a line crosses an edge of the stretch, its value there counts
+        // too, so a stretch between two records is scaled to the line it shows.
+        if (i == 0 || ts[i] - ts[i - 1] > gap_ms) continue;
+        double b = which == 0 ? att[i - 1].roll_deg : which == 1 ? att[i - 1].pitch_deg
+                                                                 : att[i - 1].yaw_deg;
+        for (int e = 0; e < 2; e++) {
+            double te = e == 0 ? tl_ms : tr_ms;
+            if (ts[i - 1] >= te || ts[i] <= te) continue;
+            double ve = b + (a - b) * (te - ts[i - 1]) / (ts[i] - ts[i - 1]);
+            if (ve < mn) mn = ve;
+            if (ve > mx) mx = ve;
+        }
+    }
+    int have = mn <= mx;
+    double lo = -1.0, hi = 1.0;
+    if (have) strip_range(mn, mx, 1.0, &lo, &hi);
+    draw_strip(x, y, w, h, have ? name : TextFormat("%s: no attitude in this stretch", name),
+               lo, hi, 0);
+    if (!have) return;
+
+    BeginScissorMode(x, y, w, h);
+    float px0 = 0.0f, py0 = 0.0f;
+    for (int i = 0; i < na; i++) {
+        double a = which == 0 ? att[i].roll_deg : which == 1 ? att[i].pitch_deg : att[i].yaw_deg;
+        double slot = timeline_map(tl, tl->ts, tl->byte, ts[i]) / s->stride;
+        float px = (float) x + (float) ((slot - (double) q0) * w / (double) span);
+        float py = strip_y(a, y, h, lo, hi, 0);
+        if (i > 0 && ts[i] - ts[i - 1] <= gap_ms)
+            DrawLineEx((Vector2){ px0, py0 }, (Vector2){ px, py }, 1.0f, col);
+        DrawRectangle((int) px - 1, (int) py - 1, 3, 3, col);
+        px0 = px; py0 = py;
+    }
+    EndScissorMode();
+}
+
+// The strips under the whereogram, from sy down, each strip_h tall: the
+// first moment, then roll, pitch and yaw when with_att says the recording has
+// an attitude. head_slot is the playback head on the file's frame slots, or
+// negative for none; q0 and span are the stretch the whereogram shows.
+static void draw_plots(const view_t *v, const experiment_t *s, const timeline_t *tl,
+                       const double *mom, int with_att, int x, int sy, int w,
+                       int strip_h, long q0, long span, double head_slot)
+{
+    int y = sy;
+    plot_moment(v, s, mom, x, y, w, strip_h, q0, span);
+    y += strip_h + PLOT_GAP;
+
+    // The times of the stretch's two edges, and the records from a little
+    // before the one to a little after the other.
+    int clock = timeline_ok(tl);
+    double tl_ms = 0.0, tr_ms = 0.0;
+    if (clock) {
+        tl_ms = timeline_map(tl, tl->byte, tl->ts, (double) q0 * s->stride);
+        tr_ms = timeline_map(tl, tl->byte, tl->ts, (double) (q0 + span) * s->stride);
+    }
+    if (with_att) {
+        const double pad_ms = BEACON_ATTITUDE_MAX_AGE_S * 1000.0;
+        int na = 0;
+        double *ts = NULL;
+        globe_attitude_t *att = NULL;
+        if (clock) {
+            na = beacon_attitude_span(tl_ms - pad_ms, tr_ms + pad_ms, 0, NULL, NULL);
+            ts = (double *) malloc((size_t) (na + 1) * sizeof *ts);
+            att = (globe_attitude_t *) malloc((size_t) (na + 1) * sizeof *att);
+            if (ts == NULL || att == NULL) na = 0;
+            else na = beacon_attitude_span(tl_ms - pad_ms, tr_ms + pad_ms, na, ts, att);
+        }
+        static const char *names[3] = { "roll, deg", "pitch, deg", "yaw, deg" };
+        const Color cols[3] = { PLOT_ROLL, PLOT_PITCH, PLOT_YAW };
+        for (int a = 0; a < 3; a++) {
+            plot_angle(s, tl, ts, att, na, a, names[a], cols[a], tl_ms, tr_ms,
+                       x, y, w, strip_h, q0, span);
+            y += strip_h + PLOT_GAP;
+        }
+        free(ts);
+        free(att);
+    }
+    int bottom = y - PLOT_GAP;
+
+    if (head_slot >= (double) q0 && head_slot <= (double) (q0 + span)) {
+        int hx = x + (int) ((head_slot - (double) q0) * w / (double) span);
+        DrawRectangle(hx, sy, 1, bottom - sy, PLOT_HEAD);
+    }
+
+    // The times of the stretch's two ends, under the last strip.
+    if (clock) {
+        char t0[16], t1[16];
+        fmt_tod_ms(tl_ms, t0, sizeof t0);
+        fmt_tod_ms(tr_ms, t1, sizeof t1);
+        draw_text(TextFormat("%s UTC", t0), x, bottom + 3, 12, GRAY);
+        const char *r = TextFormat("%s UTC", t1);
+        draw_text(r, x + w - text_width(r, 12), bottom + 3, 12, GRAY);
+    }
+}
+
 // ---- session state ---------------------------------------------------------
 //
 // Where the viewer was left: which experiment was open, where the playhead sat
@@ -3990,6 +4527,12 @@ static void load_state(view_t *v, char *sel_utc, size_t utc_cap, geom_t *g,
             double r = atof(val);
             v->ips = (float) (r < 1.0 ? 1.0 : r > 60.0 ? 60.0 : r);
         }
+        else if (strcmp(key, "plots") == 0)
+            v->plots = n != 0;
+        else if (strcmp(key, "hide_aux") == 0)
+            v->hide_aux = n != 0;
+        else if (strcmp(key, "moment_threshold") == 0)
+            v->mom_thr = clamp_int(n, 0, 65535);
         // The globe's view. keep_view says the file carried one at all, which
         // is what stops the resumed experiment framing itself over the top of
         // it; the caller drops it again if the experiment is not the same one.
@@ -4049,6 +4592,9 @@ static int save_state(const view_t *v, const experiment_t *s, const geom_t *g,
     fprintf(f, "fine_step = %d\n", v->fine);
     fprintf(f, "frame_column = %d\n", v->cur_col);
     fprintf(f, "images_per_second = %g\n", (double) v->ips);
+    fprintf(f, "plots = %d\n", v->plots);
+    fprintf(f, "hide_aux = %d\n", v->hide_aux);
+    fprintf(f, "moment_threshold = %d\n", v->mom_thr);
     fprintf(f, "frames_per_sweep = %d\n", v->fpi_override);
     fprintf(f, "zoom = %d\n", v->zoom);
     fprintf(f, "colour_map = %d\n", v->cmap);
@@ -4216,7 +4762,7 @@ static int parse_args(mv_args_t *a, int argc, char **argv, int help)
                "(FrontierSat_<time>Z.bin) works too, at whatever pixel range it\n"
                "was taken with, timed by the bench clock and with no orbit drawn.\n"
                "\n"
-               "Keys:\n"
+               "Keys (F1 in the viewer shows every one of them):\n"
                "  shift-Left/Right  step a frame at a time instead of an image,\n"
                "             dimming the rest of the image; shift-Space plays that way\n"
                "  F2         fine stepping: the arrows and Space go a frame at a time\n"
@@ -4231,6 +4777,13 @@ static int parse_args(mv_args_t *a, int argc, char **argv, int help)
                "             instead of the local one; turns cleaning on if it was off\n"
                "  n          how many images the sliding background is taken over\n"
                "  e          combine those images by median or mean\n"
+               "  p          plots under the whereogram, on its time axis: each frame's\n"
+               "             first moment across the strip, and roll, pitch and yaw when\n"
+               "             the recording has an attitude\n"
+               "  [ and ]    move the threshold the first moment is taken over (2000 DN\n"
+               "             to start), 50 DN a press, 500 with shift\n"
+               "  h          hide the aux panel, giving its height to the whereogram and\n"
+               "             the plots\n"
                "  d          write the selected experiment's missing data as re-download\n"
                "             telecommands, for simple_sat_ops --tc-file\n"
                "  t          tag the experiment on show as a favourite\n"
@@ -4364,6 +4917,7 @@ int main(int argc, char **argv)
     v.clean_win = 5;
     v.clean_step = CLEAN_FULL;
     v.cur_col = -1;
+    v.mom_thr = MOMENT_THR_DEFAULT;
 
     // What the last session left, over those defaults. The view settings have
     // to be in place before the experiment is selected, since the scan period
@@ -4432,7 +4986,10 @@ int main(int argc, char **argv)
     }
 
     SetTraceLogLevel(LOG_NONE);
-    SetConfigFlags(FLAG_WINDOW_RESIZABLE);
+    // HIGHDPI draws at the screen's own resolution on a Retina display, where
+    // without it the window is drawn at half that and stretched, and every
+    // edge of the text with it. Positions and sizes stay in window points.
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_WINDOW_HIGHDPI);
     InitWindow(geom.w, geom.h, "mpi_viewer");
     if (geom.has_pos && position_on_a_monitor(geom.x, geom.y))
         SetWindowPosition(geom.x, geom.y);
@@ -4470,10 +5027,14 @@ int main(int argc, char **argv)
     // the manual DN-range keys.
     float rep_up = 0, rep_down = 0, rep_left = 0, rep_right = 0;
     float rep_z = 0, rep_x = 0, rep_c = 0, rep_v = 0;
+    float rep_lb = 0, rep_rb = 0;
 
     // Outcome of the last d export, shown for a few seconds.
     char  status[200] = "";
     float status_left = 0.0f;
+
+    // The key reference dialog (F1) is up.
+    int help_open = 0;
 
     // The whereogram: one texture column per run of frames, npix rows, rebuilt
     // when the experiment, the colour map, the scale, the stretch on show or
@@ -4496,9 +5057,17 @@ int main(int argc, char **argv)
     // landed on, which the time ruler measures from.
     int cov_drag = 0;
     long cov_anchor = 0;
+    // The plots' data: every frame's first moment and the recording's clock
+    // against its bytes, rebuilt with the whereogram when what it shows
+    // changes, and on their own when the threshold does.
+    double *mom = NULL;
+    int mom_n = -1, mom_valid = 0;
+    unsigned mom_sig = 0;
+    timeline_t tline = {0};
 
     while (!WindowShouldClose()) {
         experiment_t *s = &exps[v.sel];
+        check_font_scale();
 
         // ---- the left column: the experiment list above, the globe below ----
         // Worked out before the input, since a press on the globe and a press
@@ -4519,14 +5088,22 @@ int main(int argc, char **argv)
         // too small for it -- a scrub must not survive that.
         if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) cov_drag = 0;
 
+        // F1 opens and closes the key reference, and Esc closes it too -- so
+        // while it is open Esc stops being the key that quits the viewer. The
+        // keys go on working behind it; the mouse is held back, so a press on
+        // the dialog does not land on the list or the whereogram under it.
+        if (IsKeyPressed(KEY_F1)) help_open = !help_open;
+        else if (help_open && IsKeyPressed(KEY_ESCAPE)) help_open = 0;
+        SetExitKey(help_open ? KEY_NULL : KEY_ESCAPE);
+
         // The globe takes its own drags and its own wheel, so scrolling over it
         // zooms rather than running the list underneath it.
-        if (globe_h > 0) globe_input(&globe, 0, globe_y, LEFT_W, globe_h);
+        if (globe_h > 0 && !help_open) globe_input(&globe, 0, globe_y, LEFT_W, globe_h);
 
         // The experiment list: the wheel scrolls it, a press picks a row.
         {
             Vector2 m = GetMousePosition();
-            int over = m.x >= 0 && m.x < LEFT_W && m.y >= list_top
+            int over = !help_open && m.x >= 0 && m.x < LEFT_W && m.y >= list_top
                        && m.y < list_top + list_h;
             if (over) list_px -= GetMouseWheelMove() * (float) row_h;
             if (over && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
@@ -4797,6 +5374,19 @@ int main(int argc, char **argv)
                 snprintf(status, sizeof status, "could not write the state file");
         }
         if (IsKeyPressed(KEY_M)) v.cmap = (v.cmap + 1) % N_CMAPS;
+        // p: the plots under the whereogram. [ and ] move the threshold the
+        // first moment is taken over, shift for coarse steps.
+        if (IsKeyPressed(KEY_P)) v.plots = !v.plots;
+        // h: the aux panel hidden, giving its height to the whereogram and the
+        // plots.
+        if (IsKeyPressed(KEY_H)) v.hide_aux = !v.hide_aux;
+        {
+            int step = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT) ? 500 : 50;
+            if (key_repeat(KEY_LEFT_BRACKET, &rep_lb))  v.mom_thr -= step;
+            if (key_repeat(KEY_RIGHT_BRACKET, &rep_rb)) v.mom_thr += step;
+            if (v.mom_thr < 0) v.mom_thr = 0;
+            if (v.mom_thr > 65535) v.mom_thr = 65535;
+        }
         // g: the globe back to how it opens -- framed on the whole track, the
         // whole Earth in view -- from wherever turning and zooming left it.
         if (IsKeyPressed(KEY_G)) globe_reset_view(&globe);
@@ -5041,128 +5631,132 @@ int main(int argc, char **argv)
         int ax = tx + tab_w + 30;
         if (ax < LEFT_W + 360) ax = LEFT_W + 360;
         int ay = iy;
-        draw_text("Aux data", ax, ay, 18, RAYWHITE); ay += 26;
-        int aux_frame = v.cur_col >= 0 ? cur_frame : rep_frame;
-        if (aux_frame >= 0) {
-            const uint8_t *f = frame_at(s, aux_frame);
-            draw_text(TextFormat("frame counter : %d", be16(f, 4)),  ax, ay, 15, LIGHTGRAY); ay += 20;
-            draw_text(TextFormat("temperature   : %d (raw ADC, signed)", frame_temp(f)), ax, ay, 15, LIGHTGRAY); ay += 20;
-            draw_text(TextFormat("firmware ver  : %d", f[8]),        ax, ay, 15, LIGHTGRAY); ay += 20;
-            draw_text(TextFormat("camera CCD ADC: %d", be16(f, 9)),  ax, ay, 15, LIGHTGRAY); ay += 20;
-            draw_text(TextFormat("dome target V : %d", be16(f, 11)), ax, ay, 15, LIGHTGRAY); ay += 20;
-            draw_text(TextFormat("scan index    : %d", f[13]),       ax, ay, 15, LIGHTGRAY); ay += 20;
-            draw_text(TextFormat("dome ADC read : %d", be16(f, 14)), ax, ay, 15, LIGHTGRAY); ay += 20;
-            draw_text(TextFormat("pixels        : %d .. %d", f[16], f[17]), ax, ay, 15, LIGHTGRAY); ay += 20;
-            draw_text(TextFormat("integration   : %d", be16(f, 18)), ax, ay, 15, LIGHTGRAY); ay += 26;
-        } else if (v.cur_col >= 0) {
-            // As tall as the lines it stands in for, so the whereogram below
-            // holds still while the frames are played through.
-            draw_text("no frame in this column", ax, ay, 15, GRAY);
-            ay += 8 * 20 + 26;
-        } else { ay += 20; }
-        draw_text(TextFormat("experiment    : %s UTC", s->utc), ax, ay, 15, LIGHTGRAY);
-        if (fav_find(&fv, s->utc) >= 0) {
-            const char *el = TextFormat("experiment    : %s UTC", s->utc);
-            draw_star(ax + text_width(el, 15) + 12, ay + 8, 7, FAV_GOLD);
-        }
-        ay += 20;
-        if (s->src_file[0] != '\0')
-            draw_text(TextFormat("local file    : %s", GetFileName(s->src_file)),
-                      ax, ay, 15, LIGHTGRAY);
-        else
-            draw_text(TextFormat("satellite file: %s", s->sat_path[0] ? s->sat_path : "unknown"),
-                      ax, ay, 15, LIGHTGRAY);
-        ay += 20;
-        draw_text(TextFormat("targets/sweep : %d", v.n_targets), ax, ay, 15, LIGHTGRAY); ay += 20;
-        draw_text(TextFormat("columns/image : %d %s  (filled %d)",
-                             v.ncols, v.fpi_override ? "(fixed)" : "(auto)", cols_present),
-                  ax, ay, 15, LIGHTGRAY); ay += 20;
-        draw_text(TextFormat("zoom          : x%d", v.zoom), ax, ay, 15, LIGHTGRAY); ay += 20;
-        const char *sm = v.scale_mode == SCALE_AUTO_IMAGE ? "auto (image)"
-                       : v.scale_mode == SCALE_AUTO_SESSION ? "auto (experiment)" : "manual";
-        draw_text(TextFormat("color scale   : %s", sm), ax, ay, 15, LIGHTGRAY); ay += 20;
-        draw_text(TextFormat("DN window     : %d .. %d", lo, hi), ax, ay, 15, LIGHTGRAY); ay += 20;
-        draw_text(TextFormat("playback      : %s  %.0f %s/s%s", v.playing ? "PLAY" : "paused", v.ips,
-                             v.cur_col >= 0 ? "frames" : "img", v.fine ? "  (fine stepping, F2)" : ""),
-                  ax, ay, 15, v.playing ? (Color){ 120, 220, 160, 255 } : GRAY); ay += 20;
-
-        draw_text(TextFormat("colour map    : %s  (%d/%d)",
-                             g_cmaps[v.cmap].name, v.cmap + 1, N_CMAPS),
-                  ax, ay, 15, LIGHTGRAY); ay += 20;
-
-        // Cleaning: what is being shown, and what it was built from. The
-        // background-estimate count and their spacing are the check that the
-        // right frames were picked out -- the instrument runs them every 256.
-        if (v.clean_stage == CLEAN_OFF) {
-            draw_text("cleaning      : off  (counts as they came down)", ax, ay, 15, GRAY);
-            ay += 20;
-        } else if (v.clean_ref) {
-            // The night reference: what it was measured on, and whether this
-            // frame's temperature is inside what it saw or extrapolated from it.
-            const char *what = v.clean_stage == CLEAN_STEP1
-                ? "cleaning      : step 1  (night reference off with shift-B)"
-                : "cleaning      : step 1 + night reference background  (k)";
-            draw_text(what, ax, ay, 15, (Color){ 120, 220, 160, 255 }); ay += 20;
-            // The reference for the frame on show, which goes by its own
-            // integration period.
-            const uint8_t *af = aux_frame >= 0 ? frame_at(s, aux_frame) : NULL;
-            const refbg_t *rm = af != NULL ? ref_model_for(v.ref, s, af) : NULL;
-            if (rm != NULL) {
-                draw_text(TextFormat("reference     : period %d, %d dark frames from %d "
-                                     "night recording%s, %s",
-                                     rm->intper, rm->nframes, rm->nrec,
-                                     rm->nrec == 1 ? "" : "s",
-                                     rm->any_attitude ? "any attitude"
-                                     : TextFormat("face >= %.0f deg off ram",
-                                                  REF_MIN_RAM_DEG)),
-                          ax, ay, 15, LIGHTGRAY); ay += 20;
-                int tf = frame_temp(af);
-                int outside = tf < rm->tmin || tf > rm->tmax;
-                draw_text(TextFormat("                temperature %.0f..%.0f%s, worst 30 s "
-                                     "%.0f DN off the fit",
-                                     rm->tmin, rm->tmax,
-                                     outside ? "  -- this frame outside: extrapolated" : "",
-                                     rm->worst_rms),
-                          ax, ay, 15, outside ? (Color){ 206, 150, 42, 255 } : LIGHTGRAY);
-                ay += 20;
-            } else if (af != NULL) {
-                draw_text(TextFormat("reference     : none for this frame (period %d)",
-                                     be16(af, 18)),
-                          ax, ay, 15, (Color){ 206, 150, 42, 255 }); ay += 20;
+        // h hides all of this, and the whereogram and the plots move up into
+        // the room it leaves.
+        if (!v.hide_aux) {
+            draw_text("Aux data", ax, ay, 18, RAYWHITE); ay += 26;
+            int aux_frame = v.cur_col >= 0 ? cur_frame : rep_frame;
+            if (aux_frame >= 0) {
+                const uint8_t *f = frame_at(s, aux_frame);
+                draw_text(TextFormat("frame counter : %d", be16(f, 4)),  ax, ay, 15, LIGHTGRAY); ay += 20;
+                draw_text(TextFormat("temperature   : %d (raw ADC, signed)", frame_temp(f)), ax, ay, 15, LIGHTGRAY); ay += 20;
+                draw_text(TextFormat("firmware ver  : %d", f[8]),        ax, ay, 15, LIGHTGRAY); ay += 20;
+                draw_text(TextFormat("camera CCD ADC: %d", be16(f, 9)),  ax, ay, 15, LIGHTGRAY); ay += 20;
+                draw_text(TextFormat("dome target V : %d", be16(f, 11)), ax, ay, 15, LIGHTGRAY); ay += 20;
+                draw_text(TextFormat("scan index    : %d", f[13]),       ax, ay, 15, LIGHTGRAY); ay += 20;
+                draw_text(TextFormat("dome ADC read : %d", be16(f, 14)), ax, ay, 15, LIGHTGRAY); ay += 20;
+                draw_text(TextFormat("pixels        : %d .. %d", f[16], f[17]), ax, ay, 15, LIGHTGRAY); ay += 20;
+                draw_text(TextFormat("integration   : %d", be16(f, 18)), ax, ay, 15, LIGHTGRAY); ay += 26;
+            } else if (v.cur_col >= 0) {
+                // As tall as the lines it stands in for, so the whereogram below
+                // holds still while the frames are played through.
+                draw_text("no frame in this column", ax, ay, 15, GRAY);
+                ay += 8 * 20 + 26;
+            } else { ay += 20; }
+            draw_text(TextFormat("experiment    : %s UTC", s->utc), ax, ay, 15, LIGHTGRAY);
+            if (fav_find(&fv, s->utc) >= 0) {
+                const char *el = TextFormat("experiment    : %s UTC", s->utc);
+                draw_star(ax + text_width(el, 15) + 12, ay + 8, 7, FAV_GOLD);
             }
-            draw_text(TextFormat("bg estimates  : %d frames%s", v.n_key,
-                                 v.key_step > 0 ? TextFormat(", every %d", v.key_step) : ""),
+            ay += 20;
+            if (s->src_file[0] != '\0')
+                draw_text(TextFormat("local file    : %s", GetFileName(s->src_file)),
+                          ax, ay, 15, LIGHTGRAY);
+            else
+                draw_text(TextFormat("satellite file: %s", s->sat_path[0] ? s->sat_path : "unknown"),
+                          ax, ay, 15, LIGHTGRAY);
+            ay += 20;
+            draw_text(TextFormat("targets/sweep : %d", v.n_targets), ax, ay, 15, LIGHTGRAY); ay += 20;
+            draw_text(TextFormat("columns/image : %d %s  (filled %d)",
+                                 v.ncols, v.fpi_override ? "(fixed)" : "(auto)", cols_present),
                       ax, ay, 15, LIGHTGRAY); ay += 20;
-        } else {
-            if (v.clean_stage == CLEAN_STEP1)
-                draw_text("cleaning      : step 1  (the instrument's own subtraction undone)",
-                          ax, ay, 15, (Color){ 120, 220, 160, 255 });
-            else if (v.clean_stage == CLEAN_STEP2)
-                draw_text("cleaning      : steps 1+2  (frames detrended across their own edges)",
-                          ax, ay, 15, (Color){ 120, 220, 160, 255 });
-            else
-                draw_text(TextFormat("cleaning      : steps 1+2+3  (%d-image %s)",
-                                     v.clean_win, v.clean_mean ? "mean" : "median"),
-                          ax, ay, 15, (Color){ 120, 220, 160, 255 });
-            ay += 20;
-            if (v.clean_stage == CLEAN_FULL) {
-                draw_text(TextFormat("bg samples    : %d of %d images%s",
-                                     v.bg_samples, v.n_img,
-                                     v.bg_short ? TextFormat(", %d windows short", v.bg_short) : ""),
+            draw_text(TextFormat("zoom          : x%d", v.zoom), ax, ay, 15, LIGHTGRAY); ay += 20;
+            const char *sm = v.scale_mode == SCALE_AUTO_IMAGE ? "auto (image)"
+                           : v.scale_mode == SCALE_AUTO_SESSION ? "auto (experiment)" : "manual";
+            draw_text(TextFormat("color scale   : %s", sm), ax, ay, 15, LIGHTGRAY); ay += 20;
+            draw_text(TextFormat("DN window     : %d .. %d", lo, hi), ax, ay, 15, LIGHTGRAY); ay += 20;
+            draw_text(TextFormat("playback      : %s  %.0f %s/s%s", v.playing ? "PLAY" : "paused", v.ips,
+                                 v.cur_col >= 0 ? "frames" : "img", v.fine ? "  (fine stepping, F2)" : ""),
+                      ax, ay, 15, v.playing ? (Color){ 120, 220, 160, 255 } : GRAY); ay += 20;
+
+            draw_text(TextFormat("colour map    : %s  (%d/%d)",
+                                 g_cmaps[v.cmap].name, v.cmap + 1, N_CMAPS),
+                      ax, ay, 15, LIGHTGRAY); ay += 20;
+
+            // Cleaning: what is being shown, and what it was built from. The
+            // background-estimate count and their spacing are the check that the
+            // right frames were picked out -- the instrument runs them every 256.
+            if (v.clean_stage == CLEAN_OFF) {
+                draw_text("cleaning      : off  (counts as they came down)", ax, ay, 15, GRAY);
+                ay += 20;
+            } else if (v.clean_ref) {
+                // The night reference: what it was measured on, and whether this
+                // frame's temperature is inside what it saw or extrapolated from it.
+                const char *what = v.clean_stage == CLEAN_STEP1
+                    ? "cleaning      : step 1  (night reference off with shift-B)"
+                    : "cleaning      : step 1 + night reference background  (k)";
+                draw_text(what, ax, ay, 15, (Color){ 120, 220, 160, 255 }); ay += 20;
+                // The reference for the frame on show, which goes by its own
+                // integration period.
+                const uint8_t *af = aux_frame >= 0 ? frame_at(s, aux_frame) : NULL;
+                const refbg_t *rm = af != NULL ? ref_model_for(v.ref, s, af) : NULL;
+                if (rm != NULL) {
+                    draw_text(TextFormat("reference     : period %d, %d dark frames from %d "
+                                         "night recording%s, %s",
+                                         rm->intper, rm->nframes, rm->nrec,
+                                         rm->nrec == 1 ? "" : "s",
+                                         rm->any_attitude ? "any attitude"
+                                         : TextFormat("face >= %.0f deg off ram",
+                                                      REF_MIN_RAM_DEG)),
+                              ax, ay, 15, LIGHTGRAY); ay += 20;
+                    int tf = frame_temp(af);
+                    int outside = tf < rm->tmin || tf > rm->tmax;
+                    draw_text(TextFormat("                temperature %.0f..%.0f%s, worst 30 s "
+                                         "%.0f DN off the fit",
+                                         rm->tmin, rm->tmax,
+                                         outside ? "  -- this frame outside: extrapolated" : "",
+                                         rm->worst_rms),
+                              ax, ay, 15, outside ? (Color){ 206, 150, 42, 255 } : LIGHTGRAY);
+                    ay += 20;
+                } else if (af != NULL) {
+                    draw_text(TextFormat("reference     : none for this frame (period %d)",
+                                         be16(af, 18)),
+                              ax, ay, 15, (Color){ 206, 150, 42, 255 }); ay += 20;
+                }
+                draw_text(TextFormat("bg estimates  : %d frames%s", v.n_key,
+                                     v.key_step > 0 ? TextFormat(", every %d", v.key_step) : ""),
                           ax, ay, 15, LIGHTGRAY); ay += 20;
-            }
-            if (v.key_step > 0)
-                draw_text(TextFormat("bg estimates  : %d frames, every %d",
-                                     v.n_key, v.key_step),
-                          ax, ay, 15, LIGHTGRAY);
-            else
-                draw_text(TextFormat("bg estimates  : %d frames", v.n_key),
-                          ax, ay, 15, LIGHTGRAY);
-            ay += 20;
-            if (v.n_pre_key > 0) {
-                draw_text(TextFormat("                %d frames ahead of the first",
-                                     v.n_pre_key),
-                          ax, ay, 15, (Color){ 206, 150, 42, 255 }); ay += 20;
+            } else {
+                if (v.clean_stage == CLEAN_STEP1)
+                    draw_text("cleaning      : step 1  (the instrument's own subtraction undone)",
+                              ax, ay, 15, (Color){ 120, 220, 160, 255 });
+                else if (v.clean_stage == CLEAN_STEP2)
+                    draw_text("cleaning      : steps 1+2  (frames detrended across their own edges)",
+                              ax, ay, 15, (Color){ 120, 220, 160, 255 });
+                else
+                    draw_text(TextFormat("cleaning      : steps 1+2+3  (%d-image %s)",
+                                         v.clean_win, v.clean_mean ? "mean" : "median"),
+                              ax, ay, 15, (Color){ 120, 220, 160, 255 });
+                ay += 20;
+                if (v.clean_stage == CLEAN_FULL) {
+                    draw_text(TextFormat("bg samples    : %d of %d images%s",
+                                         v.bg_samples, v.n_img,
+                                         v.bg_short ? TextFormat(", %d windows short", v.bg_short) : ""),
+                              ax, ay, 15, LIGHTGRAY); ay += 20;
+                }
+                if (v.key_step > 0)
+                    draw_text(TextFormat("bg estimates  : %d frames, every %d",
+                                         v.n_key, v.key_step),
+                              ax, ay, 15, LIGHTGRAY);
+                else
+                    draw_text(TextFormat("bg estimates  : %d frames", v.n_key),
+                              ax, ay, 15, LIGHTGRAY);
+                ay += 20;
+                if (v.n_pre_key > 0) {
+                    draw_text(TextFormat("                %d frames ahead of the first",
+                                         v.n_pre_key),
+                              ax, ay, 15, (Color){ 206, 150, 42, 255 }); ay += 20;
+                }
             }
         }
 
@@ -5176,8 +5770,29 @@ int main(int argc, char **argv)
         ay += 24;
         int cw = GetScreenWidth() - ax - 20;
         int avail_h = GetScreenHeight() - 74 - ay;
-        if (cw > avail_h * 5) cw = avail_h * 5;
-        int ch = cw / 5;
+        // With the plots on, the strips go under the whereogram on its
+        // horizontal axis: the first moment, and roll, pitch and yaw when an
+        // attitude falls within the recording or close enough to it for the
+        // globe to draw one. The whereogram keeps its width and gives up height
+        // to them, keeping a third of the room.
+        const double att_pad_ms = BEACON_ATTITUDE_MAX_AGE_S * 1000.0;
+        int with_att = v.plots
+            && beacon_attitude_span(s->t_start_ms - att_pad_ms, s->t_end_ms + att_pad_ms,
+                                    0, NULL, NULL) > 0;
+        int nstrip = v.plots ? 1 + 3 * with_att : 0;
+        int ch, strip_h = 0;
+        if (nstrip == 0) {
+            if (cw > avail_h * 5) cw = avail_h * 5;
+            ch = cw / 5;
+        } else {
+            int room = GetScreenHeight() - PLOT_BOTTOM - ay - PLOT_UNDER_WG
+                     - (nstrip - 1) * PLOT_GAP;
+            ch = room / 3;
+            if (ch > cw / 5) ch = cw / 5;
+            if (ch < PLOT_WG_MIN_H) ch = PLOT_WG_MIN_H;
+            strip_h = (room - ch) / nstrip;
+            if (strip_h > PLOT_MAX_H) strip_h = PLOT_MAX_H;
+        }
         if (cw >= 80 && ch >= 20) {
             // The stretch on show. The wheel over the panel zooms in and out,
             // and the stretch stays centred on the playback head -- except
@@ -5188,7 +5803,7 @@ int main(int argc, char **argv)
             if (v.sel != wg_sel) { wg_span = 0; wg_sel = v.sel; }
             {
                 Vector2 m = GetMousePosition();
-                int over = m.x >= ax && m.x < ax + cw && m.y >= ay && m.y < ay + ch;
+                int over = !help_open && m.x >= ax && m.x < ax + cw && m.y >= ay && m.y < ay + ch;
                 float wheel = over && !cov_drag ? GetMouseWheelMove() : 0.0f;
                 if (wheel != 0.0f) {
                     long span = wg_span > 0 ? wg_span : nslot;
@@ -5229,6 +5844,9 @@ int main(int argc, char **argv)
             sig = sig * 31u + (unsigned) hi;
             sig = sig * 31u + (unsigned) wg_q0;
             sig = sig * 31u + (unsigned) span;
+            // A forced rebuild -- cleaning changed, the DB re-read -- changes
+            // what the moments are taken over too.
+            if (!cov_valid) mom_valid = 0;
             if (cw != cov_w || s->npix != cov_h) {
                 Color *np = (Color *) realloc(cov_pix, (size_t) cw * s->npix * sizeof *cov_pix);
                 unsigned char *nm = (unsigned char *) realloc(wg_missing, (size_t) cw);
@@ -5317,12 +5935,46 @@ int main(int argc, char **argv)
                               ax, ay + ch + 24, 13, (Color){ 206, 150, 42, 255 });
             }
 
+            // The plots, on the whereogram's own stretch of the file. The
+            // moments are taken again when the frames or their cleaning
+            // change, or the threshold moves.
+            if (nstrip > 0 && strip_h < PLOT_MIN_H) {
+                draw_text("plots: the window is too short for them", ax,
+                          ay + ch + PLOT_UNDER_WG, 13, GRAY);
+            } else if (nstrip > 0) {
+                unsigned msig = (unsigned) v.sel;
+                msig = msig * 31u + (unsigned) v.clean_stage;
+                msig = msig * 31u + (unsigned) v.clean_win;
+                msig = msig * 31u + (unsigned) v.clean_mean;
+                msig = msig * 31u + (unsigned) v.clean_ref;
+                msig = msig * 31u + (unsigned) v.fpi;
+                msig = msig * 31u + (unsigned) v.mom_thr;
+                if (!mom_valid || msig != mom_sig || mom_n != s->nframes) {
+                    double *nm = (double *) realloc(mom, (size_t) (s->nframes + 1) * sizeof *mom);
+                    if (nm != NULL) {
+                        mom = nm;
+                        compute_moments(&v, s, mom);
+                        build_timeline(&tline, s);
+                        mom_n = s->nframes; mom_sig = msig; mom_valid = 1;
+                    }
+                }
+                if (mom_valid) {
+                    // The head: the frame stepped to, else the middle of the
+                    // image's span.
+                    double head_slot = -1.0;
+                    if (cur_frame >= 0) head_slot = (double) (s->fr_off[cur_frame] / s->stride) + 0.5;
+                    else if (has_head) head_slot = (double) (hq0 + hq1 + 1) / 2.0;
+                    draw_plots(&v, s, &tline, mom, with_att, ax, ay + ch + PLOT_UNDER_WG,
+                               cw, strip_h, wg_q0, span, head_slot);
+                }
+            }
+
             // Press the whereogram to jump to the image at that moment in the
             // recording, and keep dragging to scrub. Only a press that landed
             // on it starts a scrub; once one has, the pointer is clamped to the
             // panel, so wandering off an edge keeps scrubbing along that edge
             // instead of stopping dead.
-            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            if (!help_open && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                 Vector2 m = GetMousePosition();
                 if (m.x >= ax && m.x < ax + cw && m.y >= ay && m.y < ay + ch) {
                     cov_drag = 1;
@@ -5380,14 +6032,13 @@ int main(int argc, char **argv)
         else if (newer[0])
             draw_text(newer, 12, GetScreenHeight() - 42, 14, (Color){ 240, 196, 64, 255 });
 
-        // help footer
+        // help footer: the few keys used most, and where the rest are
         const char *help =
-            "Up/Down experiment   Left/Right image  shift: frame   F2 fine stepping   drag whereogram: scrub + time span, wheel zooms"
-            "   globe: drag turns, two-finger press-drag turns about the satellite, scroll zooms, g resets"
-            "   Space play/pause   ,/. speed   f steps/sweep   s zoom   a scale"
-            "   z/x min  c/v max   m colour map   b clean  B step   k night-reference bg   n bg window   e median/mean"
-            "   t favourite  T favourites only   d re-download commands   F5 refresh  shift-F5 rebuild  q quit";
+            "F1 all the keys   Up/Down experiment   Left/Right image   Space play   "
+            "b clean   k night bg   p plots   q quit";
         draw_text(help, 12, GetScreenHeight() - 22, 12, (Color){ 150, 150, 160, 255 });
+
+        if (help_open) draw_help();
 
         EndDrawing();
     }
@@ -5405,6 +6056,7 @@ int main(int argc, char **argv)
     beacon_attitude_free();
     if (cov_tex.id != 0) UnloadTexture(cov_tex);
     if (g_ui_font_loaded) UnloadFont(g_ui_font);
+    unload_size_fonts();
     CloseWindow();
 
     free(rows);
@@ -5414,6 +6066,8 @@ int main(int argc, char **argv)
     free_clean(&v);
     free(cov_pix);
     free(wg_missing);
+    free(mom);
+    free_timeline(&tline);
     return 0;
 }
 

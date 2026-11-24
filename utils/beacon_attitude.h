@@ -81,6 +81,13 @@ int beacon_attitude_load(const char *db_path, const char *cache_name, int rebuil
 int beacon_attitude_nearest(double unix_ms, double max_age_s,
                             globe_attitude_t *out);
 
+// Every attitude from t0_ms to t1_ms, both ends included, in time order,
+// for a viewer that plots them against time. The first max of them go into
+// ts_ms[] (unix ms) and out[] (age_s zero); pass max 0 and NULLs to count
+// them. Returns how many the span holds, which may be more than max.
+int beacon_attitude_span(double t0_ms, double t1_ms, int max,
+                         double *ts_ms, globe_attitude_t *out);
+
 // How many attitudes are loaded, for a viewer that wants to say so.
 int beacon_attitude_count(void);
 

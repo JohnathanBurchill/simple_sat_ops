@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on `main`, commit
-`9629e12` (2026-11-17). This is a working draft.
+`f3d8151` (2026-11-17). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -3227,6 +3227,28 @@ columns. The readout needs times on both ends; frames whose capture time never
 came down are passed over rather than answered with, and if no frame of the
 recording carries one the band is drawn without a label.
 
+**Plots under the whereogram (`p`).** Time series on the whereogram's own
+horizontal axis - the same stretch of the file, zoomed with it, with the
+playback head a faint upright through them. The first strip is each frame's
+**first moment** across its strip, in pixels from the middle:
+sum C_y (y - 32.5) / sum C_y, where y is the pixel's row in the whereogram
+(0 at the top) and C_y = max(counts - threshold, 0). The counts are whatever the
+whereogram shows, raw or cleaned; the threshold starts at 2000 DN, the pedestal
+both sit on, and `[`/`]` move it. A frame with nothing above the threshold has
+no moment and no dot. The strip runs the way the whereogram does, larger values
+lower, so the trace follows the ridge it measures. When an extended beacon or an
+ADCS SD-card log record falls within the recording (or two minutes either side),
+three more strips show the **roll, pitch and yaw**, a dot at each record and a
+line between records two minutes apart or less. Each strip is scaled to what it
+shows, with its range at the right-hand end, and the UTC times of the stretch's
+two ends are under the last one. The whereogram keeps its width and gives up a
+third of its height to make room; in a window too short for them a line says so.
+**`h` hides the aux panel**, and the whereogram and the plots move up into the
+room it leaves.
+On the 2026-11-14 08:33 run, whose SD-card log covers it end to end (every
+10 s, 08:33:27 to 08:42:17), the moment cleaned with `k` holds near +4.3 px
+while the face is pitched down to -86 deg, and goes negative as it pitches up.
+
 **Where it was (the globe).** Under the experiment list is the Earth: NASA's
 Blue Marble wrapped on a sphere and lit from where the Sun actually stood while
 the MPI was recording, so the part of a pass flown in darkness is drawn dark,
@@ -3368,6 +3390,11 @@ defaults. Every value is range-checked on the way in, and a key the file does
 not carry keeps its built-in default, so a file written by another build is
 still worth reading.
 
+**`F1` shows every key** in a dialog over the window; `F1` or `Esc` closes it
+(`Esc` quits the viewer only while the dialog is closed). The keys keep working
+behind it, the mouse does not. The line along the foot of the window names only
+the few keys used most.
+
 Keys: `Up`/`Down` change experiment, `Left`/`Right` scrub images (or click or
 drag the whereogram to scrub, which also rules off the time it spans, and scroll over it to zoom), `Space` plays/pauses,
 `shift-Left`/`shift-Right` step a frame at a time and `shift-Space` plays that
@@ -3378,7 +3405,9 @@ window (hold `Shift` for coarse steps), `m` cycles the colour map, `b` toggles
 the cleaned imagery and `shift-B` moves between its steps, `k` switches it to
 the night reference background, `n` sets how many
 images its background is taken over and `e` switches that between median and
-mean,
+mean, `p` turns the plots under the whereogram on and off and `[`/`]` move the
+first moment's threshold (50 DN a press, 500 with `Shift`), `h` hides the aux
+panel,
 `t` tags a favourite and `shift-T` shows the favourites only,
 `d` writes
 the re-download

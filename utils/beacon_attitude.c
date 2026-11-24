@@ -532,3 +532,28 @@ int beacon_attitude_nearest(double unix_ms, double max_age_s,
     out->from_log  = g_rows[best].from_log;
     return 1;
 }
+
+int beacon_attitude_span(double t0_ms, double t1_ms, int max,
+                         double *ts_ms, globe_attitude_t *out)
+{
+    // Bisect to the first one at or after t0_ms, then walk to t1_ms.
+    int lo = 0, hi = g_n;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (g_rows[mid].ts_ms < t0_ms) lo = mid + 1;
+        else                           hi = mid;
+    }
+    int n = 0;
+    for (int i = lo; i < g_n && g_rows[i].ts_ms <= t1_ms; i++, n++) {
+        if (n >= max) continue;
+        globe_attitude_t a = {0};
+        a.have      = 1;
+        a.roll_deg  = g_rows[i].roll_deg;
+        a.pitch_deg = g_rows[i].pitch_deg;
+        a.yaw_deg   = g_rows[i].yaw_deg;
+        a.from_log  = g_rows[i].from_log;
+        ts_ms[n] = g_rows[i].ts_ms;
+        out[n] = a;
+    }
+    return n;
+}
