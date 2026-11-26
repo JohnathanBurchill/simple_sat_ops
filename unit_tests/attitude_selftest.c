@@ -33,6 +33,10 @@
         calculation puts it, and a miss leaves hit clear.
       - attitude_eci_to_geodetic: round-trips three places, wraps
         longitude into -180..180, and puts the pole at 90 degrees.
+      - attitude_slerp_rpy: its ends are the two attitudes, the points
+        between lie on the shortest turn at the right share of its angle
+        (measured from the body frames, not quaternions), and it goes
+        the short way round through yaw 180.
 
     Exit status: 0 = all tests passed, non-zero = failure.
 
@@ -488,6 +492,71 @@ static void test_eci_to_earth_fixed(void)
            "earth-fixed: and so does a yawed one");
 }
 
+// The rotation angle, radians, between the body frames two attitudes put on
+// the same orbit frame: from the trace of one frame's axes against the
+// other's, which needs no quaternions, so it checks attitude_slerp_rpy from
+// outside rather than against its own algebra.
+static double frame_angle(const attitude_rpy_t *a, const attitude_rpy_t *b)
+{
+    double ox[3], oy[3], oz[3], ax[3], ay[3], az[3], bx[3], by[3], bz[3];
+    attitude_orbit_frame(r_eq, v_eq, ox, oy, oz);
+    attitude_body_axes(ox, oy, oz, a, ax, ay, az);
+    attitude_body_axes(ox, oy, oz, b, bx, by, bz);
+    double c = (vdot3(ax, bx) + vdot3(ay, by) + vdot3(az, bz) - 1.0) / 2.0;
+    if (c > 1.0) c = 1.0;
+    if (c < -1.0) c = -1.0;
+    return acos(c);
+}
+
+static void test_slerp(void)
+{
+    // Two unremarkable attitudes, all three angles different, 1/10 Hz
+    // ADCS log records apart as far as this test cares.
+    attitude_rpy_t a = { .roll_deg = 12.0, .pitch_deg = -40.0, .yaw_deg = 25.0 };
+    attitude_rpy_t b = { .roll_deg = -8.0, .pitch_deg = -75.0, .yaw_deg = 60.0 };
+    attitude_rpy_t q;
+
+    // The ends are the two attitudes themselves. Compared as frames, since
+    // the same rotation can come back as other angles.
+    attitude_slerp_rpy(&a, &b, 0.0, &q);
+    tap_ok(frame_angle(&q, &a) < 1e-7, "slerp f = 0 is the first attitude");
+    attitude_slerp_rpy(&a, &b, 1.0, &q);
+    tap_ok(frame_angle(&q, &b) < 1e-7, "slerp f = 1 is the second attitude");
+
+    // A steady turn about one axis puts the point f of the way along at f
+    // of the whole angle from the start and the rest from the end; the two
+    // adding up to the whole is what puts it on the shortest path. Blending
+    // the three angles one by one misses this by degrees for these two.
+    // 1e-9 rad: acos near these angles (tens of degrees) costs a few
+    // ulps of the cosine, far below a degree's 1.7e-2 rad.
+    const double whole = frame_angle(&a, &b);
+    const double fs[2] = { 0.5, 0.25 };
+    for (int i = 0; i < 2; i++) {
+        attitude_slerp_rpy(&a, &b, fs[i], &q);
+        double da = frame_angle(&a, &q), db = frame_angle(&q, &b);
+        tap_okf(fabs(da - fs[i] * whole) < 1e-9 && fabs(db - (1.0 - fs[i]) * whole) < 1e-9,
+                "slerp f = %.2f: %.4f and %.4f rad of a %.4f rad turn",
+                fs[i], da, db, whole);
+    }
+
+    // Yaw wrapping through 180: halfway from 170 to -170 is 180, twenty
+    // degrees round, not 0 the long way. Blending the angles gives 0.
+    attitude_rpy_t w0 = { .yaw_deg = 170.0 }, w1 = { .yaw_deg = -170.0 };
+    attitude_rpy_t w180 = { .yaw_deg = 180.0 };
+    attitude_slerp_rpy(&w0, &w1, 0.5, &q);
+    tap_okf(frame_angle(&q, &w180) < 1e-7,
+            "slerp across yaw 180: halfway from 170 to -170 is 180 (got %.3f)",
+            q.yaw_deg);
+
+    // Yaw 0 and 300 are 60 degrees apart the short way; halfway is -30.
+    attitude_rpy_t s0 = { .yaw_deg = 0.0 }, s1 = { .yaw_deg = 300.0 };
+    attitude_rpy_t sm = { .yaw_deg = -30.0 };
+    attitude_slerp_rpy(&s0, &s1, 0.5, &q);
+    tap_okf(frame_angle(&q, &sm) < 1e-7,
+            "slerp takes the shorter way: halfway from yaw 0 to 300 is -30 (got %.3f)",
+            q.yaw_deg);
+}
+
 int main(void)
 {
     test_orbit_frame();
@@ -499,5 +568,6 @@ int main(void)
     test_solve();
     test_eci_to_geodetic();
     test_eci_to_earth_fixed();
+    test_slerp();
     return tap_done();
 }

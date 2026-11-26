@@ -22,6 +22,7 @@
 #include "beacon_attitude.h"
 
 #include "adcs_sdlog.h"
+#include "attitude.h"
 #include "beacon_cts1.h"
 #include "bulk_size.h"
 #include "viewer_cache.h"
@@ -530,6 +531,33 @@ int beacon_attitude_nearest(double unix_ms, double max_age_s,
     out->yaw_deg   = g_rows[best].yaw_deg;
     out->age_s     = age_s;
     out->from_log  = g_rows[best].from_log;
+    return 1;
+}
+
+int beacon_attitude_at(double unix_ms, double max_age_s, globe_attitude_t *out)
+{
+    if (!beacon_attitude_nearest(unix_ms, max_age_s, out)) return 0;
+
+    // The records either side of the moment: hi the first at or after it.
+    int lo = 0, hi = g_n;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (g_rows[mid].ts_ms < unix_ms) lo = mid + 1;
+        else                             hi = mid;
+    }
+    if (hi == 0 || hi == g_n) return 1;
+    const att_row_t *a = &g_rows[hi - 1], *b = &g_rows[hi];
+    const double gap_ms = b->ts_ms - a->ts_ms;
+    if (gap_ms <= 0.0 || gap_ms > BEACON_ATTITUDE_INTERP_GAP_S * 1000.0) return 1;
+
+    attitude_rpy_t ra = { a->roll_deg, a->pitch_deg, a->yaw_deg };
+    attitude_rpy_t rb = { b->roll_deg, b->pitch_deg, b->yaw_deg };
+    attitude_rpy_t r;
+    attitude_slerp_rpy(&ra, &rb, (unix_ms - a->ts_ms) / gap_ms, &r);
+    out->roll_deg  = r.roll_deg;
+    out->pitch_deg = r.pitch_deg;
+    out->yaw_deg   = r.yaw_deg;
+    out->interp    = 1;
     return 1;
 }
 

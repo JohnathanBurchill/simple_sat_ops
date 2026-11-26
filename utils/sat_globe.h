@@ -176,6 +176,10 @@ typedef struct {
     // 1 if they came from the SD-card log, 0 from a beacon. The caption
     // names which.
     int    from_log;
+
+    // 1 if the angles were interpolated between two records rather than
+    // taken from the nearer one.
+    int    interp;
 } globe_attitude_t;
 
 typedef struct {

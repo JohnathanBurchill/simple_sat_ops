@@ -101,6 +101,66 @@ void attitude_body_axes(const double ox[3], const double oy[3],
     }
 }
 
+// The quaternion of the same 3-2-1 rotation attitude_body_axes builds as a
+// matrix, w first: the product of the half-angle rotations about Z, then Y,
+// then X.
+static void rpy_to_quat(const attitude_rpy_t *rpy, double q[4])
+{
+    const double h = M_PI / 360.0;
+    const double cr = cos(rpy->roll_deg  * h), sr = sin(rpy->roll_deg  * h);
+    const double cp = cos(rpy->pitch_deg * h), sp = sin(rpy->pitch_deg * h);
+    const double cy = cos(rpy->yaw_deg   * h), sy = sin(rpy->yaw_deg   * h);
+    q[0] = cr * cp * cy + sr * sp * sy;
+    q[1] = sr * cp * cy - cr * sp * sy;
+    q[2] = cr * sp * cy + sr * cp * sy;
+    q[3] = cr * cp * sy - sr * sp * cy;
+}
+
+static void quat_to_rpy(const double q[4], attitude_rpy_t *rpy)
+{
+    const double r2d = 180.0 / M_PI;
+    const double w = q[0], x = q[1], y = q[2], z = q[3];
+    double s = 2.0 * (w * y - z * x);
+    if (s > 1.0) s = 1.0;
+    if (s < -1.0) s = -1.0;
+    rpy->roll_deg  = atan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y)) * r2d;
+    rpy->pitch_deg = asin(s) * r2d;
+    rpy->yaw_deg   = atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z)) * r2d;
+}
+
+void attitude_slerp_rpy(const attitude_rpy_t *a, const attitude_rpy_t *b,
+                        double f, attitude_rpy_t *out)
+{
+    double qa[4], qb[4], q[4];
+    rpy_to_quat(a, qa);
+    rpy_to_quat(b, qb);
+
+    // q and -q are the same rotation; flipping b onto a's side of the
+    // sphere is what makes this the shorter way round.
+    double d = qa[0] * qb[0] + qa[1] * qb[1] + qa[2] * qb[2] + qa[3] * qb[3];
+    if (d < 0.0) {
+        d = -d;
+        for (int i = 0; i < 4; i++) qb[i] = -qb[i];
+    }
+
+    // Two rotations all but equal leave sin(theta) near zero; there a
+    // straight blend, renormalized, is the same to rounding.
+    double ka = 1.0 - f, kb = f;
+    if (d < 0.9995) {
+        const double th = acos(d), st = sin(th);
+        ka = sin((1.0 - f) * th) / st;
+        kb = sin(f * th) / st;
+    }
+    double n = 0.0;
+    for (int i = 0; i < 4; i++) {
+        q[i] = ka * qa[i] + kb * qb[i];
+        n += q[i] * q[i];
+    }
+    n = sqrt(n);
+    for (int i = 0; i < 4; i++) q[i] /= n;
+    quat_to_rpy(q, out);
+}
+
 int attitude_ray_sphere(const double p[3], const double d[3],
                         double R_km, double *t_km)
 {

@@ -81,6 +81,18 @@ int beacon_attitude_load(const char *db_path, const char *cache_name, int rebuil
 int beacon_attitude_nearest(double unix_ms, double max_age_s,
                             globe_attitude_t *out);
 
+// Records at most this far apart are taken to be one steady turn, and the
+// moments between them are interpolated -- the same two minutes the plots
+// join records with a line across.
+#define BEACON_ATTITUDE_INTERP_GAP_S 120.0
+
+// As beacon_attitude_nearest, but between two records no more than
+// BEACON_ATTITUDE_INTERP_GAP_S apart the attitude is the spherical
+// interpolation of the two (attitude_slerp_rpy) at the moment, and interp is
+// set. age_s and from_log are still the nearer record's. This is what turns
+// a 10 s ADCS log into a smooth turn rather than a step every 10 s.
+int beacon_attitude_at(double unix_ms, double max_age_s, globe_attitude_t *out);
+
 // Every attitude from t0_ms to t1_ms, both ends included, in time order,
 // for a viewer that plots them against time. The first max of them go into
 // ts_ms[] (unix ms) and out[] (age_s zero); pass max 0 and NULLs to count

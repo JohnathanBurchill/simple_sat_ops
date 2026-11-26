@@ -103,6 +103,15 @@ void attitude_body_axes(const double ox[3], const double oy[3],
                         const double oz[3], const attitude_rpy_t *rpy,
                         double bx[3], double by[3], double bz[3]);
 
+// The attitude a fraction f of the way from a to b (f = 0 gives a, f = 1
+// gives b), turning at a steady rate about one fixed axis by the shorter way
+// round: the two rotations as quaternions, spherically interpolated, and
+// read back out as angles. Interpolating the three angles one by one
+// instead goes wrong where yaw or roll wraps through 180 degrees, and
+// near pitch +-90 where they trade off against each other.
+void attitude_slerp_rpy(const attitude_rpy_t *a, const attitude_rpy_t *b,
+                        double f, attitude_rpy_t *out);
+
 // Where a ray from p along unit vector d first meets a sphere of radius
 // R about the origin. Returns 1 and the distance along the ray in
 // *t_km, or 0 if the ray misses the sphere or points away from it.

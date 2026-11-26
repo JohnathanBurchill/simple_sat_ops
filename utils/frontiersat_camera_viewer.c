@@ -1865,14 +1865,14 @@ int main(int argc, char **argv)
         if (strcmp(globe.track_key, track_key) != 0) {
             globe_set_track(&globe, track_key,
                             dot_ms - CAM_TRACK_HALF_MS, dot_ms + CAM_TRACK_HALF_MS);
-            // Which way it was facing when the shutter went, from the
-            // nearest extended beacon or log record that carried an
-            // attitude. Most pictures have none -- the blob has to have
+            // Which way it was facing when the shutter went: slerped
+            // between the extended beacons or log records either side of
+            // it when they are close enough, else the nearest one. Most pictures have none -- the blob has to have
             // been running, or a log covering the moment been downloaded,
             // and the ADCS has to have been estimating -- and then the
             // globe draws the track without a pointing direction.
             globe_attitude_t att = {0};
-            beacon_attitude_nearest(dot_ms, BEACON_ATTITUDE_MAX_AGE_S, &att);
+            beacon_attitude_at(dot_ms, BEACON_ATTITUDE_MAX_AGE_S, &att);
             globe_set_attitude(&globe, &att);
         }
 
