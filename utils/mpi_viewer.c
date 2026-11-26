@@ -217,7 +217,10 @@
     frames share a pixel once the recording is longer than the panel is wide,
     and they are averaged; the wheel over the panel zooms in on the playback
     head, down to three sweeps, and from one pixel a frame on the stretch under
-    the head is the image itself.
+    the head is the image itself. A drag across the panel zooms to the stretch
+    it covered, which then stays put rather than following the head until the
+    head runs off it, and a right click walks back out one drag zoom at a time
+    and then to the whole recording.
 
     Plots (p): under the whereogram, on its horizontal axis -- the same stretch
     of the file, zoomed with it, the playback head a faint upright through them
@@ -241,8 +244,8 @@
     on the dialog lands on nothing under it. The line along the foot of the
     window names only the few keys used most.
 
-    Time ruler: a press on the whereogram jumps to that moment in the recording
-    and dragging scrubs, and while the button is down the drag also measures.
+    Time ruler: a press on the whereogram jumps to that moment in the recording,
+    and a shift-drag scrubs, and while the button is down it also measures.
     The stretch between where the press landed and the pointer is marked on the
     panel, with the times of its two ends read out in UTC and the span between
     them. It measures the recording, not the screen: the ends are the capture
@@ -3400,7 +3403,10 @@ static const help_row_t g_help[] = {
     { "F2",                "fine stepping: plain keys go by frame" },
     { "Space",             "play / pause (shift: by frame)" },
     { ", / .",             "slower / faster" },
-    { "click whereogram",  "jump there; drag scrubs and measures" },
+    { "click whereogram",  "jump there" },
+    { "drag whereogram",   "zoom to the stretch dragged across" },
+    { "shift-drag",        "scrub and measure the stretch" },
+    { "right click",       "walk the zoom back out" },
     { "wheel whereogram",  "zoom about the playback head" },
     { NULL, "Image" },
     { "f",                 "steps per sweep: auto, 8, 16" },
@@ -3760,6 +3766,14 @@ static Color cmap_color(int map, unsigned char val)
 // on any panel worth drawing is well past one pixel a frame.
 #define WG_ZOOM_RATE     0.25
 #define WG_ZOOM_SWEEPS   3
+// How many drag zooms a right click can walk back out through.
+#define WG_ZOOM_STACK    32
+// How far, in screen pixels, a press on the whereogram must move before it is
+// a drag that zooms rather than a click that jumps.
+#define WG_DRAG_MIN_PX   4
+// What a press held on the whereogram is doing.
+#define WG_DRAG_ZOOM     1
+#define WG_DRAG_MEASURE  2
 
 // The panel columns [*c0, *c1) slot q of the file is drawn across, on a panel w
 // columns wide showing the n slots from q0. A slot gets one column when there
@@ -5051,11 +5065,22 @@ int main(int argc, char **argv)
     // another one (wg_sel) goes back out to the whole of it.
     long wg_span = 0, wg_q0 = 0;
     int wg_sel = -1;
-    // Set while the pointer is scrubbing the whereogram, so a press that
-    // began there keeps control until the button is let go -- and a press that
-    // began anywhere else never takes it. cov_anchor is the byte the press
-    // landed on, which the time ruler measures from.
-    int cov_drag = 0;
+    // A drag zooms to the stretch it covered and pins it there: the stretch
+    // then stays put rather than following the playback head, until the head
+    // runs off it. Each drag zoom pushes the view it left onto wg_stack, and a
+    // right click pops one back, or goes out to the whole recording once the
+    // stack is empty.
+    typedef struct { long span, q0; int pinned; } wg_view_t;
+    wg_view_t wg_stack[WG_ZOOM_STACK];
+    int wg_depth = 0, wg_pinned = 0;
+    // Set while a press that began on the whereogram is held, so it keeps
+    // control until the button is let go -- and a press that began anywhere
+    // else never takes it: WG_DRAG_ZOOM for a plain drag, which marks out a
+    // stretch to zoom to; WG_DRAG_MEASURE for a shift-drag, which scrubs and
+    // measures. cov_anchor is the byte the press landed on, which both measure
+    // from, and cov_press_x where on screen it landed. cov_zoom_now is raised
+    // for one frame when a zoom drag is let go.
+    int cov_drag = 0, cov_zoom_now = 0, cov_press_x = 0;
     long cov_anchor = 0;
     // The plots' data: every frame's first moment and the recording's clock
     // against its bytes, rebuilt with the whereogram when what it shows
@@ -5083,10 +5108,14 @@ int main(int argc, char **argv)
         if (list_h < 0) list_h = 0;   // a window shorter than its own headings
 
         // ---- input ----
-        // Letting the button go ends a whereogram scrub. Checked here rather
-        // than beside the panel itself, which is not drawn at all in a window
-        // too small for it -- a scrub must not survive that.
-        if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) cov_drag = 0;
+        // Letting the button go ends a whereogram drag, and a zoom drag zooms
+        // as it ends. Checked here rather than beside the panel itself, which
+        // is not drawn at all in a window too small for it -- a drag must not
+        // survive that.
+        if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+            cov_zoom_now = cov_drag == WG_DRAG_ZOOM;
+            cov_drag = 0;
+        }
 
         // F1 opens and closes the key reference, and Esc closes it too -- so
         // while it is open Esc stops being the key that quits the viewer. The
@@ -5531,12 +5560,13 @@ int main(int argc, char **argv)
         if (globe_h > 0) {
             double dot_ms = frame_time >= 0 ? frame_time : s->t_start_ms;
             // Which way the satellite was facing at the moment the
-            // playback head is on, from the nearest extended beacon or
-            // log record that carried an attitude. Looked up every frame,
+            // playback head is on: slerped between the extended beacons or
+            // log records either side of it when they are close enough,
+            // else the nearest one. Looked up every frame,
             // since the head moves through the recording; it is a bisect
             // over a few tens of thousands of moments, so it costs nothing.
             globe_attitude_t att = {0};
-            beacon_attitude_nearest(dot_ms, BEACON_ATTITUDE_MAX_AGE_S, &att);
+            beacon_attitude_at(dot_ms, BEACON_ATTITUDE_MAX_AGE_S, &att);
             globe_set_attitude(&globe, &att);
             globe_draw(&globe, 0, globe_y, LEFT_W, globe_h, dot_ms, "Ground track");
         }
@@ -5794,13 +5824,17 @@ int main(int argc, char **argv)
             if (strip_h > PLOT_MAX_H) strip_h = PLOT_MAX_H;
         }
         if (cw >= 80 && ch >= 20) {
-            // The stretch on show. The wheel over the panel zooms in and out,
-            // and the stretch stays centred on the playback head -- except
-            // while a scrub is under way, which has to read the pointer against
-            // the panel it pressed on, not one sliding along under it.
+            // The stretch on show. The wheel over the panel zooms in and out
+            // about the playback head, a drag zooms to the stretch it covered,
+            // and a right click walks back out. A wheel-zoomed stretch stays
+            // centred on the head; a drag-zoomed one stays where the drag put
+            // it until the head leaves it. Neither moves while a drag is under
+            // way, which has to read the pointer against the panel it pressed
+            // on, not one sliding along under it.
             long nslot = s->size / s->stride;
             if (nslot < 1) nslot = 1;
-            if (v.sel != wg_sel) { wg_span = 0; wg_sel = v.sel; }
+            long closest = (long) WG_ZOOM_SWEEPS * v.ncols;
+            if (v.sel != wg_sel) { wg_span = 0; wg_depth = 0; wg_pinned = 0; wg_sel = v.sel; }
             {
                 Vector2 m = GetMousePosition();
                 int over = !help_open && m.x >= ax && m.x < ax + cw && m.y >= ay && m.y < ay + ch;
@@ -5808,16 +5842,63 @@ int main(int argc, char **argv)
                 if (wheel != 0.0f) {
                     long span = wg_span > 0 ? wg_span : nslot;
                     span = (long) ((double) span * exp(-WG_ZOOM_RATE * (double) wheel));
-                    long closest = (long) WG_ZOOM_SWEEPS * v.ncols;
                     if (span < closest) span = closest;
                     wg_span = span >= nslot ? 0 : span;
+                    wg_pinned = 0;
+                }
+                if (over && !cov_drag && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) {
+                    if (wg_depth > 0) {
+                        wg_depth--;
+                        wg_span = wg_stack[wg_depth].span;
+                        wg_q0 = wg_stack[wg_depth].q0;
+                        wg_pinned = wg_stack[wg_depth].pinned;
+                    } else {
+                        wg_span = 0;
+                        wg_pinned = 0;
+                    }
+                }
+                // A zoom drag let go: zoom to the slots between where it was
+                // pressed and where it was let go, opened out about their
+                // middle to the closest zoom the wheel allows. One that moved
+                // only a few pixels was a click, which has already jumped.
+                if (cov_zoom_now && cov_w > 0) {
+                    int mx = (int) m.x - ax;
+                    if (mx < 0) mx = 0;
+                    if (mx > cw - 1) mx = cw - 1;
+                    if (abs(ax + mx - cov_press_x) >= WG_DRAG_MIN_PX) {
+                        long qa = cov_anchor / s->stride;
+                        long qb = wg_byte_of_col(wg_q0, wg_span > 0 ? wg_span : nslot,
+                                                 cov_w, mx * cov_w / cw, s->stride) / s->stride;
+                        if (qb < qa) { long t = qa; qa = qb; qb = t; }
+                        long span = qb - qa + 1;
+                        long q0 = qa;
+                        if (span < closest) {
+                            q0 = (qa + qb + 1) / 2 - closest / 2;
+                            span = closest;
+                        }
+                        if (wg_depth == WG_ZOOM_STACK) {
+                            memmove(wg_stack, wg_stack + 1, (WG_ZOOM_STACK - 1) * sizeof *wg_stack);
+                            wg_depth--;
+                        }
+                        wg_stack[wg_depth].span = wg_span;
+                        wg_stack[wg_depth].q0 = wg_q0;
+                        wg_stack[wg_depth].pinned = wg_pinned;
+                        wg_depth++;
+                        wg_span = span >= nslot ? 0 : span;
+                        wg_q0 = q0;
+                        wg_pinned = 1;
+                    }
                 }
             }
+            cov_zoom_now = 0;
             long span = wg_span > 0 ? wg_span : nslot;
             long hq0 = 0, hq1 = 0;
             int has_head = v.n_img > 0 && image_slot_span(&v, s, v.img_pos, &hq0, &hq1);
+            long hmid = (hq0 + hq1 + 1) / 2;
             if (wg_span == 0) wg_q0 = 0;
-            else if (!cov_drag && has_head) wg_q0 = (hq0 + hq1 + 1) / 2 - span / 2;
+            else if (cov_drag) {}
+            else if (wg_pinned && has_head && hmid >= wg_q0 && hmid < wg_q0 + span) {}
+            else if (has_head) { wg_q0 = hmid - span / 2; wg_pinned = 0; }
             if (wg_q0 > nslot - span) wg_q0 = nslot - span;
             if (wg_q0 < 0) wg_q0 = 0;
 
@@ -5970,19 +6051,37 @@ int main(int argc, char **argv)
             }
 
             // Press the whereogram to jump to the image at that moment in the
-            // recording, and keep dragging to scrub. Only a press that landed
-            // on it starts a scrub; once one has, the pointer is clamped to the
-            // panel, so wandering off an edge keeps scrubbing along that edge
+            // recording. A plain drag then marks out a stretch to zoom to; a
+            // shift-drag scrubs and measures instead. Only a press that landed
+            // on the panel starts either; once one has, the pointer is clamped
+            // to the panel, so wandering off an edge carries on along that edge
             // instead of stopping dead.
             if (!help_open && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                 Vector2 m = GetMousePosition();
                 if (m.x >= ax && m.x < ax + cw && m.y >= ay && m.y < ay + ch) {
-                    cov_drag = 1;
+                    int shifted = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+                    cov_drag = shifted ? WG_DRAG_MEASURE : WG_DRAG_ZOOM;
+                    cov_press_x = (int) m.x;
                     cov_anchor = wg_byte_of_col(wg_q0, span, cov_w,
                                                 ((int) m.x - ax) * cov_w / cw, s->stride);
+                    int img = v.n_img > 0 ? image_nearest_byte(&v, s, cov_anchor) : -1;
+                    if (img >= 0) { v.img_pos = img; v.playing = 0; }
                 }
             }
-            if (cov_drag && v.n_img > 0) {
+            if (cov_drag == WG_DRAG_ZOOM) {
+                // The stretch a zoom drag has marked out so far, once it has
+                // moved far enough not to be a click.
+                int mx = (int) GetMousePosition().x;
+                if (mx < ax) mx = ax;
+                if (mx > ax + cw - 1) mx = ax + cw - 1;
+                if (abs(mx - cov_press_x) >= WG_DRAG_MIN_PX) {
+                    int rx0 = cov_press_x < mx ? cov_press_x : mx;
+                    int rx1 = cov_press_x < mx ? mx : cov_press_x;
+                    DrawRectangle(rx0, ay, rx1 - rx0, ch, (Color){ 120, 180, 255, 50 });
+                    DrawRectangleLines(rx0, ay, rx1 - rx0, ch, (Color){ 120, 180, 255, 200 });
+                }
+            }
+            if (cov_drag == WG_DRAG_MEASURE && v.n_img > 0) {
                 Vector2 m = GetMousePosition();
                 int mx = (int) m.x - ax;
                 if (mx < 0) mx = 0;

@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on `main`, commit
-`f3d8151` (2026-11-17). This is a working draft.
+`7526e3f` (2026-11-23). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -2558,7 +2558,9 @@ satellite was rolled about that look. The caption under the disc reads it out
 on two lines - *"34 deg off nadir, 22 left"* and *"looking at 51.2 N 112.8 W
 (beacon)"* - and says `looking past the limb` instead, with the ray dashed, when
 the face was aimed above the horizon. The word in brackets says where the
-attitude came from: `beacon` or `ADCS log`. The nadir face is the one the
+attitude came from: `beacon` or `ADCS log`, with `interpolated` added when the
+moment fell between two records no more than two minutes apart and the attitude
+was slerped between them. The nadir face is the one the
 ADCS's nadir sensor is on, which is the boom camera itself, so at a level
 attitude the ray goes straight down and the picture is of the ground below.
 
@@ -3215,9 +3217,9 @@ extrapolation: the aux panel names the period, the range and how far the worst
 30 s sat off the fit, and turns amber on such a frame. The startup lines print
 the same for each background, with its level drift.
 
-**The time ruler (drag the whereogram).** A press on the whereogram jumps to the
-image at that moment in the recording and dragging scrubs, as before. While the
-button is down the drag is also a ruler: the stretch between where the press
+**The time ruler (shift-drag the whereogram).** A press on the whereogram jumps
+to the image at that moment in the recording. With shift held, dragging then
+scrubs, and while the button is down the drag is also a ruler: the stretch between where the press
 landed and where the pointer is now is marked on the panel, and the times of its
 two ends are read out above it in UTC with the span between them
 (`06:33:41.2 to 06:35:07.8 UTC   1 m 26.6 s`). It measures the recording rather
@@ -3395,8 +3397,10 @@ still worth reading.
 behind it, the mouse does not. The line along the foot of the window names only
 the few keys used most.
 
-Keys: `Up`/`Down` change experiment, `Left`/`Right` scrub images (or click or
-drag the whereogram to scrub, which also rules off the time it spans, and scroll over it to zoom), `Space` plays/pauses,
+Keys: `Up`/`Down` change experiment, `Left`/`Right` scrub images (or click the
+whereogram to jump, drag across it to zoom to that stretch, right-click to walk
+the zoom back out, shift-drag to scrub and rule off the time it spans, and
+scroll over it to zoom about the playback head), `Space` plays/pauses,
 `shift-Left`/`shift-Right` step a frame at a time and `shift-Space` plays that
 way, `F2` turns fine stepping on for the plain keys, `,`/`.`
 set the playback speed, `f` cycles frames-per-image (auto/8/16), `s` zoom, `a` cycles the colour scale (auto-image / auto-experiment
@@ -3477,6 +3481,10 @@ time and folds frames of the images either side into its end columns.
 **Scrolling over the whereogram zooms it** in and out about the playback head,
 as far as three sweeps - the image on screen and one either side of it - and
 while zoomed the stretch on show stays centred on the head as you play or step.
+**Dragging across the whereogram zooms to the stretch dragged over** (opened out
+to three sweeps if it was narrower), and that stretch stays put rather than
+following the head, until playing or stepping carries the head off it. **A right
+click walks back out**, one drag zoom at a time and then to the whole recording.
 From one pixel a frame the stretch under the head is the image itself, colour
 for colour. The panel's top right says how many frames go into each pixel, or
 how many pixels each frame gets. Choosing another experiment goes back out to
