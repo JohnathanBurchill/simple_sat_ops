@@ -282,9 +282,12 @@ static const plan_field_t MPI_FIELDS[] = {
       "per enable; {DATE} and {TIME} are its UTC start" },
     { "on_s", "On", F_DUR, "0", 0, 86400, NULL, "segment length (0: one continuous run)" },
     { "off_s", "Off", F_DUR, "5s", 0, 3600, NULL, "gap between segments" },
-    { "power_lead", "Power-on lead", F_DUR, "9m", 0, 7200, NULL,
-      "switch the MPI on this long before the start (0: assume it is on)" },
-    { "power_off", "Power off after", F_BOOL, "1", 0, -1, NULL, "" },
+    { "power_lead", "Power-on lead", F_DUR, "0", 0, 7200, NULL,
+      "0: the recording switches the MPI on itself (mpi_enable_active_mode waits the 5 s it "
+      "takes to boot), and an MPI command gets power just long enough before the start; "
+      "otherwise switch it on this long before" },
+    { "power_off", "Power off after", F_BOOL, "0", 0, -1, NULL,
+      "also switch the channels off after the run (mpi_disable_active_mode already does)" },
     { "no_temp_cutout", "No 60 C cut-out", F_BOOL, "0", 0, -1, NULL,
       "config_set_int_var(MPI_max_temperature_shutoff_celcius,0), as the team has done "
       "before runs; it turns the firmware's over-temperature stop off" },
@@ -357,14 +360,20 @@ static int build_mpi(const plan_t *p, const plan_activity_t *a, int act, plan_ro
         fixed[1] = pitch[0];
     }
 
-    // ---- set-up, ending no later than the start
+    // ---- set-up, ending before the start. mpi_enable_active_mode switches
+    // the MPI on and waits for it to boot, so power lines are written only
+    // when a lead is asked for or a command must reach the MPI first; that
+    // command waits the boot after the 12 V line, however close the spacing.
     int nsetup = (pk_bool(a, "sd_log") ? 1 : 0) + (pointing > 0 ? 1 : 0)
                + (pk_bool(a, "no_temp_cutout") ? 1 : 0);
     double lead = pk_dur(a, "power_lead");
-    int powered = lead > 0.0;
+    int powered = lead > 0.0 || hex[0];
     if (powered) nsetup += 2 + (hex[0] ? 1 : 0);
-    long long t = powered ? start - (long long) llround(lead * 1000.0) : start - nsetup * sp;
-    if (t + (nsetup - 1) * sp >= start && nsetup > 0) {
+    long long boot_gap = hex[0] && sp < MPI_BOOT_MS ? MPI_BOOT_MS : sp;
+    // From the first set-up step to the last
+    long long setup_ms = nsetup > 0 ? (nsetup - 1) * sp + (hex[0] ? boot_gap - sp : 0) : 0;
+    long long t = lead > 0.0 ? start - (long long) llround(lead * 1000.0) : start - setup_ms - sp;
+    if (t + setup_ms >= start && nsetup > 0) {
         snprintf(err, errn, "the power-on lead leaves no room for %d set-up steps %g s apart "
                  "before the start", nsetup, sp / 1000.0);
         return -1;
@@ -393,7 +402,7 @@ static int build_mpi(const plan_t *p, const plan_activity_t *a, int act, plan_ro
         t += sp;
         if (pk_single(out, act, t, rep, rnd, "MPI 12 V on", err, errn,
                       "CTS1+eps_set_channel_enabled(mpi_12v,1)") != 0) return -1;
-        t += sp;
+        t += boot_gap;
         if (hex[0]) {
             if (pk_single(out, act, t, rep, rnd, "MPI command", err, errn,
                           "CTS1+mpi_send_command_get_response_hex(%s)", hex) != 0) return -1;
