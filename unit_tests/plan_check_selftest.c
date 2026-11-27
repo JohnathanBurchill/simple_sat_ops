@@ -386,15 +386,71 @@ static void test_simulation(void)
     done(&r);
     plan_free(&p);
 
-    // The MPI asked to record with its power off
+    // The recording switches the MPI on itself (sat-1-rc3): no power lines
+    // needed, even with the channels known to be off
     base_plan(&p);
     raw(&p, "los+60s", "CTS1+eps_set_channel_enabled(mpi_12v,0)");
     raw(&p, "los+70s", "CTS1+mpi_enable_active_mode(mpi_data/a.mpi)");
+    raw(&p, "los+75s", "CTS1+mpi_send_command_get_response_hex(54 43 05 03 E8)");
     raw(&p, "los+80s", "CTS1+mpi_disable_active_mode()");
     run(&p, -1, &r);
-    tap_okf(count_code(&r, "mpi-unpowered") == 1, "recording with mpi_12v off: an error");
+    tap_okf(count_sev(&r, SEV_ERROR) == 0 && count_sev(&r, SEV_WARN) == 0,
+            "recording with the channels off beforehand, and a command 5 s into it: clean (the "
+            "enable switches them on)");
+    if (count_sev(&r, SEV_ERROR) || count_sev(&r, SEV_WARN)) dump(&r);
     done(&r);
     plan_free(&p);
+
+    // ... but a channel switched off in the middle of a recording
+    base_plan(&p);
+    raw(&p, "los+60s", "CTS1+mpi_enable_active_mode(mpi_data/a.mpi)");
+    raw(&p, "los+70s", "CTS1+eps_set_channel_enabled(mpi_12v,0)");
+    raw(&p, "los+80s", "CTS1+mpi_disable_active_mode()");
+    run(&p, -1, &r);
+    tap_okf(count_code(&r, "mpi-power-cut") == 1, "a channel switched off while recording: a warning");
+    done(&r);
+    plan_free(&p);
+
+    // A command to the MPI needs its power, and the 5 s it takes to boot
+    base_plan(&p);
+    raw(&p, "los+60s", "CTS1+eps_set_channel_enabled(mpi_5v,0)");
+    raw(&p, "los+70s", "CTS1+mpi_send_command_get_response_hex(54 43 05 03 E8)");
+    run(&p, -1, &r);
+    tap_okf(count_code(&r, "mpi-command-unpowered") == 1, "a command to the MPI switched off: an error");
+    done(&r);
+    plan_free(&p);
+    for (int gap = 4; gap <= 5; ++gap) {
+        base_plan(&p);
+        char at[16];
+        snprintf(at, sizeof at, "los+%ds", 70 + gap);
+        raw(&p, "los+60s", "CTS1+eps_set_channel_enabled(mpi_5v,1)");
+        raw(&p, "los+70s", "CTS1+eps_set_channel_enabled(mpi_12v,1)");
+        raw(&p, at, "CTS1+mpi_send_command_get_response_hex(54 43 05 03 E8)");
+        raw(&p, "los+90s", "CTS1+mpi_enable_active_mode(mpi_data/a.mpi)");
+        raw(&p, "los+100s", "CTS1+mpi_disable_active_mode()");
+        run(&p, -1, &r);
+        tap_okf(count_code(&r, "mpi-not-booted") == (gap < 5), "a command %d s after the 12 V "
+                "line: %s", gap, gap < 5 ? "a warning" : "fine");
+        tap_okf(count_code(&r, "mpi-command-unpowered") == 0 && count_code(&r, "mpi-power-left-on") == 0,
+                "... and powered, and switched off by the disable");
+        done(&r);
+        plan_free(&p);
+    }
+
+    // A configured run in segments: each disable switches the MPI off, so
+    // the command applies to the first segment only
+    for (int seg = 0; seg <= 1; ++seg) {
+        base_plan(&p);
+        add(&p, "mpi_run", (const char *const[]) { "start", "los+20m", "stop", "los+23m",
+            "mpi_cmd_hex", "54 43 05 03 E8", "on_s", seg ? "60s" : "0", NULL });
+        run(&p, -1, &r);
+        tap_okf(count_code(&r, "mpi-command-lost") == seg, "an MPI command before a %s run: %s",
+                seg ? "segmented" : "continuous", seg ? "a warning, once" : "fine");
+        tap_okf(count_code(&r, "mpi-not-booted") == 0 && count_code(&r, "mpi-command-unpowered") == 0,
+                "... its command sent after the boot");
+        done(&r);
+        plan_free(&p);
+    }
 
     // An MPI run with power and pitch scan, then a downlink of its file
     base_plan(&p);
@@ -418,9 +474,19 @@ static void test_simulation(void)
     run(&p, -1, &r);
     tap_okf(count_code(&r, "downlink-early") == 1, "downlinking the file while it is written: an error");
     done(&r);
-    // ... and power left on
+    // ... with a power-on lead and no power-off lines: the disable switches it off
     plan_set(&p.act[1], "from", "los+30m", (char[64]){0}, 64);
+    plan_set(&p.act[0], "power_lead", "2m", (char[64]){0}, 64);
     plan_set(&p.act[0], "power_off", "0", (char[64]){0}, 64);
+    run(&p, -1, &r);
+    tap_okf(count_code(&r, "mpi-power-left-on") == 0, "an early power-on, then the disable: not left on");
+    done(&r);
+    plan_free(&p);
+
+    // The MPI switched on and never recorded with, or off
+    base_plan(&p);
+    raw(&p, "los+60s", "CTS1+eps_set_channel_enabled(mpi_5v,1)");
+    raw(&p, "los+70s", "CTS1+eps_set_channel_enabled(mpi_12v,1)");
     run(&p, -1, &r);
     tap_okf(count_code(&r, "mpi-power-left-on") == 1, "the MPI left switched on: a warning");
     done(&r);

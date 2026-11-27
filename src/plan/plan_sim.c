@@ -17,6 +17,9 @@
     GNU General Public License for more details.
 */
 
+// gmtime_r is outside the C99 standard set on glibc.
+#define _GNU_SOURCE
+
 #include "plan_sim.h"
 #include "blob_catalog.h"
 
@@ -24,6 +27,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 // A capture this soon after camera_setup() may find the camera not ready,
 // and this long after it the camera has been switched off again.
@@ -172,7 +176,10 @@ int plan_simulate(const plan_t *p, const plan_rows_t *rows, const plan_entries_t
     int ring = init->ring, beacon = init->ext_beacon, ctrl = init->adcs_control;
     int mpi_active = 0, firehose = 0, sd_log = 0, angles_nonzero = 0;
     int mpi_power_by_plan = 0, gnss_power_by_plan = 0, blobs_deleted = 0;
-    int warned_mpi_power = 0;
+    // When both MPI channels last came on (0: not known), and a command
+    // sent to the MPI: 0 none, 1 in effect, 2 lost to a power-off since
+    long long mpi_on_t = 0, mpi_cmd_t = 0;
+    int mpi_cmd = 0, warned_cmd_lost = 0;
     long long cam_setup = 0;
     int nw = 0, nd = 0;
     open_t o;
@@ -210,26 +217,52 @@ int plan_simulate(const plan_t *p, const plan_rows_t *rows, const plan_entries_t
                 if (on && !o.gnss_pwr) { o.gnss_pwr = t; o.gnss_pwr_act = act; }
                 if (!on && o.gnss_pwr) { span_add(spans, LANE_GNSS, o.gnss_pwr, t, "pwr", o.gnss_pwr_act); o.gnss_pwr = 0; }
             } else if (strcmp(a0, "mpi_5v") == 0 || strcmp(a0, "mpi_12v") == 0) {
+                int was_both = mpi5 == 1 && mpi12 == 1;
                 if (a0[4] == '5') mpi5 = on;
                 else mpi12 = on;
-                mpi_power_by_plan = mpi5 == 1 || mpi12 == 1;
                 int both = mpi5 == 1 && mpi12 == 1;
+                if (!on && mpi_active)
+                    plan_findings_add(f, SEV_WARN, "mpi-power-cut", act, row, t,
+                                      "switching %s off cuts the MPI's power in the middle of its "
+                                      "recording; stop it with mpi_disable_active_mode", a0);
+                if (both && !was_both) mpi_on_t = t;
+                if (!on && mpi_cmd == 1) mpi_cmd = 2;
+                if (on) mpi_power_by_plan = 1;
+                else if (mpi5 != 1 && mpi12 != 1) mpi_power_by_plan = 0;
                 if (both && !o.mpi_pwr) { o.mpi_pwr = t; o.mpi_pwr_act = act; }
                 if (!both && o.mpi_pwr) { span_add(spans, LANE_MPI, o.mpi_pwr, t, "pwr", o.mpi_pwr_act); o.mpi_pwr = 0; }
             }
+        } else if (strcmp(name, "mpi_send_command_get_response_hex") == 0) {
+            if (mpi5 == 0 || mpi12 == 0)
+                plan_findings_add(f, SEV_ERROR, "mpi-command-unpowered", act, row, t,
+                                  "the MPI is switched off, so it cannot take this command; switch "
+                                  "mpi_5v and mpi_12v on at least %d s before", MPI_BOOT_MS / 1000);
+            else if (mpi5 == 1 && mpi12 == 1 && mpi_on_t && t - mpi_on_t < MPI_BOOT_MS)
+                plan_findings_add(f, SEV_WARN, "mpi-not-booted", act, row, t,
+                                  "sent %.0f s after the MPI's power came on; it takes about "
+                                  "%d s to be ready for commands", (t - mpi_on_t) / 1000.0,
+                                  MPI_BOOT_MS / 1000);
+            mpi_cmd = 1;
+            mpi_cmd_t = t;
         } else if (strcmp(name, "mpi_enable_active_mode") == 0) {
             if (mpi_active)
                 plan_findings_add(f, SEV_ERROR, "mpi-twice", act, row, t,
                                   "the MPI is already recording; disable it before starting %s", a0);
-            if (mpi5 == 0 || mpi12 == 0)
-                plan_findings_add(f, SEV_ERROR, "mpi-unpowered", act, row, t,
-                                  "the MPI is switched off (mpi_5v and mpi_12v) when it is "
-                                  "asked to record");
-            else if ((mpi5 < 0 || mpi12 < 0) && !warned_mpi_power) {
-                warned_mpi_power = 1;
-                plan_findings_add(f, SEV_INFO, "mpi-power-unknown", act, row, t,
-                                  "nothing in this agenda switches the MPI on; it must already be");
+            if (mpi_cmd == 2 && !warned_cmd_lost) {
+                char when[16];
+                time_t ts = (time_t)(mpi_cmd_t / 1000);
+                struct tm tm;
+                gmtime_r(&ts, &tm);
+                strftime(when, sizeof when, "%H:%M:%SZ", &tm);
+                plan_findings_add(f, SEV_WARN, "mpi-command-lost", act, row, t,
+                                  "the MPI was switched off after the command sent at %s (each "
+                                  "mpi_disable_active_mode switches it off), so this recording "
+                                  "runs without it", when);
+                warned_cmd_lost = 1;
             }
+            // The firmware switches both channels on and waits for the boot
+            if (!(mpi5 == 1 && mpi12 == 1)) mpi_on_t = t;
+            mpi5 = mpi12 = 1;
             int busy = writer_open(w, nw, a0, t);
             if (busy >= 0)
                 plan_findings_add(f, SEV_ERROR, "file-two-writers", act, row, t,
@@ -252,6 +285,14 @@ int plan_simulate(const plan_t *p, const plan_rows_t *rows, const plan_entries_t
                 o.mpi_rec = 0;
             }
             mpi_active = 0;
+            // ... and the firmware switches it off again
+            mpi5 = mpi12 = 0;
+            mpi_power_by_plan = 0;
+            if (mpi_cmd == 1) mpi_cmd = 2;
+            if (o.mpi_pwr) {
+                span_add(spans, LANE_MPI, o.mpi_pwr, t, "pwr", o.mpi_pwr_act);
+                o.mpi_pwr = 0;
+            }
         } else if (strcmp(name, "gnss_enable_firehose_storage_mode") == 0) {
             if (ring == 1)
                 plan_findings_add(f, SEV_ERROR, "firehose-ring", act, row, t,

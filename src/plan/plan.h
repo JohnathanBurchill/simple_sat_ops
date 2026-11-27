@@ -36,6 +36,11 @@
 #define PLAN_MAX_FIELDS 32
 #define PLAN_LINE_MAX   512
 
+// The MPI answers commands and sends telemetry about this long after its
+// power comes on; mpi_enable_active_mode switches the power on itself and
+// waits the same 5 s before recording (sat-1-rc3, mpi_command_handling.c).
+#define MPI_BOOT_MS 5000
+
 // ---- rows: the team's spreadsheet model -------------------------------------
 
 typedef enum { ROW_SINGLE, ROW_INTERVAL } plan_mode_t;

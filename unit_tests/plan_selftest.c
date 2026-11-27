@@ -105,7 +105,7 @@ static void test_sept17(void)
         "at", "2026-09-17T07:11:48Z", "light", "n", NULL });
     add(&p, "mpi_run", (const char *const[]) {
         "start", "2026-09-17T07:11:58Z", "stop", "2026-09-17T07:14:40Z",
-        "on_s", "60s", "off_s", "5s", "power_lead", "0", NULL });
+        "on_s", "60s", "off_s", "5s", NULL });
     add(&p, "adcs", (const char *const[]) {
         "at", "2026-09-17T07:49:00Z", "sd_log", "stop", NULL });
     add(&p, "downlink", (const char *const[]) {
@@ -208,6 +208,64 @@ static void test_pitch_scan(void)
     // A lead too short for the set-up steps is refused
     plan_set(&p.act[0], "power_lead", "30s", err, sizeof err);
     tap_okf(plan_build_rows(&p, &rows, err, sizeof err) != 0, "a 30 s lead for six steps is refused");
+    plan_rows_free(&rows);
+    plan_free(&p);
+}
+
+// mpi_enable_active_mode switches the MPI on and waits its 5 s boot, so a
+// run gets power lines only to send the MPI a command first, and that
+// command waits the boot after the 12 V line however close the steps are.
+static void test_mpi_power(void)
+{
+    plan_t p;
+    plan_init(&p);
+    add(&p, "mpi_run", (const char *const[]) {
+        "start", "2026-12-01T06:00:00Z", "stop", "2026-12-01T06:00:30Z", "random", "0", NULL });
+    plan_rows_t rows = {0};
+    char err[256] = "";
+    int rc = plan_build_rows(&p, &rows, err, sizeof err);
+    tap_okf(rc == 0 && rows.n == 2 && strstr(rows.v[0].cmd, "mpi_enable_active_mode(")
+            && strstr(rows.v[1].cmd, "mpi_disable_active_mode("),
+            "a plain 30 s run: the enable and the disable, no power lines (%d rows)", rows.n);
+    plan_rows_free(&rows);
+
+    plan_set(&p.act[0], "mpi_cmd_hex", "54 43 05 03 E8", err, sizeof err);
+    rc = plan_build_rows(&p, &rows, err, sizeof err);
+    const step_t cmd[] = {
+        { "2026-12-01T05:59:30Z", "CTS1+eps_set_channel_enabled(mpi_5v,1)" },
+        { "2026-12-01T05:59:40Z", "CTS1+eps_set_channel_enabled(mpi_12v,1)" },
+        { "2026-12-01T05:59:50Z", "CTS1+mpi_send_command_get_response_hex(54 43 05 03 E8)" },
+        { "2026-12-01T06:00:00Z", "CTS1+mpi_enable_active_mode(mpi_data/2026-12-01_060000Z.mpi)" },
+        { "2026-12-01T06:00:30Z", "CTS1+mpi_disable_active_mode()" },
+    };
+    expect_steps("a run with an MPI command", &rows, cmd, (int)(sizeof cmd / sizeof cmd[0]));
+    tap_okf(rc == 0 && rows.n == 5, "... power 30 s before the start, no power-off lines "
+            "(%d rows)", rows.n);
+    plan_rows_free(&rows);
+
+    // Steps 2 s apart: the command still waits the boot
+    plan_set(&p.act[0], "spacing", "2s", err, sizeof err);
+    rc = plan_build_rows(&p, &rows, err, sizeof err);
+    long long t12 = 0, tcmd = 0;
+    for (int i = 0; i < rows.n; ++i) {
+        if (strcmp(rows.v[i].cmd, "CTS1+eps_set_channel_enabled(mpi_12v,1)") == 0) t12 = rows.v[i].exec_ms;
+        if (strstr(rows.v[i].cmd, "mpi_send_command_get_response_hex(")) tcmd = rows.v[i].exec_ms;
+    }
+    tap_okf(rc == 0 && t12 && tcmd - t12 == MPI_BOOT_MS && tcmd < T("2026-12-01T06:00:00Z"),
+            "steps 2 s apart: the command %lld ms after the 12 V line, before the start",
+            tcmd - t12);
+    plan_rows_free(&rows);
+
+    // Power off after, asked for: both channels off after the stop
+    plan_set(&p.act[0], "spacing", "10s", err, sizeof err);
+    plan_set(&p.act[0], "power_off", "1", err, sizeof err);
+    rc = plan_build_rows(&p, &rows, err, sizeof err);
+    int off = 0;
+    for (int i = 0; i < rows.n; ++i)
+        if (strstr(rows.v[i].cmd, "_enabled(mpi_") && strstr(rows.v[i].cmd, ",0)")
+            && rows.v[i].exec_ms > T("2026-12-01T06:00:30Z"))
+            off++;
+    tap_okf(rc == 0 && off == 2, "power off after: both channels off after the stop (%d)", off);
     plan_rows_free(&rows);
     plan_free(&p);
 }
@@ -318,6 +376,7 @@ int main(void)
 {
     test_sept17();
     test_pitch_scan();
+    test_mpi_power();
     test_firehose();
     test_values();
     return tap_done();
