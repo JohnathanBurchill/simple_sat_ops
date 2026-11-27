@@ -391,17 +391,16 @@ static void draw_top(ui_t *u)
 {
     mp_app_t *a = u->a;
     fill(0, 0, COLS, A(u, C_BAR));
+    // Most important first: a narrow terminal cuts the bar from the right
     int x = 1;
     int sep = A(u, C_BAR_DIM);
-    seg(0, &x, A(u, C_BAR_KEY) | BOLD, "◆ ");
-    seg(0, &x, A(u, C_BAR_NAME) | BOLD, "mission_planner");
-    seg(0, &x, sep, "  │  ");
+    const char *bar = " │ ";
 
     const char *name = a->plan_path[0] ? strrchr(a->plan_path, '/') : NULL;
     name = name ? name + 1 : (a->plan_path[0] ? a->plan_path : "new plan");
-    seg(0, &x, A(u, C_BAR), "%s", name);
+    seg(0, &x, A(u, C_BAR_NAME) | BOLD, "%s", name);
     if (a->dirty) seg(0, &x, A(u, C_BAR_WARN) | BOLD, " ●");
-    seg(0, &x, sep, "  │  ");
+    seg(0, &x, sep, "%s", bar);
 
     if (a->plan.aos_ms) {
         char s0[24], s1[16], l0[16];
@@ -414,25 +413,15 @@ static void draw_top(ui_t *u)
     } else {
         seg(0, &x, A(u, C_BAR_WARN), "no uplink pass");
     }
-    seg(0, &x, sep, "  │  ");
-
-    int queued = plan_queue_entries(&a->entries) + (a->cctx.pending > 0 ? a->cctx.pending : 0);
-    seg(0, &x, queued > PLAN_AGENDA_SLOTS ? A(u, C_BAR_ERR) | BOLD
-               : queued > PLAN_AGENDA_SLOTS_WARN ? A(u, C_BAR_WARN) : A(u, C_BAR), "%d", queued);
-    seg(0, &x, sep, "/750 queued   ");
-    double upl = plan_uplink_seconds(&a->entries, &a->cctx, NULL);
-    double pass_s = a->plan.los_ms > a->plan.aos_ms ? (a->plan.los_ms - a->plan.aos_ms) / 1000.0 : 0;
-    seg(0, &x, pass_s > 0 && upl > pass_s ? A(u, C_BAR_WARN) : A(u, C_BAR), "%.0f s", upl);
-    seg(0, &x, sep, " to send");
-    seg(0, &x, sep, "  │  ");
+    seg(0, &x, sep, "%s", bar);
 
     int count[4];
     plan_findings_count(&a->findings, count);
     int nerr = count[SEV_ERROR] + count[SEV_DANGER];
     seg(0, &x, nerr ? A(u, C_BAR_ERR) | BOLD : sep, "✖ %d", nerr);
-    seg(0, &x, sep, "  ");
+    seg(0, &x, sep, " ");
     seg(0, &x, count[SEV_WARN] ? A(u, C_BAR_WARN) : sep, "▲ %d", count[SEV_WARN]);
-    seg(0, &x, sep, "  │  ");
+    seg(0, &x, sep, "%s", bar);
 
     long long heard = plan_status_last_heard(&a->status);
     char age[32];
@@ -441,6 +430,16 @@ static void draw_top(ui_t *u)
     seg(0, &x, sep, "heard ");
     seg(0, &x, (hh < 3 ? A(u, C_BAR_OK) : hh < 12 ? A(u, C_BAR_WARN) : A(u, C_BAR_ERR)) | BOLD,
         "%s", age);
+    seg(0, &x, sep, "%s", bar);
+
+    int queued = plan_queue_entries(&a->entries) + (a->cctx.pending > 0 ? a->cctx.pending : 0);
+    seg(0, &x, queued > PLAN_AGENDA_SLOTS ? A(u, C_BAR_ERR) | BOLD
+               : queued > PLAN_AGENDA_SLOTS_WARN ? A(u, C_BAR_WARN) : A(u, C_BAR), "%d", queued);
+    seg(0, &x, sep, "/750 queued, ");
+    double upl = plan_uplink_seconds(&a->entries, &a->cctx, NULL);
+    double pass_s = a->plan.los_ms > a->plan.aos_ms ? (a->plan.los_ms - a->plan.aos_ms) / 1000.0 : 0;
+    seg(0, &x, pass_s > 0 && upl > pass_s ? A(u, C_BAR_WARN) : A(u, C_BAR), "%.0f s", upl);
+    seg(0, &x, sep, " to send");
 }
 
 static void draw_tabs(ui_t *u)
@@ -458,6 +457,13 @@ static void draw_tabs(ui_t *u)
     if (a->orbit.state == 1) seg(1, &x, A(u, C_WARN), "◌ working out the orbit…");
     else if (a->orbit.state == -1) seg(1, &x, A(u, C_ERR), "✖ %s", a->orbit.err);
     else if (a->sn_msg[0]) seg(1, &x, A(u, C_DIM), "%s", a->sn_msg);
+    // The program's name, at the right when there is room for it
+    const char *me = "◆ mission_planner";
+    int mx = COLS - 1 - 17;
+    if (mx > x + 2) {
+        put(1, mx, 2, A(u, C_ACCENT) | BOLD, "◆");
+        put(1, mx + 2, 15, A(u, C_DIM) | BOLD, me + strlen("◆ "));
+    }
 }
 
 // Key hints: "keys what  keys what", each key drawn in the key colour.
@@ -938,13 +944,16 @@ static void draw_detail(ui_t *u, int y0, int x0, int h, int w)
         wrap(y0 + h - 3, x0 + 2, iw, 2, A(u, C_DIM), fd->help && *fd->help ? fd->help : fd->label);
         return;
     }
-    // Its rows, and the first findings
+    // Its rows, and the first three findings, which keep only the lines they need
     y++;
-    int nrow = 0;
+    int nrow = 0, nfind = 0;
     for (int i = 0; i < a->rows.n; ++i)
         if (a->rows.v[i].act == u->sel) nrow++;
+    for (int i = 0; i < a->findings.n; ++i)
+        if (a->findings.v[i].act == u->sel) nfind++;
+    if (nfind > 3) nfind = 3;
     putf(y++, x0 + 2, iw, A(u, C_DIM), "%d row%s", nrow, nrow == 1 ? "" : "s");
-    for (int i = 0; i < a->rows.n && y < y0 + h - 4; ++i) {
+    for (int i = 0; i < a->rows.n && y < y0 + h - 1 - nfind; ++i) {
         const plan_row_t *r = &a->rows.v[i];
         if (r->act != u->sel) continue;
         char t[16] = "on arrival";
@@ -1034,6 +1043,9 @@ static void draw_findings(ui_t *u, int y0, int h)
              count[SEV_ERROR], count[SEV_WARN], count[SEV_INFO]);
     frame(u, y0, 0, h, COLS, title);
     int rows = h - 2;
+    // The selected finding in full under the list, as its row may cut it off
+    int full = a->findings.n > 0 && rows > 6;
+    if (full) rows -= 3;
     if (u->find_sel >= a->findings.n) u->find_sel = a->findings.n - 1;
     if (u->find_sel < 0) u->find_sel = 0;
     if (u->find_sel < u->find_top) u->find_top = u->find_sel;
@@ -1058,6 +1070,12 @@ static void draw_findings(ui_t *u, int y0, int h)
         seg(y, &x, sel ? base : A(u, C_LABEL), "%-14s ", where);
         seg(y, &x, sel ? base : A(u, C_DIM), "%-9s ", t);
         seg(y, &x, sel ? base | BOLD : 0, "%s", f->msg);
+    }
+    if (full) {
+        const plan_finding_t *f = &a->findings.v[u->find_sel];
+        int shown = a->findings.n - u->find_top;
+        if (shown > rows) shown = rows;
+        wrap(y0 + 2 + shown, 2, COLS - 4, 2, sev_attr(u, f->sev), f->msg);
     }
 }
 
@@ -1323,14 +1341,18 @@ static void pick_command(ui_t *u)
                      : sp->readiness >= TCMD_READY_GROUND_ONLY ? A(u, C_MODAL_ERR) : A(u, C_MODAL_WARN);
             fill(y0 + 2 + r, x0 + 1, w - 2, base);
             int cx = x0 + 2;
-            seg(y0 + 2 + r, &cx, on ? base | BOLD : A(u, C_MODAL) | BOLD, "%-48s ", sp->name);
-            seg(y0 + 2 + r, &cx, on ? base : A(u, C_MODAL_DIM), "%d arg%s %-8s ", sp->num_args,
-                sp->num_args == 1 ? " " : "s", sp->arg_types);
+            seg(y0 + 2 + r, &cx, on ? base | BOLD : A(u, C_MODAL) | BOLD, "%-48.48s ", sp->name);
+            // A long list of argument types cut short, to keep the column
+            char types[16];
+            if (strlen(sp->arg_types) > 8) snprintf(types, sizeof types, "%.7s…", sp->arg_types);
+            else snprintf(types, sizeof types, "%-8s", sp->arg_types);
+            seg(y0 + 2 + r, &cx, on ? base : A(u, C_MODAL_DIM), "%2d arg%s %s ", sp->num_args,
+                sp->num_args == 1 ? " " : "s", types);
             seg(y0 + 2 + r, &cx, on ? base : risk, "%s", tcmd_readiness_label(sp->readiness));
         }
         put(y0 + h - 2, x0 + 2, w - 4, A(u, C_MODAL_DIM),
-            "type to filter   ↑/↓ choose   Enter use   Esc cancel   "
-            "u int  i signed  d decimal  h hex  b base64  s text");
+            "↑/↓ choose   Enter use   Esc cancel   "
+            "types: u int  i signed  d decimal  h hex  b base64  s text");
         move(y0 + 1, x0 + 9 + cur);
         refresh();
         int ch = getch();

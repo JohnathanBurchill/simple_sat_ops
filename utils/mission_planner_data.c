@@ -312,7 +312,16 @@ static void *orbit_main(void *arg)
     mp_pass_t *passes = NULL;
     int np = 0, cap = 0;
     double off_min = 0.0;
-    while (get_next_pass(&c.pred, jd0 + off_min / 1440.0, jd1, 1.0)) {
+    while (jd0 + off_min / 1440.0 < jd1) {
+        if (!get_next_pass(&c.pred, jd0 + off_min / 1440.0, jd1, 1.0)) {
+            // Above the horizon at the search start (minutes since AOS come
+            // back negative), so step past that pass; -9999 means none rises
+            if (c.pred.predicted_minutes_until_visible > -9000.0) {
+                off_min += 5.0;
+                continue;
+            }
+            break;
+        }
         off_min += c.pred.predicted_minutes_until_visible + 60.0;
         double aos = c.pred.predicted_ascension_jul_utc, los = c.pred.predicted_descent_jul_utc;
         if (c.pred.predicted_minutes_above_0_degrees <= 0.0 || aos <= 0.0 || los <= aos) continue;
