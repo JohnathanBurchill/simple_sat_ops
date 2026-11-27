@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on the `planner` branch, commit
-`205548d` (2026-11-27). This is a working draft.
+`10f940a` (2026-11-27). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -1836,14 +1836,14 @@ is under [Activities](#activities).
    - Press `a`, move down to **MPI run** with `j`, and press Enter.
    - The new activity goes in after the selected one and opens for
      editing on its Target field.
-5. **Give the run its 30 seconds.** Leave Target at `time` and set the
-   two times relative to the uplink pass, so they move with it if you
-   change the pass:
+5. **Set when the run starts.** Leave Target at `time`. A run records
+   for 30 s by default, so only its start needs a time, given relative
+   to the uplink pass so that it moves with the pass:
    - Press `j` five times to reach Start, then press Enter. Clear the
      box with Ctrl-U, type `los+40m` and press Enter.
-   - Press `j` once to reach Stop, then press Enter. Clear the box,
-     type `los+40m30s` and press Enter.
    - Leave the other fields at their defaults:
+     - Length `30s`: it records for 30 s from Start. Stop shows
+       `Start + 30s` and follows from it.
      - On `0`: one continuous recording.
      - Power-on lead `0`: no separate power lines.
        `mpi_enable_active_mode` switches the MPI on and waits the 5 s it
@@ -1851,14 +1851,11 @@ is under [Activities](#activities).
      - Pointing `hold`: no ADCS commands.
    - Press Esc to finish editing.
 6. **Or aim the run at an auroral crossing.** Do this in place of step 5:
-   - Set Target to `aurora`, Hemisphere to `N`, Darkness to `umbra` and
-     Margin to `0`. Enter on a field with set choices opens a list.
-     Press Esc when you are done.
-   - Press `t`, pick a crossing and press Enter. Start and Stop become
-     the crossing's entry and exit times.
-   - Press `e`, go to Stop, and type the UTC time 30 s after Start. For
-     a Start of `2026-11-28T06:59:30Z`, the Stop is
-     `2026-11-28T07:00:00Z`.
+   - Set Target to `aurora`, Hemisphere to `N` and Darkness to `umbra`.
+     Enter on a field with set choices opens a list. Press Esc when you
+     are done.
+   - Press `t`, pick a crossing and press Enter. Start becomes the
+     crossing's entry, and the run records 30 s from there.
 7. **Read what the run will send.** With the MPI run selected, the
    right-hand pane lists its rows. For the example in step 5:
 
@@ -1944,8 +1941,9 @@ The top bar shows:
   is under 6 hours old;
 - how long the uplink will take.
 
-**Plan.** A timeline sits above the list of activities and the
-selected activity's fields and rows.
+**Plan.** A timeline sits above the list of activities and a pane for
+the selected activity: the commands it sends, in the order they run,
+then its fields.
 
 ![The timeline](figures/mission_planner/timeline.png)
 
@@ -1968,8 +1966,10 @@ its lane's colour too, and the selected activity's marks turn white.
 
 ![The selected activity](figures/mission_planner/detail.png)
 
-Values changed from an activity's defaults are shown bright. `e` or
-Enter edits the selected activity's fields:
+Values changed from an activity's defaults are shown bright. When the
+pane holds more than fits, its last line says how much is below, and
+PgDn and PgUp scroll it. `e` or Enter edits the selected activity's
+fields:
 
 ![Editing an activity's fields](figures/mission_planner/editing.png)
 
@@ -2029,6 +2029,7 @@ activity it is about.
 | `h` / `l`, `H` / `L` | Pan the timeline an eighth / a half of its width |
 | `+` / `-` | Zoom (1 h to 48 h) |
 | `n` / `g` | Centre on now / on the selected activity |
+| PgUp / PgDn | Scroll the selected activity's pane: its commands, then its fields |
 | `w` / `x` / `i` | Save the plan / export the agenda / import an agenda or CSV |
 | `p` | Draw the plan as the team's sheet with the findings, to post for approval: a PNG beside the agendas, also put on the clipboard where there is one |
 | `r` | Re-read the packet database and list SatNOGS again |
@@ -2055,7 +2056,7 @@ become the UTC date and `HHMMSS` of the step they belong to.
 | Pass preamble | The team's standard start: `TCMD_require_unique_tssent=1` and the `SSO+` clock sync on arrival, then 10 s apart the HSE clock, EPS and ADCS time, UHF logging, the extended-beacon blob (v5, `9000;5`) and the 30-day maximum uptime. Each step can be switched off. |
 | Beacon | The extended-beacon blob, the firmware beacon's period or message (41 characters at most), or `agenda_delete_by_name(exec_blob_from_fs)` -- which stops *every* self-rescheduling blob, the GNSS ring as well as the beacon. |
 | ADCS | Run mode, the wheel and CubeControl power preset, estimation parameters, estimation and control modes by name, commanded angles, and SD logging on (the team's `adcs_generic_command(104,...)` preset) or off, in the order the team sets them up. |
-| MPI run | Pointing, the recording in segments (`on_s`/`off_s`, each segment its own `mpi_data/` file), then the angles back to zero and the SD log stopped. Pointing is `hold`, `fixed` angles, or a `pitch_scan` of `pitch:seconds` steps. `mpi_enable_active_mode` switches the MPI on and waits the 5 s it takes to boot, and each `mpi_disable_active_mode` switches it off, so a run has no power lines. The exception is an MPI command (a configuration): `mpi_5v` and `mpi_12v` come on just before the start, and the command goes once the MPI has booted. A run split into segments has the MPI switched off after each one, so the command reaches only the first; the checks warn of that. |
+| MPI run | Pointing, the recording (for its Length, 30 s by default; until Stop with a Length of 0) in segments (`on_s`/`off_s`, each segment its own `mpi_data/` file), then the angles back to zero and the SD log stopped. Pointing is `hold`, `fixed` angles, or a `pitch_scan` of `pitch:seconds` steps. `mpi_enable_active_mode` switches the MPI on and waits the 5 s it takes to boot, and each `mpi_disable_active_mode` switches it off, so a run has no power lines. The exception is an MPI command (a configuration): `mpi_5v` and `mpi_12v` come on just before the start, and the command goes once the MPI has booted. A run split into segments has the MPI switched off after each one, so the command reaches only the first; the checks warn of that. |
 | GNSS | Start or stop the BESTXYZB ring blob, one receiver command, or a firehose recording: stop the ring, power the receiver, wait for it to boot (60 s by default; OEM7 log requests do not survive a power cycle), the log commands, record for the set time, then stop, `unlogall`, power off and restart the ring. The ring can be stopped by its own STOP flag (which did not hold on 2026-10-10) or by deleting the blobs' reruns, which re-arms the beacon after. |
 | Picture | `camera_setup()` 30 s before `camera_capture(<file>,<light>)`, the name made to fit 31 characters. |
 | File downlink | The bulk-downlink blob for a file at a steady interval over a window: the file's size at 750 B/s rounded up to whole minutes, at least 2 minutes, unless set. |
@@ -2067,8 +2068,10 @@ Set an MPI run's `target` to `aurora`, `cusp`, `steve` or `umbra`, its
 hemisphere, and whether it must be in the Earth's shadow (`dark`),
 then press `t`: the crossings after the uplink pass are listed with
 their times, length, seconds in umbra, mean MLT and quasi-dipole
-latitude in and out, and the chosen one sets the run's start and stop
-(widened by its `margin`). The bands are the ones
+latitude in and out. The chosen one starts the run at the crossing's
+entry, and the run records for its `length`: 30 s by default, which the
+team uses to keep downlinks short. With a `length` of 0 the run covers
+the whole crossing instead, widened by its `margin`. The bands are the ones
 [`region_crossings`](#region_crossings) uses -- aurora 62-72 degrees at
 18-06 MLT, cusp 70-80 at 09-15, STEVE 55-62 at 18-24 -- typical of quiet
 to moderate activity; in a storm the oval moves equatorward, so set the
@@ -2132,12 +2135,16 @@ seed 7
 [mpi_run]
 target aurora
 hemi N
-start 2026-11-28T06:59:00Z
-stop 2026-11-28T07:02:38Z
+start 2026-11-28T06:59:30Z
+length 30s
 snapped aurora N 2026-11-28T06:59:30Z 2026-11-28T07:02:08Z
 pointing pitch_scan
-pitch_scan -30:60,30:60
+pitch_scan -30:15,30:15
 ```
+
+A plan file need only give the keys it changes. An `[mpi_run]` that
+gives a `stop` but no `length` records until its stop, so plans saved
+before runs had a length still mean what they did.
 
 Export writes `YYYY-MM-DD-THHMML_agenda.txt` (the uplink AOS in
 Edmonton time, as the team names them -- the host's time-zone database

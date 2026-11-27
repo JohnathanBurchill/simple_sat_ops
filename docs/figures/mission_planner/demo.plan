@@ -26,9 +26,7 @@ target aurora
 hemi N
 dark umbra
 pointing pitch_scan
-pitch_scan -30:60,30:60
-on_s 60s
-off_s 5s
+pitch_scan -30:15,30:15
 
 [camera]
 at los+40m

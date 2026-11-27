@@ -47,7 +47,10 @@ tm set -s escape-time 0
 # Keys, then a moment for the screen to settle
 keys() { tm send-keys -t "$session" "$@"; sleep 0.4; }
 screen() { tm capture-pane -p -t "$session"; }
-shot() { tm capture-pane -e -p -t "$session" > "$work/$1.ans"; }
+shot() {
+    tm capture-pane -e -p -t "$session" > "$work/$1.ans"
+    tm capture-pane -p -t "$session" > "$work/$1.txt"
+}
 
 # The passes and crossings take a few seconds to work out
 for _ in $(seq 120); do
@@ -62,7 +65,7 @@ keys Enter
 keys g
 shot plan
 # Editing it, on its Pointing field
-keys e j j j j j j j j j j j j j j j
+keys e j j j j j j j j j j j j j j j j
 shot editing
 keys Escape
 # The crossing picker
@@ -89,6 +92,15 @@ keys 4
 shot findings
 keys q y
 
+# MP_FIG_KEEP=<dir> keeps the screens as plain text there, each line
+# numbered by its row, for placing the callouts below
+if [ -n "${MP_FIG_KEEP:-}" ]; then
+    mkdir -p "$MP_FIG_KEEP"
+    for f in "$work"/*.txt; do
+        awk '{ printf "%2d|%s\n", NR - 1, $0 }' "$f" > "$MP_FIG_KEEP/$(basename "$f")"
+    done
+fi
+
 render() {
     local name=$1 capture=$2
     cat > "$work/$name.spec"
@@ -102,7 +114,7 @@ row|0|numl|Top bar: the plan, the uplink pass, its findings, when the satellite 
 row|1|numl|Tabs, switched with the keys 1 to 4
 box|2|0|16|111|numl|Timeline: passes, sunlight, target regions, and what the plan does to each subsystem
 box|17|0|42|43|numl|Activities: the plan's building blocks, in order
-box|17|44|42|111|num|The selected activity: its fields and the rows it expands into
+box|17|44|42|111|num|The selected activity: the commands it sends, then its fields; PgUp and PgDn scroll it
 row|43|numl|The keys for this tab (? lists them all)
 EOF
 
@@ -140,15 +152,17 @@ render detail plan << 'EOF'
 crop|17|44|42|111
 box|17|47|17|55|numt|Its number and kind
 box|18|46|19|110|numl|What this kind of activity does
-box|20|46|35|110|numl|Its fields; a value changed from the default stands out. e edits them
-box|27|46|27|110|numl|Where t snapped it: the crossing's region, entry and exit
-box|37|46|41|110|numl|The rows it expands into, with when each runs
+box|20|46|25|110|numl|The commands it sends, in the order they run, with when each runs
+box|27|46|40|110|numl|Its fields; a value changed from the default stands out. e edits them
+box|34|46|34|110|numl|With a Length (30 s by default), Stop follows from Start
+box|35|46|35|110|numl|Where t snapped it: the crossing, its entry and exit
+box|41|46|41|110|numl|More below: PgDn and PgUp scroll the pane
 EOF
 
 render editing editing << 'EOF'
 crop|17|0|43|111
 find|editing|1|numt|The pane while it is being edited
-box|35|45|35|110|numl|The field being changed; j and k move between fields
+box|36|45|36|110|numl|The field being changed; j and k move between fields
 box|40|46|41|110|numl|What the field means and the values it takes
 row|43|numl|Enter changes the field, Space toggles a yes/no one, Esc ends editing
 EOF
