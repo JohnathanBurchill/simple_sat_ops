@@ -115,7 +115,7 @@ row|1|numl|Tabs, switched with the keys 1 to 4
 box|2|0|16|111|numl|Timeline: passes, sunlight, target regions, and what the plan does to each subsystem
 box|17|0|42|43|numl|Activities: the plan's building blocks, in order
 box|17|44|42|111|num|The selected activity: the commands it sends, then its fields; PgUp and PgDn scroll it
-row|43|numl|The keys for this tab (? lists them all)
+row|43|numl|Keys: this tab's at the left, those that work on every tab at the right (? lists them all)
 EOF
 
 render topbar plan << 'EOF'

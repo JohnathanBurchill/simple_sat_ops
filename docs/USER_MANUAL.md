@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on the `planner` branch, commit
-`10f940a` (2026-11-27). This is a working draft.
+`ee669ad` (2026-11-27). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -1875,9 +1875,13 @@ is under [Activities](#activities).
      tssent on, the satellite runs only one copy.
    - In the top bar, check that the queue count leaves room in the 750
      slots, and that the time to send is shorter than the pass.
-9. **Save the plan.** Press `w`. The first save asks for a file name and
-   offers `Operations/Plans/2026-11-27-T2325L.plan` under the data root.
-   Press Enter to accept it. Later saves go to the same file.
+9. **Save the plan.** Press `w`, on any tab.
+   - This saves the plan itself: the `.plan` file you open again to
+     change it. It is not what goes to the satellite; that is the agenda
+     in step 11.
+   - The first save asks for a file name and offers
+     `Operations/Plans/2026-11-27-T2325L.plan` under the data root.
+     Press Enter to accept it. Later saves go to the same file.
 10. **Post the plan for approval.** Press `p`.
     - The planner draws the plan as the team's sheet, with what the
       checks found under it, and saves it as
@@ -1888,9 +1892,10 @@ is under [Activities](#activities).
       Over SSH there is no clipboard, so copy the file instead.
     - Wait for another operator to approve the plan before you fly it.
       If you change the plan after that, post it again.
-11. **Export the agenda.** Press `x`.
-    - It writes `Operations/Agendas/2026-11-27-T2325L_agenda.txt`, with
-      the team CSV beside it.
+11. **Export the agenda.** Press `x`, on any tab.
+    - It writes the agenda, the file `simple_sat_ops` sends:
+      `Operations/Agendas/2026-11-27-T2325L_agenda.txt`, with the team
+      CSV beside it.
     - It then runs the lint that `simple_sat_ops` runs at startup, and
       reports the result on the bottom line.
     - An error stops the export. A brick-risk command asks you to type
@@ -2017,6 +2022,10 @@ activity it is about.
 
 ![The Findings tab](figures/mission_planner/findings.png)
 
+The bottom line shows the current tab's keys at the left and, at the
+right, the keys that work on every tab: `w`, `x`, `p`, `?` and `q`. A
+narrow terminal drops the tab's keys first; `?` lists them all.
+
 | Key | Action |
 |-----|--------|
 | `j` / `k` | Select an activity |
@@ -2030,7 +2039,7 @@ activity it is about.
 | `+` / `-` | Zoom (1 h to 48 h) |
 | `n` / `g` | Centre on now / on the selected activity |
 | PgUp / PgDn | Scroll the selected activity's pane: its commands, then its fields |
-| `w` / `x` / `i` | Save the plan / export the agenda / import an agenda or CSV |
+| `w` / `x` / `i` | Save the plan (the `.plan` file you change later) / export the agenda that `simple_sat_ops` sends, and the team CSV / import an agenda or CSV. All three work on every tab. |
 | `p` | Draw the plan as the team's sheet with the findings, to post for approval: a PNG beside the agendas, also put on the clipboard where there is one |
 | `r` | Re-read the packet database and list SatNOGS again |
 | `?` / `q` | Help / quit (asks if the plan is unsaved) |
