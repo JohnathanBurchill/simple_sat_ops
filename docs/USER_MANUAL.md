@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on the `planner` branch, commit
-`ee669ad` (2026-11-27). This is a working draft.
+`44903ba` (2026-11-27). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -1880,7 +1880,9 @@ is under [Activities](#activities).
      change it. It is not what goes to the satellite; that is the agenda
      in step 11.
    - The first save asks for a file name and offers
-     `Operations/Plans/2026-11-27-T2325L.plan` under the data root.
+     `Operations/Plans/20261127/2325L/2026-11-27-T2325L.plan` under the
+     data root: a folder per pass, named by the uplink AOS's local date
+     and time.
      Press Enter to accept it. Later saves go to the same file.
 10. **Post the plan for approval.** Press `p`.
     - The planner draws the plan as the team's sheet, with what the
@@ -5516,7 +5518,7 @@ values are not disturbed).
 | `/FrontierSat/Operations/<yyyymmdd>/<HHMMLT>/` | Per-pass folder. Holds the pass's WAV, IQ, decoded frames, TLE snapshot, doppler / lo_offset / burst sidecars, and the end-of-pass spectrogram and waterfall PNG. |
 | `/FrontierSat/Operations/current` | Symlink the operator UI keeps pointing at the most recent pass folder. |
 | `/FrontierSat/Operations/Agendas/` | Agendas (`YYYY-MM-DD-THHMML_agenda.txt`) and the team CSVs beside them; where `mission_planner` exports. |
-| `/FrontierSat/Operations/Plans/` | `mission_planner` plans (`.plan`), offered as the place to save a new one. |
+| `/FrontierSat/Operations/Plans/yyyymmdd/hhmmL/` | `mission_planner` plans (`.plan`), a folder per uplink pass by its AOS in local time, offered as the place to save a new one. |
 | `/FrontierSat/captures/` | One-off `b210_rx_capture` outputs. |
 | `/FrontierSat/Testing/` | Bench captures and analysis. |
 | `~/.local/state/simple_sat_ops/active.tle` | Default TLE file (the `--tle` default). |
