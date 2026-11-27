@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on the `planner` branch, commit
-`471e95f` (2026-11-27). This is a working draft.
+`1c27bf0` (2026-11-27). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -1210,8 +1210,9 @@ Screen layout (ncurses, redrawn at ~10 Hz):
   stale flag), T/R switch panel, telemetry overlay.
 * **Main pass region.** Satellite az/el, range, range-rate,
   sub-point lat/lon, altitude. Per-pass progress bar. Predicted
-  pass parameters (AOS, LOS, max elevation, duration). Pass folder
-  path.
+  pass parameters: AOS and LOS (acquisition and loss of signal, when
+  the pass starts and ends; see the [Glossary](#glossary)), max
+  elevation and duration. Pass folder path.
 * **RX panel** (when the B210 is open). Live IQ peak and RMS dBFS,
   frame counter from the live AX100 decode loop, shadow decoder
   frame counts, signal-quality estimate.
@@ -1799,6 +1800,13 @@ This tutorial plans a usual pass: the team's standard preamble plus one
 30-second MPI recording after the pass. It ends with an agenda that
 `simple_sat_ops` uplinks. The example times come from a plan made on
 2026-11-27 for the 05:25 UTC pass the next morning.
+
+Times in a plan can be written relative to the uplink pass. `los+40m`
+is 40 minutes after its LOS (loss of signal, when the satellite sets),
+and `aos-30s` is 30 s before its AOS (acquisition of signal, when it
+rises). Durations can be combined, as in `40m30s`. A plan written this
+way moves with the pass if you choose another. The full set of forms
+is under [Activities](#activities).
 
 1. **Open a new plan.**
    - Run `mission_planner` with no file name. A new plan starts with
