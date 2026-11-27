@@ -111,6 +111,9 @@ typedef struct {
 
     mp_orbit_t orbit;
     char tle_path[1024];
+
+    // The TrueType font for the review picture ("": the first one found)
+    char font[1024];
 } mp_app_t;
 
 void mp_init(mp_app_t *a);
@@ -157,5 +160,17 @@ const mp_pass_t *mp_next_pass(const mp_app_t *a, long long t, double min_el);
 // gets the agenda's path. Returns 0, or -1 with err set.
 int mp_export(mp_app_t *a, const char *dir, int force, char *path, size_t pn,
               char *err, size_t errn);
+
+// The plan as a picture to post for review (see plan_summary.h), drawn
+// into path with a->font or the first monospace font found. Where it goes
+// by default: <agenda name>_summary.png in the data root's Agendas folder,
+// which is made if missing. Both return 0, or -1 with err set.
+int mp_summary(mp_app_t *a, const char *path, char *err, size_t errn);
+int mp_summary_path(const mp_app_t *a, char *path, size_t pn, char *err, size_t errn);
+
+// Put a PNG on the clipboard: macOS's through osascript, or Wayland's
+// (wl-copy) or X11's (xclip) when this session has a display. 0, or -1
+// with why set (over SSH there is no clipboard to reach).
+int mp_clipboard_png(const char *path, char *why, size_t wn);
 
 #endif // MISSION_PLANNER_DATA_H

@@ -19,12 +19,15 @@
 
 #include "mission_planner_data.h"
 #include "plan_export.h"
+#include "plan_summary.h"
 #include "prediction.h"
 #include "sso_paths.h"
+#include "sso_version.h"
 
 #include <sgp4sdp4.h>
 
 #include <errno.h>
+#include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,7 +35,9 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/wait.h>
 #include <time.h>
+#include <unistd.h>
 
 // A snapped run whose region or shadow has moved more than this under
 // the current TLE is flagged.
@@ -562,4 +567,98 @@ int mp_export(mp_app_t *a, const char *dir, int force, char *path, size_t pn,
     plan_text_free(&agenda);
     plan_text_free(&csv);
     return rc;
+}
+
+int mp_summary_path(const mp_app_t *a, char *path, size_t pn, char *err, size_t errn)
+{
+    if (a->plan.aos_ms == 0) {
+        snprintf(err, errn, "choose the uplink pass first: the picture is named after its agenda");
+        return -1;
+    }
+    char dir[1024], name[64];
+    snprintf(dir, sizeof dir, "%s/Agendas", sso_operations_dir());
+    if (sso_mkdir_p(dir) != 0) {
+        snprintf(err, errn, "cannot make %s: %s", dir, strerror(errno));
+        return -1;
+    }
+    // "..._agenda.txt" -> "..._agenda_summary.png"
+    plan_agenda_filename(a->plan.aos_ms, name, sizeof name);
+    snprintf(path, pn, "%s/%.*s_summary.png", dir, (int)(strlen(name) - 4), name);
+    return 0;
+}
+
+int mp_summary(mp_app_t *a, const char *path, char *err, size_t errn)
+{
+    if (a->build_err[0]) {
+        snprintf(err, errn, "%s", a->build_err);
+        return -1;
+    }
+    plan_summary_info_t info = {0};
+    info.uplink_s = plan_uplink_seconds(&a->entries, &a->cctx, NULL);
+    info.queued_before = a->cctx.pending;
+    char maker[96];
+    snprintf(maker, sizeof maker, "mission_planner %s", sso_version_string());
+    info.maker = maker;
+    const char *font = a->font[0] ? a->font : plan_summary_font();
+    return plan_summary_png(&a->plan, &a->rows, &a->entries, &a->findings, &info, font, path,
+                            err, errn);
+}
+
+// Run argv with standard input from in_path (NULL: nothing) and its
+// output thrown away; its exit status, or -1.
+static int run_quiet(char *const argv[], const char *in_path)
+{
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        int in = open(in_path ? in_path : "/dev/null", O_RDONLY);
+        int out = open("/dev/null", O_WRONLY);
+        if (in < 0 || out < 0) _exit(127);
+        dup2(in, 0);
+        dup2(out, 1);
+        dup2(out, 2);
+        execvp(argv[0], argv);
+        _exit(127);
+    }
+    int status;
+    while (waitpid(pid, &status, 0) < 0)
+        if (errno != EINTR) return -1;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+int mp_clipboard_png(const char *path, char *why, size_t wn)
+{
+#ifdef __APPLE__
+    // An AppleScript string: backslashes and quotes escaped
+    char esc[2100];
+    size_t j = 0;
+    for (const char *s = path; *s && j + 2 < sizeof esc; ++s) {
+        if (*s == '"' || *s == '\\') esc[j++] = '\\';
+        esc[j++] = *s;
+    }
+    esc[j] = '\0';
+    char script[2300];
+    snprintf(script, sizeof script,
+             "set the clipboard to (read (POSIX file \"%s\") as \xC2\xAB" "class PNGf\xC2\xBB)", esc);
+    char *const argv[] = { "osascript", "-e", script, NULL };
+    if (run_quiet(argv, NULL) == 0) return 0;
+    snprintf(why, wn, "osascript could not put it on the clipboard");
+    return -1;
+#else
+    if (getenv("WAYLAND_DISPLAY")) {
+        char *const argv[] = { "wl-copy", "--type", "image/png", NULL };
+        if (run_quiet(argv, path) == 0) return 0;
+        snprintf(why, wn, "wl-copy could not put it on the clipboard (is it installed?)");
+        return -1;
+    }
+    if (getenv("DISPLAY")) {
+        char *const argv[] = { "xclip", "-selection", "clipboard", "-t", "image/png", "-i",
+                               (char *) path, NULL };
+        if (run_quiet(argv, NULL) == 0) return 0;
+        snprintf(why, wn, "xclip could not put it on the clipboard (is it installed?)");
+        return -1;
+    }
+    snprintf(why, wn, "no clipboard here (no display: over SSH, copy the file instead)");
+    return -1;
+#endif
 }

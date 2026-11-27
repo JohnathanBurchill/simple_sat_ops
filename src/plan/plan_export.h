@@ -33,6 +33,17 @@ typedef struct {
     size_t n, cap;
 } plan_text_t;
 
+// The team spreadsheet's columns, in its order: Mode, tsexec Start (UTC),
+// tsexec End (UTC), Interval, Telecommand, resp_fname, Repeat, Random,
+// TCMD Notes.
+#define PLAN_SHEET_COLS 9
+#define PLAN_SHEET_CELL (PLAN_NOTES_MAX + PLAN_CMD_MAX)
+extern const char *const PLAN_SHEET_HEADS[PLAN_SHEET_COLS];
+
+// One row's cells in the team spreadsheet, exactly as the CSV writes them
+// (the telecommand with its closing '!'; notes may hold line breaks).
+void plan_sheet_cells(const plan_row_t *r, char cells[PLAN_SHEET_COLS][PLAN_SHEET_CELL]);
+
 void plan_text_free(plan_text_t *t);
 int plan_text_puts(plan_text_t *t, const char *s);
 int plan_text_printf(plan_text_t *t, const char *fmt, ...) __attribute__((format(printf, 2, 3)));

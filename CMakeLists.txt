@@ -917,6 +917,19 @@ target_compile_definitions(plan_check_selftest PRIVATE
 target_link_libraries(plan_check_selftest PRIVATE m)
 list(APPEND SSO_TARGETS plan_check_selftest)
 
+# The review picture: its refusals, the telecommand column's 96-character
+# cap, one line per finding up to 20, the same bytes for the same plan.
+# The stb libraries it draws with (TrueType text, PNG) are someone else's
+# code: built as they are, warnings off.
+set_source_files_properties(src/third_party/stb/stb_impl.c PROPERTIES COMPILE_OPTIONS -w)
+add_executable(plan_summary_selftest unit_tests/plan_summary_selftest.c
+               ${PLAN_CORE_SOURCES} ${PLAN_CHECK_SOURCES} src/plan/plan_summary.c
+               src/third_party/stb/stb_impl.c)
+target_include_directories(plan_summary_selftest PRIVATE ${UNIT_TESTS_INCLUDE}
+                           src/third_party/stb)
+target_link_libraries(plan_summary_selftest PRIVATE m)
+list(APPEND SSO_TARGETS plan_summary_selftest)
+
 # FIR decimator selftest. Audits constructor validation, accessors,
 # DC unity gain, passband transparency, anti-alias rejection (> 30 dB
 # in the would-alias stopband), decimation-ratio output count, and
@@ -1483,12 +1496,14 @@ if (SGP4SDP4_LIB)
         add_executable(mission_planner utils/mission_planner.c
                        utils/mission_planner_data.c utils/mission_planner_tui.c
                        ${PLAN_CORE_SOURCES} ${PLAN_CHECK_SOURCES} src/plan/plan_status.c
+                       src/plan/plan_summary.c src/third_party/stb/stb_impl.c
                        src/orbit/regions.c src/orbit/magcoords.c src/orbit/prediction.c
                        src/orbit/oem.c src/orbit/tle_csv.c src/orbit/bestxyz.c
                        src/ipc/sso_paths.c src/ipc/satnogs_cache.c
                        src/beacon/beacon_cts1.c src/beacon/beacon_series.c
                        src/ui/ui_textfield.c)
-        target_include_directories(mission_planner PRIVATE ${NCURSESW_INCLUDE_DIRS})
+        target_include_directories(mission_planner PRIVATE ${NCURSESW_INCLUDE_DIRS}
+                                   src/third_party/stb)
         target_compile_options(mission_planner PRIVATE ${NCURSESW_CFLAGS_OTHER})
         target_link_directories(mission_planner PRIVATE ${NCURSESW_LIBRARY_DIRS})
         target_link_libraries(mission_planner PRIVATE ${NCURSESW_LIBRARIES}
