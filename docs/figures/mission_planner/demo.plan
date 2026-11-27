@@ -1,0 +1,54 @@
+# mission_planner plan
+# The plan behind the manual's mission_planner figures (make_figures.sh).
+# Its times are relative to the uplink pass, so it fits whichever pass
+# the planner picks; the MPI run is snapped to an aurora-N crossing by
+# the script. The last activity is wrong on purpose, for the Findings.
+format 1
+title Aurora-N MPI run with a pitch scan
+uplink_aos 0
+uplink_los 0
+tssent_policy team
+seed 2026
+
+[preamble]
+
+[adcs]
+at los+5m
+run_mode enabled
+power wheels
+estimation gyro_ekf
+control xyz_wheel
+sd_log start
+notes Wheels and gyro EKF for the pitch scan
+
+[mpi_run]
+target aurora
+hemi N
+dark umbra
+pointing pitch_scan
+pitch_scan -30:60,30:60
+on_s 60s
+off_s 5s
+
+[camera]
+at los+40m
+light n
+
+[gnss]
+action firehose
+at los+3h
+duration 45m
+ring_stop_by delete_blobs
+
+[downlink]
+file mpi_data/2026-11-22_165500Z.mpi
+length 280800
+size 280800
+from los+2h
+to los+3h
+
+[raw]
+at los+50m
+cmd CTS1+camera_capture(camera/2026-11-28_aurora_test_one.img,n)
+random 0
+notes A picture with a name too long for the camera
