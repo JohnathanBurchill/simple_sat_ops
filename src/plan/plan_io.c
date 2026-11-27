@@ -79,6 +79,17 @@ int plan_write_text(const plan_t *p, plan_text_t *out)
     return 0;
 }
 
+// An MPI run that gives a stop and no length records until its stop: how
+// every run was written before the length (default 30 s) existed.
+static void finish_activity(plan_activity_t *a, const int *seen)
+{
+    if (!a || strcmp(a->kind->name, "mpi_run") != 0) return;
+    int stop = plan_field_index(a->kind, "stop"), length = plan_field_index(a->kind, "length");
+    char err[64];
+    if (stop >= 0 && length >= 0 && seen[stop] && !seen[length])
+        plan_set(a, "length", "0", err, sizeof err);
+}
+
 int plan_read_text(plan_t *p, const char *text, const char *name, char *err, size_t errn)
 {
     const char *s = text;
@@ -117,6 +128,8 @@ int plan_read_text(plan_t *p, const char *text, const char *name, char *err, siz
                 snprintf(err, errn, "%s:%d: unknown activity '%s'", name, line_no, kind);
                 return -1;
             }
+            // Before plan_add, which may move the activities
+            finish_activity(cur, seen);
             int i = plan_add(p, k);
             if (i < 0) {
                 snprintf(err, errn, "%s:%d: out of memory", name, line_no);
@@ -198,6 +211,7 @@ int plan_read_text(plan_t *p, const char *text, const char *name, char *err, siz
         }
         seen[f] = 1;
     }
+    finish_activity(cur, seen);
     if (!have_format) {
         snprintf(err, errn, "%s: no 'format' line; is this a mission_planner plan?", name);
         return -1;
