@@ -67,6 +67,7 @@
 #define _GNU_SOURCE
 
 #include "argparse.h"
+#include "satnogs_cache.h"
 #include "sso_paths.h"
 #include "sso_version.h"
 
@@ -102,17 +103,6 @@ int main(int argc, char **argv)
 // Hours in the window: 48 of them, and the one either end is cut by.
 #define MAX_SLICES      50
 #define MAX_WINDOW_H    48
-// A listing made this long after its hour ended is final: the audio has
-// been uploaded and SatNOGS's frame counts are in.
-#define SETTLE_HOURS    12
-// How long to leave an hour alone after a listing of it failed, or
-// finished without changing the cache (the listing script exits quietly
-// when the cron run holds the archive lock).
-#define RETRY_BACKOFF_S (10 * 60)
-// The hour holding now and the one before it are re-listed this often,
-// whatever --ttl says: their passes are still being uploaded, and the
-// count of frames SatNOGS demodulated climbs as they are.
-#define RECENT_TTL_S    (15 * 60)
 // Observations are shown five minutes to a cell: a busy hour has a
 // few dozen, from stations all over the network, and what is worth
 // seeing is when the satellite was being heard, not each station.
@@ -143,25 +133,9 @@ typedef struct {
 
 // One UTC hour the window touches, and what is known about its listing.
 // Kept across window moves so a back-off is not forgotten.
-typedef struct {
-    char   hour[16];     // YYYY-MM-DDTHH, the cache file's name
-    time_t t0;           // the top of the hour, UTC
-    time_t listed;       // cache file mtime, 0 if never listed
-    time_t retry_after;  // no automatic listing before this
-    int    forced;       // r asked for it
-    int    n_obs;        // observations in the cache, -1 if never listed
-} slice_t;
+typedef satnogs_slice_t slice_t;
 
-typedef struct {
-    pid_t  pid;
-    int    fd;
-    int    running;
-    int    slice;        // index into g_slices
-    time_t listed_before;
-    char   partial[256];
-    int    partial_len;
-    char   last[256];    // the script's latest line, for the status bar
-} job_t;
+typedef satnogs_job_t job_t;
 
 static obs_t   g_rows[MAX_ROWS];
 static int     g_n_rows = 0;
@@ -205,18 +179,11 @@ static int attr_for(int pair)
     return g_have_color ? COLOR_PAIR(pair) : A_NORMAL;
 }
 
-static time_t parse_iso(const char *iso)
-{
-    struct tm tm = {0};
-    if (strptime(iso, "%Y-%m-%dT%H:%M:%S", &tm) == NULL) return (time_t)-1;
-    return timegm(&tm);
-}
-
 // ---------------------------------------------------------------- hours
 
 static void slice_cache_path(const slice_t *d, char *out, size_t outn)
 {
-    snprintf(out, outn, "%s/.hourcache/%ld/%s.tsv", g_archive, g_norad, d->hour);
+    satnogs_slice_cache_path(g_archive, g_norad, d, out, outn);
 }
 
 // The UTC hours the window touches, oldest first. An hour already known
@@ -267,35 +234,15 @@ static void window_slices(time_t now)
 
 static int slice_final(const slice_t *d)
 {
-    return d->listed != 0
-        && d->listed >= d->t0 + 3600 + SETTLE_HOURS * 3600;
+    return satnogs_slice_final(d);
 }
 
 static int slice_stale(const slice_t *d, time_t now)
 {
-    if (d->listed == 0) return 1;
-    if (slice_final(d)) return 0;
-    time_t this_hour = now / 3600 * 3600;
-    long ttl = (d->t0 >= this_hour - 3600 && d->t0 <= this_hour)
-             ? RECENT_TTL_S : g_ttl_s;
-    return now - d->listed >= ttl;
+    return satnogs_slice_stale(d, now, g_ttl_s);
 }
 
 // ---------------------------------------------------------------- rows
-
-static int split_tabs(char *line, char **fields, int max)
-{
-    int n = 0;
-    char *p = line;
-    while (n < max) {
-        fields[n++] = p;
-        char *tab = strchr(p, '\t');
-        if (tab == NULL) break;
-        *tab = '\0';
-        p = tab + 1;
-    }
-    return n;
-}
 
 static int cmp_obs_start(const void *a, const void *b)
 {
@@ -322,18 +269,15 @@ static void load_rows(time_t now)
         char line[2048];
         while (fgets(line, sizeof line, f) != NULL && g_n_rows < MAX_ROWS) {
             line[strcspn(line, "\r\n")] = '\0';
-            char *fld[10] = {0};
-            if (split_tabs(line, fld, 10) < 10) continue;
-
+            satnogs_obs_t r;
+            if (satnogs_parse_row(line, &r) != 0) continue;
+            if (r.t_end < lo || r.t_start > hi) continue;
             obs_t o = {0};
-            o.id = strtol(fld[0], NULL, 10);
-            o.t_start = parse_iso(fld[1]);
-            o.t_end = parse_iso(fld[2]);
-            if (o.id <= 0 || o.t_start == (time_t)-1) continue;
-            if (o.t_end == (time_t)-1) o.t_end = o.t_start;
-            if (o.t_end < lo || o.t_start > hi) continue;
-            o.station = strtol(fld[5], NULL, 10);
-            o.n_frames = (int)strtol(fld[9], NULL, 10);
+            o.id = r.id;
+            o.t_start = r.t_start;
+            o.t_end = r.t_end;
+            o.station = r.station;
+            o.n_frames = r.n_frames;
             g_rows[g_n_rows++] = o;
         }
         fclose(f);
@@ -376,9 +320,8 @@ static void load_rows(time_t now)
 
 // ----------------------------------------------------------------- api
 
-// Listing requests and recordings fetched in the trailing hour, from
-// the tally satnogs_pull.sh and satnogs_list_hour.sh keep beside the
-// archive. Only the listings
+// Listing requests in the trailing hour, from the tally satnogs_pull.sh
+// and satnogs_list_hour.sh keep beside the archive. Only the listings
 // meet the API ceiling, and only they are what this tool spends.
 static int api_listings_last_hour(void)
 {
@@ -388,81 +331,25 @@ static int api_listings_last_hour(void)
     time_t now = time(NULL);
     if (now == checked) return n_list;
     checked = now;
-    n_list = 0;
-
-    char path[800];
-    snprintf(path, sizeof path, "%s/.api_stats.txt", g_archive);
-    FILE *f = fopen(path, "r");
-    if (f == NULL) return 0;
-    long cutoff = (long)now - 3600;
-    char line[256];
-    while (fgets(line, sizeof line, f) != NULL) {
-        long ts;
-        int calls;
-        char kind[16] = "list";
-        int n = sscanf(line, "%ld %d %15s", &ts, &calls, kind);
-        if (n < 2 || ts < cutoff || calls <= 0) continue;
-        if (strcmp(kind, "audio") != 0) n_list += calls;
-    }
-    fclose(f);
+    n_list = satnogs_api_listings_last_hour(g_archive, now);
     return n_list;
 }
 
-// A token lifts the throttle from 60 listings an hour to 240; the
-// script looks for one in the environment and then in the archive.
 static int api_ceiling(void)
 {
-    if (getenv("SATNOGS_API_TOKEN") != NULL) return 240;
-    char path[800];
-    snprintf(path, sizeof path, "%s/.api_token", g_archive);
-    return access(path, R_OK) == 0 ? 240 : 60;
+    return satnogs_api_ceiling(g_archive);
 }
 
 // ----------------------------------------------------------------- job
 
 static int job_start(int slice)
 {
-    char out_arg[800], norad_arg[64], hour_arg[64];
-    snprintf(out_arg,   sizeof out_arg,   "--out=%s", g_archive);
-    snprintf(norad_arg, sizeof norad_arg, "--norad-id=%ld", g_norad);
-    snprintf(hour_arg,  sizeof hour_arg,  "--hour=%s", g_slices[slice].hour);
-    char *argv[] = { g_lister, out_arg, norad_arg, hour_arg, NULL };
-
-    int pipefd[2];
-    if (pipe(pipefd) != 0) {
-        set_status("cannot create pipe: %s", strerror(errno));
+    char err[256];
+    if (satnogs_job_start(&g_job, g_lister, g_archive, g_norad, &g_slices[slice],
+                          slice, err, sizeof err) != 0) {
+        set_status("%s", err);
         return -1;
     }
-    pid_t pid = fork();
-    if (pid < 0) {
-        close(pipefd[0]);
-        close(pipefd[1]);
-        set_status("cannot fork: %s", strerror(errno));
-        return -1;
-    }
-    if (pid == 0) {
-        // A process group of its own, so quitting stops curl with it.
-        setpgid(0, 0);
-        dup2(pipefd[1], STDOUT_FILENO);
-        dup2(pipefd[1], STDERR_FILENO);
-        close(pipefd[0]);
-        close(pipefd[1]);
-        execvp(argv[0], argv);
-        fprintf(stderr, "cannot run %s: %s\n", argv[0], strerror(errno));
-        _exit(127);
-    }
-    close(pipefd[1]);
-    fcntl(pipefd[0], F_SETFL, O_NONBLOCK);
-
-    memset(&g_job, 0, sizeof g_job);
-    g_job.pid = pid;
-    g_job.fd = pipefd[0];
-    g_job.running = 1;
-    g_job.slice = slice;
-    g_job.listed_before = g_slices[slice].listed;
-    // Stays as it is if the script never says anything, which is the
-    // cue to report its exit status instead.
-    snprintf(g_job.last, sizeof g_job.last, "listing %s", g_slices[slice].hour);
     return 0;
 }
 
@@ -470,45 +357,24 @@ static int job_start(int slice)
 // finished, so the caller re-reads the caches.
 static int job_poll(void)
 {
-    if (!g_job.running) return 0;
-
-    char buf[1024];
-    ssize_t n;
-    while ((n = read(g_job.fd, buf, sizeof buf)) > 0) {
-        for (ssize_t i = 0; i < n; i++) {
-            char c = buf[i];
-            if (c == '\n' || g_job.partial_len == (int)sizeof g_job.partial - 1) {
-                g_job.partial[g_job.partial_len] = '\0';
-                if (g_job.partial_len > 0)
-                    snprintf(g_job.last, sizeof g_job.last, "%s", g_job.partial);
-                g_job.partial_len = 0;
-            } else if (c != '\r') {
-                g_job.partial[g_job.partial_len++] = c;
-            }
-        }
-    }
-
-    int st = 0;
-    if (waitpid(g_job.pid, &st, WNOHANG) != g_job.pid) return 0;
-    close(g_job.fd);
-    g_job.running = 0;
+    int status = 0;
+    if (!satnogs_job_poll(&g_job, &status)) return 0;
 
     slice_t *d = &g_slices[g_job.slice];
     char path[900];
     slice_cache_path(d, path, sizeof path);
     struct stat sb;
     time_t listed = (stat(path, &sb) == 0) ? sb.st_mtime : 0;
-    int ok = WIFEXITED(st) && WEXITSTATUS(st) == 0 && listed > g_job.listed_before;
+    int ok = status == 0 && listed > g_job.listed_before;
     d->forced = 0;
     if (ok) {
         set_status("listed %s", d->hour);
     } else {
         // Either it failed, or the cron run held the lock and the
         // script stepped aside. Both mean leave the hour for a while.
-        d->retry_after = time(NULL) + RETRY_BACKOFF_S;
+        d->retry_after = time(NULL) + SATNOGS_RETRY_BACKOFF_S;
         if (strncmp(g_job.last, "listing ", 8) == 0)
-            set_status("listing %s did not complete (exit status %d)",
-                       d->hour, WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+            set_status("listing %s did not complete (exit status %d)", d->hour, status);
         else
             set_status("listing %s did not complete: %s", d->hour, g_job.last);
     }
@@ -521,14 +387,9 @@ static int job_poll(void)
 // an hour, and the query reaches 20 minutes past the hour besides.
 static int slice_pages(const slice_t *d)
 {
-    return d->n_obs < 0 ? 2 : d->n_obs / 25 + 1;
+    return satnogs_slice_pages(d);
 }
 
-// Start the next listing that is due, if the hour's budget has room
-// for the whole of it -- a listing cannot be stopped part way once its
-// requests are going out. The hour holding now goes first, then the
-// hours outward from it, later before earlier at each step: the passes
-// nearest now are the ones being looked for.
 static void job_schedule(time_t now)
 {
     if (g_job.running) return;
