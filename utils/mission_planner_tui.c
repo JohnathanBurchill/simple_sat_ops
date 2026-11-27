@@ -470,32 +470,40 @@ static void draw_tabs(ui_t *u)
 }
 
 // Key hints: "keys what  keys what", each key drawn in the key colour.
-static void hints(ui_t *u, int y, const char *text)
+// Key hints ("key what  key what  ...") from column x, each whole or not
+// at all, ending before column limit; the column after the last.
+static int hints(ui_t *u, int y, int x, int limit, const char *text)
 {
-    int x = 1;
     const char *p = text;
-    while (*p && x < COLS - 1) {
+    int first = 1;
+    while (*p) {
         const char *end = strstr(p, "  ");
         size_t len = end ? (size_t)(end - p) : strlen(p);
+        if (x + (first ? 0 : 2) + (int) len > limit) break;
+        if (!first) seg(y, &x, A(u, C_BAR_DIM), "  ");
         size_t kl = 0;
         while (kl < len && p[kl] != ' ') kl++;
         seg(y, &x, A(u, C_BAR_KEY) | BOLD, "%.*s", (int) kl, p);
         seg(y, &x, A(u, C_BAR), "%.*s", (int)(len - kl), p + kl);
+        first = 0;
         if (!end) break;
-        seg(y, &x, A(u, C_BAR_DIM), "  ");
         p = end + 2;
     }
+    return x;
 }
 
 static void draw_bottom(ui_t *u)
 {
+    // Each tab's own keys, most used first, and at the right the ones that
+    // work on every tab, which a narrow terminal keeps
     static const char *const KEYS[TAB_N] = {
-        "r reload  1-4 tabs  w save  x export  p picture  ? help  q quit",
-        ("j/k select  e edit  a add  d delete  y copy  J/K move  t snap  u uplink  c command  "
-         "h/l pan  +/- zoom  w save  x export  p picture  ? help"),
-        "j/k scroll  PgUp/PgDn page  g/G ends  x export  p picture  ? help  q quit",
-        "j/k select  Enter go to it  p picture  ? help  q quit",
+        "r reload  1-4 tabs",
+        ("e edit  a add  t snap  c command  u uplink  j/k select  d delete  y copy  J/K move  "
+         "h/l pan  +/- zoom  PgUp/PgDn pane"),
+        "j/k scroll  PgUp/PgDn page  g/G ends",
+        "j/k select  Enter go to it",
     };
+    static const char GLOBAL[] = "w save plan  x export agenda  p picture  ? help  q quit";
     fill(LINES - 1, 0, COLS, A(u, C_BAR));
     if (u->msg[0]) {
         int kind = u->msg_attr == C_OK ? C_BAR_OK : u->msg_attr == C_WARN ? C_BAR_WARN
@@ -505,9 +513,13 @@ static void draw_bottom(ui_t *u)
         int x = 1;
         seg(LINES - 1, &x, A(u, kind) | BOLD, "%s", mark);
         seg(LINES - 1, &x, A(u, kind == C_BAR ? C_BAR : kind), "%s", u->msg);
+    } else if (u->editing) {
+        hints(u, LINES - 1, 1, COLS - 1, "j/k field  Enter change  Space toggle  Esc done");
     } else {
-        hints(u, LINES - 1, u->editing ? "j/k field  Enter change  Space toggle  Esc done"
-                                       : KEYS[u->tab]);
+        int gx = COLS - 1 - (int) strlen(GLOBAL);
+        if (gx < 1) gx = 1;
+        hints(u, LINES - 1, gx, COLS - 1, GLOBAL);
+        if (gx > 4) hints(u, LINES - 1, 1, gx - 3, KEYS[u->tab]);
     }
 }
 
@@ -1261,10 +1273,12 @@ static void help_screen(ui_t *u)
         "Times in fields: 2026-11-28T06:51:23Z, 0 (run on arrival), aos+90s, los+2m, los-30s.",
         "Durations: 30s, 2m, 1h30m.  {DATE} and {TIME} in file names are the UTC start.",
         "",
-        "w save the plan    x export the agenda and team CSV    i import an agenda or CSV",
+        "On every tab:",
+        "w save the plan: the .plan file you open again and change",
+        "x export the agenda: the file simple_sat_ops sends, and the team CSV beside it",
         "p the plan as a picture (the team's sheet and the findings) to post for approval:",
         "       written beside the agendas and put on the clipboard where there is one",
-        "r re-read the packet database and SatNOGS listings     q quit",
+        "i import an agenda or team CSV    r re-read the packet database and SatNOGS    q quit",
         "",
         "Severity: ☠ danger (brick risk)  ✖ error (blocks export)  ▲ warning  • note",
     };
