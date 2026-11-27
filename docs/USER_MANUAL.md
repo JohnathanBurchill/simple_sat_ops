@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on the `planner` branch, commit
-`5eb11ef` (2026-11-27). This is a working draft.
+`061b74a` (2026-11-27). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -130,6 +130,7 @@ manual can go back on the shelf where it belongs.
    - [Pursuit tracking](#pursuit-tracking)
 9. [Pass scheduling: `next_in_queue`](#pass-scheduling-next_in_queue)
 10. [Mission planning: `mission_planner`](#mission-planning-mission_planner)
+    - [Tutorial: a pass with a 30 s MPI run](#tutorial-a-pass-with-a-30-s-mpi-run)
     - [The screen](#the-screen)
     - [Activities](#activities)
     - [Aiming an MPI run](#aiming-an-mpi-run)
@@ -1788,6 +1789,119 @@ mission_planner --status [--offline]
 | `--tle=<file>` | The TLE to plan with (default: the packet database's FrontierSat TLE nearest the plan's window). |
 | `--db=`, `--archive=` | The packet database and SatNOGS archive (defaults: `$SSO_PACKET_DB`, then the data root's). |
 | `--offline` | Never ask SatNOGS for listings; read the caches only. |
+
+### Tutorial: a pass with a 30 s MPI run
+
+This tutorial plans a usual pass: the team's standard preamble plus one
+30-second MPI recording after the pass. It ends with an agenda that
+`simple_sat_ops` uplinks. The example times come from a plan made on
+2026-11-27 for the 05:25 UTC pass the next morning.
+
+1. **Open a new plan.**
+   - Run `mission_planner` with no file name. A new plan starts with
+     one activity, the Pass preamble.
+   - Wait a few seconds while the planner works out the orbit. It then
+     takes the next pass above 10 degrees as the uplink pass, and the
+     top bar shows it, for example `uplink 11-28 05:25–05:33Z 23:25L`.
+   - To use a different pass, press `u` and pick one.
+2. **Look at the spacecraft.** Press `1` for the Status tab and check:
+   - when the spacecraft was last heard, and how old the latest beacon
+     is;
+   - its state, battery and last reboot in that beacon;
+   - how many telecommands are already queued on board, out of 750;
+   - that the MPI is inactive.
+
+   If anything looks wrong, sort that out before you plan a run. Press
+   `2` to go back to the Plan tab.
+3. **Leave the preamble as it is.**
+   - It is the team's standard start. It sets unique tssent and syncs
+     the clock as soon as it arrives. Then it sets the HSE clock, the
+     EPS and ADCS time, UHF logging, the extended beacon and the 30-day
+     maximum uptime.
+   - Its timed steps start at `los+60s`, one minute after the uplink
+     pass ends, and run 10 s apart.
+   - Press `e` to see its fields, and Esc to leave them.
+4. **Add the MPI run.**
+   - Press `a`, move down to **MPI run** with `j`, and press Enter.
+   - The new activity goes in after the selected one and opens for
+     editing on its Target field.
+5. **Give the run its 30 seconds.** Leave Target at `time` and set the
+   two times relative to the uplink pass, so they move with it if you
+   change the pass:
+   - Press `j` five times to reach Start, then press Enter. Clear the
+     box with Ctrl-U, type `los+40m` and press Enter.
+   - Press `j` once to reach Stop, then press Enter. Clear the box,
+     type `los+40m30s` and press Enter.
+   - Leave the other fields at their defaults:
+     - On `0`: one continuous recording.
+     - Power-on lead `9m`: both MPI power channels come on 9 minutes
+       before the start.
+     - Power off after `1`.
+     - Pointing `hold`: no ADCS commands.
+   - Press Esc to finish editing.
+6. **Or aim the run at an auroral crossing.** Do this in place of step 5:
+   - Set Target to `aurora`, Hemisphere to `N`, Darkness to `umbra` and
+     Margin to `0`. Enter on a field with set choices opens a list.
+     Press Esc when you are done.
+   - Press `t`, pick a crossing and press Enter. Start and Stop become
+     the crossing's entry and exit times.
+   - Press `e`, go to Stop, and type the UTC time 30 s after Start. For
+     a Start of `2026-11-28T06:59:30Z`, the Stop is
+     `2026-11-28T07:00:00Z`.
+7. **Read what the run will send.** With the MPI run selected, the
+   right-hand pane lists its rows. For the example in step 5:
+
+   ```text
+   06:04:51Z  eps_set_channel_enabled(mpi_5v,1)
+   06:05:01Z  eps_set_channel_enabled(mpi_12v,1)
+   06:13:51Z  mpi_enable_active_mode(mpi_data/2026-11-28_061351Z.mpi)
+   06:14:21Z  mpi_disable_active_mode()
+   06:14:31Z  eps_set_channel_enabled(mpi_12v,0)
+   06:14:41Z  eps_set_channel_enabled(mpi_5v,0)
+   ```
+
+   On the timeline, the MPI lane shows the power-on lead as `░` and the
+   run as `█`.
+8. **Check the plan.**
+   - Press `4` for the Findings tab. It should say "Nothing found." An
+     error blocks the export: select it and press Enter to go to the
+     activity it is about. Read every warning.
+   - Press `3` for the Agenda tab to read the lines in the order they
+     will be sent. Each line also has 3 Random copies, shown dimmed and
+     scattered through the file in case a burst is lost. With unique
+     tssent on, the satellite runs only one copy.
+   - In the top bar, check that the queue count leaves room in the 750
+     slots, and that the time to send is shorter than the pass.
+9. **Save the plan.** Press `w`. The first save asks for a file name and
+   offers `Operations/Plans/2026-11-27-T2325L.plan` under the data root.
+   Press Enter to accept it. Later saves go to the same file.
+10. **Export the agenda.** Press `x`.
+    - It writes `Operations/Agendas/2026-11-27-T2325L_agenda.txt`, with
+      the team CSV beside it.
+    - It then runs the lint that `simple_sat_ops` runs at startup, and
+      reports the result on the bottom line.
+    - An error stops the export. A brick-risk command asks you to type
+      `DANGER` first.
+    - For a second look, `agenda_check <agenda.txt>` prints every line
+      with readable times. Its `DUP>` lines are the Random copies, and
+      are expected.
+11. **Fly the pass.** This is the operator's part; see
+    [the `A` modal](#auto-telecommand-modal-a).
+    - Before the pass, start `simple_sat_ops --control --tc-file
+      <agenda.txt>`. Start it fresh for each pass, because the clock-sync
+      line depends on that.
+    - When the satellite is up, press `A`, set the power and repeats,
+      tick the TX gates, and start the run.
+    - The run sends the lines in order. The satellite queues each one
+      and runs it at its own time.
+12. **Bring the recording down on a later pass.**
+    - The file is the one named in the enable row, here
+      `mpi_data/2026-11-28_061351Z.mpi`.
+    - Add a **File downlink** activity with that file to a later pass's
+      plan. Length `0` sends the whole file.
+    - Size estimate is optional. If you give it, the requests are spaced
+      by the time the file takes at 750 B/s, rounded up to whole minutes
+      and at least 2. If you don't, there is one request every 2 minutes.
 
 ### The screen
 
