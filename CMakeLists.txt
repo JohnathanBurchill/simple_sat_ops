@@ -878,6 +878,11 @@ list(APPEND SSO_TARGETS satnogs_cache_selftest)
 set(PLAN_CORE_SOURCES
     src/plan/plan.c src/plan/plan_kinds.c src/plan/plan_kinds_ops.c
     src/plan/plan_io.c src/plan/plan_export.c)
+# The checks: the agenda rules, the subsystem walk, the blob catalogue and
+# the telecommand linter they build on.
+set(PLAN_CHECK_SOURCES
+    src/plan/blob_catalog.c src/plan/plan_check.c src/plan/plan_sim.c
+    src/proto/agenda_line.c src/proto/tcmd_lint.c src/proto/tcmd_spec.c src/proto/sso_pseudo.c)
 
 # The agenda layout against three agendas the team flew and their
 # template CSV: tables printed back byte for byte, bodies expanded to the
@@ -898,6 +903,17 @@ target_compile_definitions(plan_selftest PRIVATE
     FIXTURE_DIR="${CMAKE_SOURCE_DIR}/unit_tests/fixtures")
 target_link_libraries(plan_selftest PRIVATE m)
 list(APPEND SSO_TARGETS plan_selftest)
+
+# The agenda checks and the subsystem walk: each firmware limit just inside
+# and just outside, each fault alone in a clean agenda, and two agendas
+# the team flew coming through without errors.
+add_executable(plan_check_selftest unit_tests/plan_check_selftest.c
+               ${PLAN_CORE_SOURCES} ${PLAN_CHECK_SOURCES})
+target_include_directories(plan_check_selftest PRIVATE ${UNIT_TESTS_INCLUDE})
+target_compile_definitions(plan_check_selftest PRIVATE
+    FIXTURE_DIR="${CMAKE_SOURCE_DIR}/unit_tests/fixtures")
+target_link_libraries(plan_check_selftest PRIVATE m)
+list(APPEND SSO_TARGETS plan_check_selftest)
 
 # FIR decimator selftest. Audits constructor validation, accessors,
 # DC unity gain, passband transparency, anti-alias rejection (> 30 dB
