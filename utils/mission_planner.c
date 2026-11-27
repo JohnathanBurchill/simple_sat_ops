@@ -56,6 +56,8 @@ typedef struct {
     char db[1024];
     char archive[1024];
     char lister[1024];
+    char summary[1024];
+    char font[1024];
     int do_check, do_export, do_print, do_status, do_csv;
     int offline, force, allow_errors, allow_dangers;
 } args_t;
@@ -96,6 +98,12 @@ static int parse_args(args_t *a, int argc, char **argv, int help)
         OPT_FLAG("--export", do_export, "write the agenda and the team CSV (see --out)")
         OPT_FLAG("--print", do_print, "print the agenda to standard output")
         OPT_FLAG("--status", do_status, "print the spacecraft's status and its last 24 hours")
+        OPT_PATH("--summary=", summary, "--summary=<file.png>",
+                 "draw the plan as the team's sheet with what the checks found, to post for "
+                 "approval, and put it on the clipboard where there is one")
+        OPT_PATH("--font=", font, "--font=<file.ttf>",
+                 "the monospace TrueType font for --summary and p (default: Menlo, DejaVu Sans "
+                 "Mono or Liberation Mono, the first found)")
         OPT_PATH("--import=", import, "--import=<agenda|csv>",
                  "read an agenda's table or a team CSV into a plan (see --out)")
         OPT_PATH("--out=", out, "--out=<path>",
@@ -123,7 +131,8 @@ static int parse_args(args_t *a, int argc, char **argv, int help)
         }
     }
     if (help) {
-        printf("\nWith no --check, --export, --print, --status or --import, opens the planner.\n"
+        printf("\nWith no --check, --export, --print, --summary, --status or --import, opens the\n"
+               "planner.\n"
                "Times in a plan: YYYY-MM-DDTHH:MM:SSZ, 0 (run on arrival), or relative to the\n"
                "uplink pass, aos+90s, los+2m, los-30s. Agenda names use Edmonton time.\n");
     }
@@ -205,8 +214,10 @@ static int cmd_import(const args_t *g)
         plan_free(&p);
         return 1;
     }
+    // A sheet's own Notes row is its title; otherwise say where it came from
     const char *base = strrchr(g->import, '/');
-    snprintf(p.title, sizeof p.title, "imported from %.100s", base ? base + 1 : g->import);
+    if (!p.title[0])
+        snprintf(p.title, sizeof p.title, "imported from %.100s", base ? base + 1 : g->import);
     int rc = 0;
     if (g->out[0]) {
         if (plan_save(&p, g->out, err, sizeof err) != 0) {
@@ -259,6 +270,17 @@ static int cmd_plan(const args_t *g, mp_app_t *a)
            "%d warning(s), %d note(s)\n", a->plan_path, a->entries.n,
            plan_queue_entries(&a->entries), count[SEV_ERROR], count[SEV_DANGER],
            count[SEV_WARN], count[SEV_INFO]);
+    if (g->summary[0]) {
+        char err[512], why[160];
+        if (mp_summary(a, g->summary, err, sizeof err) != 0) {
+            fprintf(stderr, "mission_planner: %s\n", err);
+            return 1;
+        }
+        if (mp_clipboard_png(g->summary, why, sizeof why) == 0)
+            printf("wrote %s and put it on the clipboard\n", g->summary);
+        else
+            printf("wrote %s (%s)\n", g->summary, why);
+    }
     if (!g->do_export) return count[SEV_ERROR] || count[SEV_DANGER] ? 4 : 0;
 
     tcmd_gate_decision_t gate = tcmd_lint_gate_decision(count[SEV_ERROR], count[SEV_DANGER],
@@ -328,13 +350,15 @@ int main(int argc, char **argv)
     if (g.db[0]) snprintf(a->db_path, sizeof a->db_path, "%s", g.db);
     if (g.archive[0]) snprintf(a->archive, sizeof a->archive, "%s", g.archive);
     if (g.lister[0]) snprintf(a->lister, sizeof a->lister, "%s", g.lister);
+    if (g.font[0]) snprintf(a->font, sizeof a->font, "%s", g.font);
 
     int rc;
     if (g.do_status) {
         rc = cmd_status(&g, a);
-    } else if (g.do_check || g.do_export || g.do_print) {
+    } else if (g.do_check || g.do_export || g.do_print || g.summary[0]) {
         if (!g.plan[0]) {
-            fprintf(stderr, "mission_planner: --check, --export and --print need a plan file\n");
+            fprintf(stderr, "mission_planner: --check, --export, --print and --summary need a "
+                    "plan file\n");
             rc = 1;
         } else {
             rc = cmd_plan(&g, a);

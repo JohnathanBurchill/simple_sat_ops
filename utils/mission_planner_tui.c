@@ -487,11 +487,11 @@ static void hints(ui_t *u, int y, const char *text)
 static void draw_bottom(ui_t *u)
 {
     static const char *const KEYS[TAB_N] = {
-        "r reload  1-4 tabs  w save  x export  ? help  q quit",
+        "r reload  1-4 tabs  w save  x export  p picture  ? help  q quit",
         ("j/k select  e edit  a add  d delete  y copy  J/K move  t snap  u uplink  c command  "
-         "h/l pan  +/- zoom  w save  x export  ? help"),
-        "j/k scroll  PgUp/PgDn page  g/G ends  x export  ? help  q quit",
-        "j/k select  Enter go to it  ? help  q quit",
+         "h/l pan  +/- zoom  w save  x export  p picture  ? help"),
+        "j/k scroll  PgUp/PgDn page  g/G ends  x export  p picture  ? help  q quit",
+        "j/k select  Enter go to it  p picture  ? help  q quit",
     };
     fill(LINES - 1, 0, COLS, A(u, C_BAR));
     if (u->msg[0]) {
@@ -1206,6 +1206,8 @@ static void help_screen(ui_t *u)
         "Durations: 30s, 2m, 1h30m.  {DATE} and {TIME} in file names are the UTC start.",
         "",
         "w save the plan    x export the agenda and team CSV    i import an agenda or CSV",
+        "p the plan as a picture (the team's sheet and the findings) to post for approval:",
+        "       written beside the agendas and put on the clipboard where there is one",
         "r re-read the packet database and SatNOGS listings     q quit",
         "",
         "Severity: ☠ danger (brick risk)  ✖ error (blocks export)  ▲ warning  • note",
@@ -1520,6 +1522,24 @@ static int save(ui_t *u)
     a->dirty = 0;
     say(u, C_OK, "saved %s", path);
     return 0;
+}
+
+// The plan as the team's sheet with what the checks found, as a PNG to
+// post for a second operator's approval; on the clipboard where there is one.
+static void post_picture(ui_t *u)
+{
+    mp_app_t *a = u->a;
+    recompute(u);
+    char path[1200], err[512], why[160];
+    if (mp_summary_path(a, path, sizeof path, err, sizeof err) != 0
+        || mp_summary(a, path, err, sizeof err) != 0) {
+        say(u, C_ERR, "%s", err);
+        return;
+    }
+    if (mp_clipboard_png(path, why, sizeof why) == 0)
+        say(u, C_OK, "the plan's picture is on the clipboard to paste, and in %s", path);
+    else
+        say(u, C_WARN, "wrote %s; %s", path, why);
 }
 
 static void export_agenda(ui_t *u)
@@ -1838,6 +1858,7 @@ int mp_tui_run(mp_app_t *a, int offline)
             if (ch == '?') { help_screen(&u); continue; }
             if (ch == 'w') { save(&u); continue; }
             if (ch == 'x') { export_agenda(&u); continue; }
+            if (ch == 'p') { post_picture(&u); continue; }
             if (ch == 'i') { import_file(&u); continue; }
             if (ch == 'r') {
                 mp_status_reload(a);

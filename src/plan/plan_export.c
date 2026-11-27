@@ -280,6 +280,23 @@ void plan_agenda_filename(long long aos_ms, char *out, size_t n)
 
 // ---- CSV --------------------------------------------------------------------
 
+const char *const PLAN_SHEET_HEADS[PLAN_SHEET_COLS] = {
+    "Mode", "tsexec Start (UTC)", "tsexec End (UTC)", "Interval", "Telecommand",
+    "resp_fname", "Repeat", "Random", "TCMD Notes",
+};
+
+void plan_sheet_cells(const plan_row_t *r, char cells[PLAN_SHEET_COLS][PLAN_SHEET_CELL])
+{
+    char cell[N_COLS][CELL_MAX];
+    row_cells(r, cell);
+    static const int FROM[PLAN_SHEET_COLS] = { C_MODE, C_START, C_END, C_INTERVAL, -1,
+                                               C_RESP, C_REPEAT, C_RANDOM, C_NOTES };
+    for (int k = 0; k < PLAN_SHEET_COLS; ++k) {
+        if (FROM[k] < 0) snprintf(cells[k], PLAN_SHEET_CELL, "%s!", r->cmd);
+        else snprintf(cells[k], PLAN_SHEET_CELL, "%s", cell[FROM[k]]);
+    }
+}
+
 static int csv_field(plan_text_t *t, const char *s)
 {
     if (strpbrk(s, ",\"\n\r") == NULL) return text_puts(t, s);
@@ -309,19 +326,16 @@ int plan_csv_render(const plan_t *p, const plan_rows_t *rows, plan_text_t *out)
     if (text_printf(out, "Start UTC,%s,,,,,,,\nEnd UTC,%s,,,,,,,\nNotes,", a, b) != 0
         || csv_field(out, p->title) != 0 || text_puts(out, ",,,,,,,\n") != 0)
         return -1;
-    if (text_puts(out, "Mode,tsexec Start (UTC),tsexec End (UTC),Interval,Telecommand,"
-                       "resp_fname,Repeat,Random,TCMD Notes\n") != 0)
-        return -1;
-    static char cell[N_COLS][CELL_MAX];
+    for (int k = 0; k < PLAN_SHEET_COLS; ++k)
+        if (text_puts(out, k ? "," : "") != 0 || text_puts(out, PLAN_SHEET_HEADS[k]) != 0)
+            return -1;
+    if (text_puts(out, "\n") != 0) return -1;
+    static char cell[PLAN_SHEET_COLS][PLAN_SHEET_CELL];
     for (int i = 0; i < rows->n; ++i) {
-        row_cells(&rows->v[i], cell);
-        char cmd[PLAN_CMD_MAX + 2];
-        snprintf(cmd, sizeof cmd, "%s!", rows->v[i].cmd);
-        const char *f[9] = { cell[C_MODE], cell[C_START], cell[C_END], cell[C_INTERVAL], cmd,
-                             cell[C_RESP], cell[C_REPEAT], cell[C_RANDOM], cell[C_NOTES] };
-        for (int k = 0; k < 9; ++k) {
+        plan_sheet_cells(&rows->v[i], cell);
+        for (int k = 0; k < PLAN_SHEET_COLS; ++k) {
             if (k > 0 && text_puts(out, ",") != 0) return -1;
-            if (csv_field(out, f[k]) != 0) return -1;
+            if (csv_field(out, cell[k]) != 0) return -1;
         }
         if (text_puts(out, "\n") != 0) return -1;
     }
