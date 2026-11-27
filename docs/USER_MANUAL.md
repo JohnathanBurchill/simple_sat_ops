@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on the `planner` branch, commit
-`061b74a` (2026-11-27). This is a working draft.
+`471e95f` (2026-11-27). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -1774,6 +1774,7 @@ writes anything it checks the agenda well beyond the structural lint.
 ```text
 mission_planner [plan] [--tle=<file>] [--db=<path>] [--archive=<dir>] [--offline]
 mission_planner <plan> --check | --print | --export [--out=<dir>] [--force]
+mission_planner <plan> --summary=<file.png> [--font=<file.ttf>]
 mission_planner --import=<agenda.txt|sheet.csv> [--out=<plan>]
 mission_planner --status [--offline]
 ```
@@ -1789,6 +1790,8 @@ mission_planner --status [--offline]
 | `--tle=<file>` | The TLE to plan with (default: the packet database's FrontierSat TLE nearest the plan's window). |
 | `--db=`, `--archive=` | The packet database and SatNOGS archive (defaults: `$SSO_PACKET_DB`, then the data root's). |
 | `--offline` | Never ask SatNOGS for listings; read the caches only. |
+| `--summary=<file.png>` | Draw the plan as the team's sheet, with what the checks found under it, into a PNG to post for approval, and put it on the clipboard where there is one (`p` in the planner). |
+| `--font=<file.ttf>` | The monospace TrueType font for that picture (default: the first found of Menlo, Monaco, DejaVu Sans Mono, Liberation Mono and FreeMono). |
 
 ### Tutorial: a pass with a 30 s MPI run
 
@@ -1875,7 +1878,17 @@ This tutorial plans a usual pass: the team's standard preamble plus one
 9. **Save the plan.** Press `w`. The first save asks for a file name and
    offers `Operations/Plans/2026-11-27-T2325L.plan` under the data root.
    Press Enter to accept it. Later saves go to the same file.
-10. **Export the agenda.** Press `x`.
+10. **Post the plan for approval.** Press `p`.
+    - The planner draws the plan as the team's sheet, with what the
+      checks found under it, and saves it as
+      `Operations/Agendas/2026-11-27-T2325L_agenda_summary.png`. A row
+      with a finding is tinted.
+    - Where there is a clipboard (on a Mac, or on Linux with a display),
+      the picture is on it too, ready to paste into the team's Discord.
+      Over SSH there is no clipboard, so copy the file instead.
+    - Wait for another operator to approve the plan before you fly it.
+      If you change the plan after that, post it again.
+11. **Export the agenda.** Press `x`.
     - It writes `Operations/Agendas/2026-11-27-T2325L_agenda.txt`, with
       the team CSV beside it.
     - It then runs the lint that `simple_sat_ops` runs at startup, and
@@ -1885,7 +1898,7 @@ This tutorial plans a usual pass: the team's standard preamble plus one
     - For a second look, `agenda_check <agenda.txt>` prints every line
       with readable times. Its `DUP>` lines are the Random copies, and
       are expected.
-11. **Fly the pass.** This is the operator's part; see
+12. **Fly the pass.** This is the operator's part; see
     [the `A` modal](#auto-telecommand-modal-a).
     - Before the pass, start `simple_sat_ops --control --tc-file
       <agenda.txt>`. Start it fresh for each pass, because the clock-sync
@@ -1894,7 +1907,7 @@ This tutorial plans a usual pass: the team's standard preamble plus one
       tick the TX gates, and start the run.
     - The run sends the lines in order. The satellite queues each one
       and runs it at its own time.
-12. **Bring the recording down on a later pass.**
+13. **Bring the recording down on a later pass.**
     - The file is the one named in the enable row, here
       `mpi_data/2026-11-28_061351Z.mpi`.
     - Add a **File downlink** activity with that file to a later pass's
@@ -2014,6 +2027,7 @@ activity it is about.
 | `+` / `-` | Zoom (1 h to 48 h) |
 | `n` / `g` | Centre on now / on the selected activity |
 | `w` / `x` / `i` | Save the plan / export the agenda / import an agenda or CSV |
+| `p` | Draw the plan as the team's sheet with the findings, to post for approval: a PNG beside the agendas, also put on the clipboard where there is one |
 | `r` | Re-read the packet database and list SatNOGS again |
 | `?` / `q` | Help / quit (asks if the plan is unsaved) |
 
