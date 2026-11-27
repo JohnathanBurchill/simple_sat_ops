@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on the `planner` branch, commit
-`33048cf` (2026-11-27). This is a working draft.
+`5eb11ef` (2026-11-27). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -1791,41 +1791,101 @@ mission_planner --status [--offline]
 
 ### The screen
 
-Four tabs, `1` to `4`:
+![The Plan tab, with the demonstration plan's MPI run selected](figures/mission_planner/overview.png)
 
-- **Status.** When FrontierSat was last heard: in the SatNOGS network's
-  own listings (the newest observation with demodulated frames), in
-  SatNOGS audio decoded into the packet database, and by this station,
-  each coloured by age (green under 3 h, yellow under 12 h, red beyond).
-  The latest beacon: operation state, EPS mode, battery, solar power,
-  uptime and last reboot, how many telecommands are queued on board,
-  hours since the last uplink, the clock against the ground, and from
-  the extended beacon the ADCS modes and attitude. The last 24 hours:
-  packets by type and source, passes, telecommands sent, reboots, and
-  the housekeeping that matters for planning with an hourly sparkline.
-- **Plan.** A timeline over the list of activities and the selected
-  one's fields and the rows it makes. The timeline's lanes: `pass`
-  (orange is the uplink pass), `sun` (`─` sunlit, `▒` penumbra, `█`
-  umbra), `aurora`, `cusp` and `STEVE` (`▀` a crossing in the north,
-  `▄` in the south), then what the agenda has each subsystem doing --
-  `█` recording or a mode, `░` power, the GNSS ring, logging or the
-  beacon blob, `▼` a one-off event such as a picture or a downlink
-  request. Each lane has a colour of its own and its name is drawn in
-  it, so the names are the legend; an activity in the list carries its
-  lane's colour too, and the selected activity's marks turn white.
-  Values changed from an activity's defaults are shown bright. The
-  colours are made for a dark terminal with 256 colours; with only
-  eight the scheme falls back to the nearest ones.
-- **Agenda.** The lines that will be written, with their UTC and local
-  times; a line is coloured by the worst finding against it, and Random
-  copies are dimmed.
-- **Findings.** Everything the checks found, worst first; Enter goes to
-  the activity it is about.
+The planner has four tabs, `1` to `4`, under a top bar that is always
+there. The pictures in this section show `demo.plan` from
+`docs/figures/mission_planner/`: an MPI run snapped to an aurora-N
+crossing, with one telecommand broken on purpose.
+`make_figures.sh` in the same folder redraws them from the current
+orbit and telemetry.
 
-The top bar shows the plan, the uplink pass, how many telecommands the
-agenda adds to the on-board queue (with those already there), how long
-the uplink will take, the error and warning counts, and how long ago the
-spacecraft was last heard.
+![The top bar and the tabs](figures/mission_planner/topbar.png)
+
+The top bar shows:
+
+- the plan;
+- the uplink pass;
+- the error and warning counts;
+- how long ago the spacecraft was last heard, from any packet, here or
+  on SatNOGS;
+- how many entries the on-board queue will hold once the agenda is in.
+  This counts what the latest beacon reports queued, when that beacon
+  is under 6 hours old;
+- how long the uplink will take.
+
+**Plan.** A timeline sits above the list of activities and the
+selected activity's fields and rows.
+
+![The timeline](figures/mission_planner/timeline.png)
+
+The timeline's lanes, top to bottom:
+
+- `pass`: passes over the station. The uplink pass is orange.
+- `sun`: `─` sunlit, `▒` penumbra, `█` umbra.
+- `aurora`, `cusp` and `STEVE`: `▀` a crossing in the north, `▄` one in
+  the south.
+- One lane per subsystem, for what the agenda has it doing:
+  - `█` recording or a mode;
+  - `░` power, the GNSS ring, logging or the beacon blob;
+  - `▼` a one-off event, such as a picture or a downlink request.
+
+Each lane has a colour of its own, and its name is drawn in that
+colour, so the names are the legend. An activity in the list carries
+its lane's colour too, and the selected activity's marks turn white.
+
+![The activity list](figures/mission_planner/activities.png)
+
+![The selected activity](figures/mission_planner/detail.png)
+
+Values changed from an activity's defaults are shown bright. `e` or
+Enter edits the selected activity's fields:
+
+![Editing an activity's fields](figures/mission_planner/editing.png)
+
+The colours are made for a dark terminal with 256 colours. With only
+eight colours, the scheme falls back to the nearest ones.
+
+**Status.** It shows when FrontierSat was last heard, in three places,
+each coloured by age (green under 3 h, yellow under 12 h, red beyond):
+
+- the SatNOGS network's own listings, from the newest observation with
+  demodulated frames;
+- SatNOGS audio decoded into the packet database;
+- this station.
+
+It also shows the latest beacon:
+
+- operation state and EPS mode;
+- battery and solar power;
+- uptime and last reboot;
+- how many telecommands are queued on board;
+- hours since the last uplink;
+- the clock against the ground;
+- from the extended beacon, the ADCS modes and attitude.
+
+Last, it shows the last 24 hours:
+
+- packets by type and source;
+- passes;
+- telecommands sent;
+- reboots;
+- the housekeeping that matters for planning, each with an hourly
+  sparkline.
+
+![The Status tab](figures/mission_planner/status.png)
+
+**Agenda.** The lines that will be written, with their UTC and local
+times. A line is coloured by the worst finding against it, and Random
+copies are dimmed.
+
+![The Agenda tab, paged down to the broken telecommand](figures/mission_planner/agenda.png)
+
+**Findings.** Everything the checks found, worst first. The selected
+finding is written out in full under the list, and Enter goes to the
+activity it is about.
+
+![The Findings tab](figures/mission_planner/findings.png)
 
 | Key | Action |
 |-----|--------|
@@ -1846,6 +1906,10 @@ spacecraft was last heard.
 When the orbit has been worked out (a few seconds, in the background)
 and the plan has no uplink pass, the next pass above 10 degrees is
 chosen; `u` picks another.
+
+`c` opens the firmware's list of telecommands:
+
+![The telecommand picker, filtered to the commands with `_set_` in their names](figures/mission_planner/command.png)
 
 ### Activities
 
@@ -1879,6 +1943,8 @@ latitude in and out, and the chosen one sets the run's start and stop
 to moderate activity; in a storm the oval moves equatorward, so set the
 times by hand. What a run was snapped to is kept in the plan, and the
 checks flag it when a newer TLE moves that crossing by more than 30 s.
+
+![The crossings `t` offers for an aurora-N run in the dark](figures/mission_planner/snap.png)
 
 ### What the checks catch
 
