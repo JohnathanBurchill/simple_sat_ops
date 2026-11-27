@@ -9,8 +9,8 @@ and talking to a satellite that only answers when you ask politely.*
 
 Version: 3 (working draft)
 
-Applies to `simple_sat_ops` and friends on `main`, commit
-`7526e3f` (2026-11-23). This is a working draft.
+Applies to `simple_sat_ops` and friends on the `planner` branch, commit
+`33048cf` (2026-11-27). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -129,9 +129,16 @@ manual can go back on the shelf where it belongs.
    - [Rotator calibration (`--calibrate-rotator`)](#rotator-calibration---calibrate-rotator)
    - [Pursuit tracking](#pursuit-tracking)
 9. [Pass scheduling: `next_in_queue`](#pass-scheduling-next_in_queue)
-10. [Agenda review: `agenda_check`](#agenda-review-agenda_check)
+10. [Mission planning: `mission_planner`](#mission-planning-mission_planner)
+    - [The screen](#the-screen)
+    - [Activities](#activities)
+    - [Aiming an MPI run](#aiming-an-mpi-run)
+    - [What the checks catch](#what-the-checks-catch)
+    - [The files](#the-files)
+    - [SatNOGS listings](#satnogs-listings)
+11. [Agenda review: `agenda_check`](#agenda-review-agenda_check)
     - [Telecommand linting](#telecommand-linting)
-11. [Offline analysis tools](#offline-analysis-tools)
+12. [Offline analysis tools](#offline-analysis-tools)
     - [`gen_waterfall`](#gen_waterfall)
     - [`rx_replay`](#rx_replay)
     - [`decode_inspector`](#decode_inspector)
@@ -154,10 +161,10 @@ manual can go back on the shelf where it belongs.
     - [`gnss_reports`](#gnss_reports)
     - [`gnss_ring`](#gnss_ring)
     - [`tle_from_state`](#tle_from_state)
-12. [Uploading the orbit to the space safety database](#uploading-the-orbit-to-the-space-safety-database)
+13. [Uploading the orbit to the space safety database](#uploading-the-orbit-to-the-space-safety-database)
     - [The workflow](#the-workflow)
     - [When a fix is good enough to upload](#when-a-fix-is-good-enough-to-upload)
-13. [Bring-up and test tools](#bring-up-and-test-tools)
+14. [Bring-up and test tools](#bring-up-and-test-tools)
     - [`tx_frame_sdr`](#tx_frame_sdr)
     - [`beacon_gen`](#beacon_gen)
     - [`b210_rx_capture` and `b210_gain_sweep`](#b210_rx_capture-and-b210_gain_sweep)
@@ -166,14 +173,14 @@ manual can go back on the shelf where it belongs.
     - [`rx_decode`](#rx_decode)
     - [`lifetime`](#lifetime)
     - [Amateur-band voice: `ham_listen` and `ham_speak`](#amateur-band-voice-ham_listen-and-ham_speak)
-14. [Operations scripts](#operations-scripts)
+15. [Operations scripts](#operations-scripts)
     - [Keeping the orbit and the recordings current](#keeping-the-orbit-and-the-recordings-current)
     - [Scheduling and capture helpers](#scheduling-and-capture-helpers)
     - [Audio and sky plots](#audio-and-sky-plots)
     - [Database and log touch-ups](#database-and-log-touch-ups)
     - [Development and firmware sync](#development-and-firmware-sync)
     - [Provisioning a ground machine](#provisioning-a-ground-machine)
-15. [Testing and validation](#testing-and-validation)
+16. [Testing and validation](#testing-and-validation)
     - [How the code is validated: four layers](#how-the-code-is-validated-four-layers)
     - [Running the unit tests](#running-the-unit-tests)
     - [Catching what the compiler hides](#catching-what-the-compiler-hides)
@@ -181,15 +188,15 @@ manual can go back on the shelf where it belongs.
     - [Validation that runs on every pass](#validation-that-runs-on-every-pass)
     - [Every bug leaves a test behind](#every-bug-leaves-a-test-behind)
     - [What isn't covered](#what-isnt-covered)
-16. [Architecture notes](#architecture-notes)
+17. [Architecture notes](#architecture-notes)
     - [IPC: one operator at a time](#ipc-one-operator-at-a-time)
     - [Worker threads](#worker-threads)
     - [TX safety gates](#tx-safety-gates)
     - [Pursuit planner internals](#pursuit-planner-internals)
-17. [File layout](#file-layout)
-18. [Troubleshooting](#troubleshooting)
-19. [A note on feel](#a-note-on-feel)
-20. [Glossary](#glossary)
+18. [File layout](#file-layout)
+19. [Troubleshooting](#troubleshooting)
+20. [A note on feel](#a-note-on-feel)
+21. [Glossary](#glossary)
 
 *Appendices:*
 
@@ -961,6 +968,7 @@ review it, or take apart what it recorded.
 | Tell apart two close catalog objects, or build a TLE from a downlinked fix | [`tle_compare`](#tle_compare) / [`tle_from_state`](#tle_from_state) |
 | Screen two satellites for a close approach (conjunction) | [`conjunction`](#conjunction) |
 | See when FrontierSat crosses the cusp, the nightside aurora or the STEVE zone | [`region_crossings`](#region_crossings) |
+| Plan a pass's agenda -- preamble, MPI over the aurora, GNSS, pictures, downlinks -- check it and export it, with the spacecraft's last 24 hours beside it | [`mission_planner`](#mission-planning-mission_planner) |
 | Sanity-check a command list before you send it | [`agenda_check`](#agenda-review-agenda_check) |
 | Plot a telemetry field over days or months | [`telemetry_browser`](#telemetry_browser) |
 | Pull frames out of a recorded capture offline | [Offline analysis tools](#offline-analysis-tools) |
@@ -1365,11 +1373,16 @@ parameters (power, repeats, delay), and ticks the same three TX
 safety gates. Below allow-tx, a **loop** checkbox makes the run wrap
 back to the first command once the whole file has been sent, and send
 it again. It keeps looping until you stop it or the pass ends (LOS).
-Each wrap is logged as `auto-tcmd-loop`. Once running, each tick checks whether the next
-command's `@tsexec=` has arrived. If it has, the command is staged
-into the same `tx-request` slot the compose modal uses. The TX
-dispatch is async (submit + poll), so the rotator, redraw, IPC, and
-the next auto-tcmd tick keep running while each burst is in flight.
+Each wrap is logged as `auto-tcmd-loop`. Once running, the run sends
+the file's lines in order, each the set number of repeats, at most one
+send per interval and never while the previous burst is still in
+flight; a line's `@tsexec=` does not hold it back. The timing is the
+satellite's: it queues each command and runs it when its `@tsexec`
+comes round on the on-board clock (a command whose time has already
+passed runs as soon as it arrives). Each send is staged into the same
+`tx-request` slot the compose modal uses. The TX dispatch is async
+(submit + poll), so the rotator, redraw, IPC, and the next auto-tcmd
+tick keep running while each burst is in flight.
 
 The auto-tcmd loop respects the safety gates and the LOS guard.
 Once the pass ends, it stops sending commands. On an
@@ -1483,18 +1496,22 @@ CTS1+function_name(arg1,arg2)@tssent=<unix_ms>@tsexec=<unix_ms>@resp_fname=<file
 | Field | Meaning |
 |-------|---------|
 | `function_name(...)` | The command and its arguments, exactly as the firmware command list documents them - name (case-sensitive), argument order, and types. See [Finding telecommands and their arguments](#finding-telecommands-and-their-arguments). |
-| `@tsexec=<unix_ms>` | When the satellite should *execute* the command (on-board clock). The `A` loop holds each command until this time arrives, so this is how you schedule a sequence across a pass. Omit it to run on receipt. |
+| `@tsexec=<unix_ms>` | When the satellite should *execute* the command (on-board clock). The `A` loop sends every line as soon as it can; the satellite holds each command in its agenda until this time arrives, so this is how you schedule a sequence across and after a pass. Omit it (or give 0) to run on receipt. |
 | `@tssent=<unix_ms>` | The send-time / dedup key. The firmware can drop a command whose `@tssent` it has already seen, so a stable value makes a command run once even if the burst is retransmitted (see the [`SSO+`](#simple_sat_ops-directed-commands-sso) clock-sync note). |
 | `@resp_fname=<file>` | Optional name for the on-board response file the command writes, when it produces one. |
 
 Blank lines and comments are stripped per the rules in the [`A` modal
 section](#auto-telecommand-modal-a).
 
-**Schedule, then check.** Set `@tsexec=` values that fall inside the
-pass window (use [`next_in_queue`](#pass-scheduling-next_in_queue) for
-the AOS/LOS times), leave room between commands for each burst and its
-reply, then run the file through
-[`agenda_check`](#agenda-review-agenda_check) *before* the pass. It
+**Schedule, then check.** Set `@tsexec=` values for when each command
+should run -- after the uplink pass's LOS for anything the satellite
+does on its own, since a time that has passed when the command arrives
+runs it on arrival (use [`next_in_queue`](#pass-scheduling-next_in_queue)
+for the AOS/LOS times) -- then run the file through
+[`agenda_check`](#agenda-review-agenda_check) *before* the pass, or
+build it in [`mission_planner`](#mission-planning-mission_planner),
+which writes these files in the team's layout and checks a good deal
+more. `agenda_check`
 converts every `@tssent`/`@tsexec` to readable time so you can eyeball
 the order, flags duplicate lines, and lints every command against the
 firmware command set; with `--tle` it even prepends the sub-satellite
@@ -1737,6 +1754,210 @@ next_in_queue --tle $TLES/amateur.tle --list \
 
 `--tle` accepts the space form (TAB-completable) and the legacy
 `=`-form interchangeably. The help text shows the space form.
+
+## Mission planning: `mission_planner`
+
+`mission_planner` is where an agenda is written. It holds a plan of
+*activities* -- the pass preamble, the beacon, ADCS modes and pointing,
+an MPI run aimed at an auroral, cusp or STEVE crossing or at the
+Earth's shadow, a GNSS session, a picture, a file downlink, any single
+telecommand -- and turns them into the `--tc-file` `simple_sat_ops`
+uplinks, in the same layout the team's spreadsheet tool
+(`cts1_spreadsheet_to_agenda.py`) writes: the plan's rows as a `#`
+table at the top, then each command with its Repeat copies in schedule
+order and its Random copies scattered through the file. Beside the
+plan it shows the orbit (passes over the station, sunlight and shadow,
+the magnetic regions) and the spacecraft as last heard, and before it
+writes anything it checks the agenda well beyond the structural lint.
+
+```text
+mission_planner [plan] [--tle=<file>] [--db=<path>] [--archive=<dir>] [--offline]
+mission_planner <plan> --check | --print | --export [--out=<dir>] [--force]
+mission_planner --import=<agenda.txt|sheet.csv> [--out=<plan>]
+mission_planner --status [--offline]
+```
+
+| Flag | Effect |
+|------|--------|
+| `[plan]` | The `.plan` file to open (a new plan starts with a preamble). |
+| `--check` | List what the checks find; exit 4 on an error or danger. |
+| `--print` | Print the agenda to standard output. |
+| `--export` | Write the agenda and the team CSV (`--out=<dir>`, default `Operations/Agendas` under the data root). Refuses on an error unless `--ignore-at-your-peril-all-tc-errors`, and on a brick-risk command unless `--ignore-at-your-peril-dangerous-tcmds`, the same two gates as `simple_sat_ops`. Keeps an existing agenda of the same name unless `--force`. |
+| `--import=<file>` | Read an agenda's `#` table, or a team spreadsheet CSV, into a plan (`--out=<plan>`, default standard output). Each row becomes a Telecommand activity. |
+| `--status` | Print when the spacecraft was last heard, its latest beacon and its last 24 hours. |
+| `--tle=<file>` | The TLE to plan with (default: the packet database's FrontierSat TLE nearest the plan's window). |
+| `--db=`, `--archive=` | The packet database and SatNOGS archive (defaults: `$SSO_PACKET_DB`, then the data root's). |
+| `--offline` | Never ask SatNOGS for listings; read the caches only. |
+
+### The screen
+
+Four tabs, `1` to `4`:
+
+- **Status.** When FrontierSat was last heard: in the SatNOGS network's
+  own listings (the newest observation with demodulated frames), in
+  SatNOGS audio decoded into the packet database, and by this station,
+  each coloured by age (green under 3 h, yellow under 12 h, red beyond).
+  The latest beacon: operation state, EPS mode, battery, solar power,
+  uptime and last reboot, how many telecommands are queued on board,
+  hours since the last uplink, the clock against the ground, and from
+  the extended beacon the ADCS modes and attitude. The last 24 hours:
+  packets by type and source, passes, telecommands sent, reboots, and
+  the housekeeping that matters for planning with an hourly sparkline.
+- **Plan.** A timeline over the list of activities and the selected
+  one's fields and the rows it makes. The timeline's lanes: `pass`
+  (yellow is the uplink pass), `sun` (`─` sunlit, `▒` penumbra, `█`
+  umbra), `aurora`, `cusp` and `STEVE` (`▀` a crossing in the north,
+  `▄` in the south), then what the agenda has each subsystem doing --
+  `█` recording or a mode, `░` power, the GNSS ring, logging or the
+  beacon blob, `▼` a one-off event such as a picture or a downlink
+  request. The selected activity's marks are highlighted.
+- **Agenda.** The lines that will be written, with their UTC and local
+  times; a line is coloured by the worst finding against it, and Random
+  copies are dimmed.
+- **Findings.** Everything the checks found, worst first; Enter goes to
+  the activity it is about.
+
+The top bar shows the plan, the uplink pass, how many telecommands the
+agenda adds to the on-board queue (with those already there), how long
+the uplink will take, the error and warning counts, and how long ago the
+spacecraft was last heard.
+
+| Key | Action |
+|-----|--------|
+| `j` / `k` | Select an activity |
+| `e` or Enter | Edit its fields (`j`/`k` choose, Enter change, Space toggles or steps a choice, Esc done) |
+| `a` / `d` / `y` | Add / delete / duplicate an activity |
+| `J` / `K` | Move it down / up |
+| `t` | Snap an MPI run to a crossing or umbra |
+| `u` | Choose the uplink pass |
+| `c` | Pick a telecommand from the firmware's list (filtered as you type, linted as you edit) |
+| `h` / `l`, `H` / `L` | Pan the timeline an eighth / a half of its width |
+| `+` / `-` | Zoom (1 h to 48 h) |
+| `n` / `g` | Centre on now / on the selected activity |
+| `w` / `x` / `i` | Save the plan / export the agenda / import an agenda or CSV |
+| `r` | Re-read the packet database and list SatNOGS again |
+| `?` / `q` | Help / quit (asks if the plan is unsaved) |
+
+When the orbit has been worked out (a few seconds, in the background)
+and the plan has no uplink pass, the next pass above 10 degrees is
+chosen; `u` picks another.
+
+### Activities
+
+Times are UTC (`2026-11-28T06:51:23Z`), `0` (run on arrival), or
+relative to the uplink pass: `aos+90s`, `los+2m`, `los-30s`. A plan
+written relative to the pass moves with it when another pass is chosen.
+Durations are `30s`, `2m`, `1h30m`. In file names `{DATE}` and `{TIME}`
+become the UTC date and `HHMMSS` of the step they belong to.
+
+| Activity | What it sends |
+|----------|---------------|
+| Pass preamble | The team's standard start: `TCMD_require_unique_tssent=1` and the `SSO+` clock sync on arrival, then 10 s apart the HSE clock, EPS and ADCS time, UHF logging, the extended-beacon blob (v5, `9000;5`) and the 30-day maximum uptime. Each step can be switched off. |
+| Beacon | The extended-beacon blob, the firmware beacon's period or message (41 characters at most), or `agenda_delete_by_name(exec_blob_from_fs)` -- which stops *every* self-rescheduling blob, the GNSS ring as well as the beacon. |
+| ADCS | Run mode, the wheel and CubeControl power preset, estimation parameters, estimation and control modes by name, commanded angles, and SD logging on (the team's `adcs_generic_command(104,...)` preset) or off, in the order the team sets them up. |
+| MPI run | Power-on (`mpi_5v`, `mpi_12v`) a lead time before the start, optional configuration, pointing, the recording in segments (`on_s`/`off_s`, each segment its own `mpi_data/` file), then the angles back to zero, power off and the SD log stopped. Pointing is `hold`, `fixed` angles, or a `pitch_scan` of `pitch:seconds` steps. |
+| GNSS | Start or stop the BESTXYZB ring blob, one receiver command, or a firehose recording: stop the ring, power the receiver, wait for it to boot (60 s by default; OEM7 log requests do not survive a power cycle), the log commands, record for the set time, then stop, `unlogall`, power off and restart the ring. The ring can be stopped by its own STOP flag (which did not hold on 2026-10-10) or by deleting the blobs' reruns, which re-arms the beacon after. |
+| Picture | `camera_setup()` 30 s before `camera_capture(<file>,<light>)`, the name made to fit 31 characters. |
+| File downlink | The bulk-downlink blob for a file at a steady interval over a window: the file's size at 750 B/s rounded up to whole minutes, at least 2 minutes, unless set. |
+| Telecommand | One line, once with copies or at an interval: anything else, and what an imported agenda's rows become. |
+
+### Aiming an MPI run
+
+Set an MPI run's `target` to `aurora`, `cusp`, `steve` or `umbra`, its
+hemisphere, and whether it must be in the Earth's shadow (`dark`),
+then press `t`: the crossings after the uplink pass are listed with
+their times, length, seconds in umbra, mean MLT and quasi-dipole
+latitude in and out, and the chosen one sets the run's start and stop
+(widened by its `margin`). The bands are the ones
+[`region_crossings`](#region_crossings) uses -- aurora 62-72 degrees at
+18-06 MLT, cusp 70-80 at 09-15, STEVE 55-62 at 18-24 -- typical of quiet
+to moderate activity; in a storm the oval moves equatorward, so set the
+times by hand. What a run was snapped to is kept in the plan, and the
+checks flag it when a newer TLE moves that crossing by more than 30 s.
+
+### What the checks catch
+
+The structural lint `simple_sat_ops` runs at startup runs on every
+line. On top of it, as errors (which block export) unless noted:
+
+- a line over the 215 characters the radio frame carries -- the `A`
+  modal skips such a line;
+- an `@resp_fname` the firmware refuses, arguments holding `(`, `)`,
+  `@`, `!` or ` #` (the firmware ends the arguments at the first `)`,
+  and the ground strips ` #...` as a comment), a camera name over 31
+  characters, a beacon message over 41, a `{DATE}` left in a file name;
+- blob arguments that do not fit the blob (from the firmware repo's
+  `Blobs_List.md`), a load buffer other than 0, 1 or 2; an unknown blob
+  is a warning;
+- a non-zero `@tssent` shared by two different commands: with unique
+  tssent on, the satellite drops whichever arrives second;
+- more than the on-board agenda's 750 slots, counting the commands the
+  latest beacon says are queued (a warning above 600);
+- `@tssent=0` copies of a command that is not safe to repeat, since
+  the satellite never remembers 0 and runs every copy (warning);
+- a command whose time comes before it is sent, or has passed, so it
+  runs on arrival out of order, and an uplink longer than the pass
+  (warnings);
+- walking the agenda in the order the satellite runs it: the MPI or
+  GNSS recording with its power off, the GNSS recording with the ring
+  blob running (which switches the receiver off in eclipse), a file
+  downlinked while or before it is written, two writers on one file,
+  `agenda_delete_all` ahead of later commands, a picture without its
+  set-up, and power, recording, SD logging or angles left on at the
+  end (warnings).
+
+The walk starts from the latest beacon when it is under 6 hours old:
+the MPI's power from its EPS channels, the ADCS control mode, whether
+the extended beacon is running. It checks what the agenda says, not
+what the spacecraft will do; read every warning before you fly it.
+
+### The files
+
+A plan is a plain-text `.plan` file, one `key value` per line with
+`[kind]` opening each activity, so it can be read and diffed:
+
+```text
+format 1
+title Aurora N MPI
+uplink_aos 2026-11-28T05:24:30Z
+uplink_los 2026-11-28T05:33:13Z
+tssent_policy team
+seed 7
+
+[mpi_run]
+target aurora
+hemi N
+start 2026-11-28T06:59:00Z
+stop 2026-11-28T07:02:38Z
+snapped aurora N 2026-11-28T06:59:30Z 2026-11-28T07:02:08Z
+pointing pitch_scan
+pitch_scan -30:60,30:60
+```
+
+Export writes `YYYY-MM-DD-THHMML_agenda.txt` (the uplink AOS in
+Edmonton time, as the team names them -- the host's time-zone database
+decides the offset, and recent releases keep Alberta on UTC-6 all year
+from 1 November 2026) and the team CSV beside it, then runs
+`simple_sat_ops`' startup lint on what it wrote. `@tssent` counts up
+from the uplink AOS, a second per Single row and per Interval entry, as
+the team's tool does (`tssent_policy exec` makes it equal each
+`@tsexec` instead); the Random copies are placed by the plan's `seed`,
+so the same plan always writes the same file. Importing an agenda reads
+its table, so an agenda written by the team's tool, by hand or by this
+one opens as a plan; the three flown agendas in
+`unit_tests/fixtures/agendas` print back byte for byte.
+
+### SatNOGS listings
+
+The planner never talks to the network itself: the listings come from
+the hour caches `satnogs_passes` and `satnogs_list_hour.sh` keep, and
+the day caches `satnogs_browser` keeps. When the current or previous
+hour's cache is stale it lists them in the background through
+`satnogs_list_hour.sh`, under half of the shared request ceiling;
+while nothing heard turns up, the screen steps back an hour at a time,
+six at most. `--status` lists only the two recent hours. Observations
+still in progress have no frames yet, so the packet database's SatNOGS
+decodes are the other half of "last heard".
 
 ## Agenda review: `agenda_check`
 
@@ -4790,10 +5011,13 @@ build/tcmd_lint_selftest
 build/packet_db_selftest        # needs SQLite
 build/prediction_selftest       # needs sgp4sdp4
 build/pursuit_selftest          # no extra deps
+build/plan_export_selftest      # the planner against three flown agendas
+build/plan_check_selftest       # the agenda checks
+build/regions_selftest          # needs sgp4sdp4
 build/unit_test_runner          # optional ncurses aggregator
 ```
 
-(That is a representative subset; the build produces all 50.)
+(That is a representative subset; the build produces all 59.)
 `unit_test_runner` discovers every `*_selftest` binary under `build/`
 and renders a collapsible group view of the TAP output, so a single
 launch runs the whole suite. It is skipped if ncurses is absent, in
@@ -5070,6 +5294,8 @@ values are not disturbed).
 | `/<satname>/TLEs/` (e.g. `/FrontierSat/TLEs/`, `$TLES`) | Dated TLE files, conventionally `<date>/tle-<date>.tle`, populated daily by `fetch_tle.sh` (see [First-run setup](#first-run-setup)). `simple_sat_ops --control` with no `<satellite_id>`, and `next_in_queue <satellite_name>`, both load the newest dated `*.tle` found here (searched recursively). Note: an explicit `--tle <path>` is **not** resolved under this directory - it is taken relative to the working directory (a CSV TLE is auto-converted to a temp `.tle`). |
 | `/FrontierSat/Operations/<yyyymmdd>/<HHMMLT>/` | Per-pass folder. Holds the pass's WAV, IQ, decoded frames, TLE snapshot, doppler / lo_offset / burst sidecars, and the end-of-pass spectrogram and waterfall PNG. |
 | `/FrontierSat/Operations/current` | Symlink the operator UI keeps pointing at the most recent pass folder. |
+| `/FrontierSat/Operations/Agendas/` | Agendas (`YYYY-MM-DD-THHMML_agenda.txt`) and the team CSVs beside them; where `mission_planner` exports. |
+| `/FrontierSat/Operations/Plans/` | `mission_planner` plans (`.plan`), offered as the place to save a new one. |
 | `/FrontierSat/captures/` | One-off `b210_rx_capture` outputs. |
 | `/FrontierSat/Testing/` | Bench captures and analysis. |
 | `~/.local/state/simple_sat_ops/active.tle` | Default TLE file (the `--tle` default). |
