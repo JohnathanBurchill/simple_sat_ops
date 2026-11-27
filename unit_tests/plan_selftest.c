@@ -1,0 +1,323 @@
+/*
+
+    Simple Satellite Operations  unit_tests/plan_selftest.c
+
+    The activity builders against what the CalgaryToSpace team flew:
+
+    - The whole agenda for 2026-09-17 (fixtures/agendas/
+      2026-09-16T1136L_agenda.txt: preamble, ADCS set-up, a picture, an
+      MPI run 60 s on / 5 s off, downlinks), rebuilt from activities: every
+      row's command, time, mode, end and step must match the agenda's own
+      table.
+    - The 2026-10-28 MPI pitch scan and the 2026-10-10 GNSS firehose, as
+      this station's sent_tcmd table recorded them.
+
+    And the value parsers and field checks at their edges.
+
+    Copyright (C) 2026  Johnathan K Burchill
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+*/
+
+#include "tap.h"
+
+// tap_bail reports but carries on; these tests cannot.
+#define BAIL(...) do { tap_bail(__VA_ARGS__); exit(1); } while (0)
+
+#include "plan.h"
+#include "plan_export.h"
+#include "plan_io.h"
+#include "plan_kinds_internal.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifndef FIXTURE_DIR
+#error "FIXTURE_DIR must point at unit_tests/fixtures"
+#endif
+
+static long long T(const char *iso)
+{
+    long long ms = 0;
+    if (plan_parse_iso_ms(iso, &ms) != 0) BAIL("bad time %s", iso);
+    return ms;
+}
+
+static int add(plan_t *p, const char *kind, const char *const *kv)
+{
+    int i = plan_add(p, plan_kind_find(kind));
+    if (i < 0) BAIL("cannot add %s", kind);
+    char err[256];
+    for (int k = 0; kv[k]; k += 2)
+        if (plan_set(&p->act[i], kv[k], kv[k + 1], err, sizeof err) != 0)
+            BAIL("%s.%s: %s", kind, kv[k], err);
+    return i;
+}
+
+static int same_row(const plan_row_t *a, const plan_row_t *b)
+{
+    if (a->mode != b->mode || a->exec_ms != b->exec_ms || strcmp(a->cmd, b->cmd) != 0)
+        return 0;
+    if (a->mode == ROW_INTERVAL && (a->end_ms != b->end_ms || a->interval_s != b->interval_s))
+        return 0;
+    return 1;
+}
+
+static void test_sept17(void)
+{
+    char path[1024];
+    snprintf(path, sizeof path, "%s/agendas/2026-09-16T1136L_agenda.txt", FIXTURE_DIR);
+    char *text = plan_slurp(path, NULL);
+    if (!text) BAIL("cannot read %s", path);
+    plan_t fx;
+    plan_init(&fx);
+    long long anchor;
+    char err[512] = "";
+    plan_agenda_anchor(text, &anchor);
+    if (plan_import_table(&fx, text, anchor, err, sizeof err) < 0) BAIL("%s", err);
+    free(text);
+    plan_rows_t want = {0};
+    plan_build_rows(&fx, &want, err, sizeof err);
+
+    plan_t p;
+    plan_init(&p);
+    p.aos_ms = T("2026-09-17T05:30:00Z");
+    p.los_ms = T("2026-09-17T05:40:00Z");
+    add(&p, "preamble", (const char *const[]) {
+        "at", "2026-09-17T05:47:00Z", "uhf_logging", "0", NULL });
+    add(&p, "adcs", (const char *const[]) {
+        "at", "2026-09-17T05:47:50Z", "run_mode", "enabled", "power", "wheels",
+        "est_params", "0.0002,0.000000001,10,0.0001,0.0001,0.001,0.0000001,0,0,0,0,0,0,0,2,0,0",
+        "estimation", "full_ekf", "sd_log", "start", "control", "y_thomson", NULL });
+    add(&p, "adcs", (const char *const[]) {
+        "at", "2026-09-17T06:19:00Z", "control", "y_wheel_steady", NULL });
+    add(&p, "camera", (const char *const[]) {
+        "at", "2026-09-17T07:11:48Z", "light", "n", NULL });
+    add(&p, "mpi_run", (const char *const[]) {
+        "start", "2026-09-17T07:11:58Z", "stop", "2026-09-17T07:14:40Z",
+        "on_s", "60s", "off_s", "5s", "power_lead", "0", NULL });
+    add(&p, "adcs", (const char *const[]) {
+        "at", "2026-09-17T07:49:00Z", "sd_log", "stop", NULL });
+    add(&p, "downlink", (const char *const[]) {
+        "file", "camera/2026-09-17_071148Z.img", "from", "2026-09-17T08:22:26Z",
+        "to", "2026-09-17T08:38:10Z", "every", "2m", NULL });
+    const char *const sd[][2] = {
+        { "2026-09-17T14:41:47Z", "2026-09-17T14:52:08Z" },
+        { "2026-09-17T15:07:37Z", "2026-09-17T15:32:52Z" },
+        { "2026-09-17T16:09:27Z", "2026-09-17T16:28:59Z" },
+    };
+    for (int k = 0; k < 3; ++k)
+        add(&p, "raw", (const char *const[]) {
+            "mode", "interval", "at", sd[k][0], "end", sd[k][1], "every", "3m",
+            "cmd", "CTS1+exec_blob_from_fs(blobs/adcs_get_latest_sd_file_v1.blob,0,0)", NULL });
+
+    plan_rows_t got = {0};
+    int rc = plan_build_rows(&p, &got, err, sizeof err);
+    tap_okf(rc == 0, "2026-09-17 plan builds (%s)", err);
+    tap_okf(got.n == want.n, "as many rows as the agenda's table: %d (got %d)", want.n, got.n);
+    int matched = 0;
+    char used[256] = {0};
+    for (int i = 0; i < want.n; ++i) {
+        int hit = -1;
+        for (int j = 0; j < got.n && hit < 0; ++j)
+            if (!used[j] && same_row(&want.v[i], &got.v[j])) hit = j;
+        if (hit >= 0) {
+            used[hit] = 1;
+            matched++;
+        } else {
+            tap_diag("no activity row for: %s at %lld", want.v[i].cmd, want.v[i].exec_ms);
+        }
+    }
+    tap_okf(matched == want.n, "every row of the 2026-09-17 agenda comes from an activity "
+            "(%d of %d)", matched, want.n);
+
+    plan_rows_free(&got);
+    plan_rows_free(&want);
+    plan_free(&p);
+    plan_free(&fx);
+}
+
+typedef struct {
+    const char *at;
+    const char *cmd;
+} step_t;
+
+static void expect_steps(const char *what, const plan_rows_t *rows, const step_t *s, int n)
+{
+    int all = 1;
+    for (int k = 0; k < n; ++k) {
+        long long t = T(s[k].at);
+        int hit = 0;
+        for (int i = 0; i < rows->n && !hit; ++i)
+            hit = rows->v[i].exec_ms == t && strcmp(rows->v[i].cmd, s[k].cmd) == 0;
+        if (!hit) {
+            all = 0;
+            tap_diag("%s: missing %s %s", what, s[k].at, s[k].cmd);
+        }
+    }
+    tap_okf(all, "%s: every flown step at its time", what);
+}
+
+static void test_pitch_scan(void)
+{
+    plan_t p;
+    plan_init(&p);
+    add(&p, "mpi_run", (const char *const[]) {
+        "start", "2026-10-28T08:04:30Z", "stop", "2026-10-28T08:07:30Z",
+        "power_lead", "570s", "power_off", "0", "no_temp_cutout", "1",
+        "mpi_cmd_hex", "54 43 05 03 E8", "pointing", "pitch_scan", "pitch_scan", "-30:10,30:170",
+        "sd_log", "1", "sd_log_hex", "80 61 00 30 80 00 00 08 00 00 0A 00 00",
+        "sd_log_after", "17m30s", NULL });
+    plan_rows_t rows = {0};
+    char err[256] = "";
+    tap_okf(plan_build_rows(&p, &rows, err, sizeof err) == 0, "pitch scan builds (%s)", err);
+    const step_t flown[] = {
+        { "2026-10-28T07:55:00Z", "CTS1+adcs_generic_command(104,80 61 00 30 80 00 00 08 00 00 0A 00 00)" },
+        { "2026-10-28T07:55:10Z", "CTS1+adcs_set_commanded_attitude_angles(0.0,-30.0,0.0)" },
+        { "2026-10-28T07:55:20Z", "CTS1+config_set_int_var(MPI_max_temperature_shutoff_celcius,0)" },
+        { "2026-10-28T07:55:30Z", "CTS1+eps_set_channel_enabled(mpi_5v,1)" },
+        { "2026-10-28T07:55:40Z", "CTS1+eps_set_channel_enabled(mpi_12v,1)" },
+        { "2026-10-28T07:55:50Z", "CTS1+mpi_send_command_get_response_hex(54 43 05 03 E8)" },
+        { "2026-10-28T08:04:30Z", "CTS1+mpi_enable_active_mode(mpi_data/2026-10-28_080430Z.mpi)" },
+        { "2026-10-28T08:04:40Z", "CTS1+adcs_set_commanded_attitude_angles(0.0,30.0,0.0)" },
+        { "2026-10-28T08:07:30Z", "CTS1+mpi_disable_active_mode()" },
+        { "2026-10-28T08:25:00Z", "CTS1+adcs_set_sd_log_config(1, ,0,0)" },
+    };
+    expect_steps("2026-10-28 pitch scan", &rows, flown, (int)(sizeof flown / sizeof flown[0]));
+    // The team reset the angles at 08:15; the builder resets one step
+    // after the stop. Either way, after the run and before the log stops.
+    int reset = 0;
+    for (int i = 0; i < rows.n; ++i)
+        if (strcmp(rows.v[i].cmd, "CTS1+adcs_set_commanded_attitude_angles(0.0,0.0,0.0)") == 0
+            && rows.v[i].exec_ms > T("2026-10-28T08:07:30Z")
+            && rows.v[i].exec_ms < T("2026-10-28T08:25:00Z"))
+            reset = 1;
+    tap_okf(reset, "the angles go back to zero between the stop and the log's end");
+    tap_okf(rows.n == 11, "nothing else: 11 rows (got %d)", rows.n);
+
+    // A lead too short for the set-up steps is refused
+    plan_set(&p.act[0], "power_lead", "30s", err, sizeof err);
+    tap_okf(plan_build_rows(&p, &rows, err, sizeof err) != 0, "a 30 s lead for six steps is refused");
+    plan_rows_free(&rows);
+    plan_free(&p);
+}
+
+static void test_firehose(void)
+{
+    plan_t p;
+    plan_init(&p);
+    add(&p, "gnss", (const char *const[]) {
+        "action", "firehose", "at", "2026-10-10T07:14:20Z", "boot_wait", "10s",
+        "file", "gnss_data/{DATE}_rangecmpb.gnss", "duration", "95m", NULL });
+    plan_rows_t rows = {0};
+    char err[256] = "";
+    tap_okf(plan_build_rows(&p, &rows, err, sizeof err) == 0, "firehose builds (%s)", err);
+    const step_t flown[] = {
+        { "2026-10-10T07:14:20Z", "CTS1+exec_blob_from_fs(blobs/gnss_bestxyzb_ring_v2.blob,0,0;0;STOP)" },
+        { "2026-10-10T07:14:30Z", "CTS1+eps_set_channel_enabled(gnss,1)" },
+        { "2026-10-10T07:14:40Z", "CTS1+gnss_send_cmd_ascii(log rangecmpb ontime 30)" },
+        { "2026-10-10T07:14:50Z", "CTS1+gnss_enable_firehose_storage_mode(gnss_data/2026-10-10_rangecmpb.gnss)" },
+        { "2026-10-10T08:49:50Z", "CTS1+gnss_disable_firehose_storage_mode()" },
+        { "2026-10-10T08:50:00Z", "CTS1+gnss_send_cmd_ascii(unlogall)" },
+        { "2026-10-10T08:50:10Z", "CTS1+eps_set_channel_enabled(gnss,0)" },
+        { "2026-10-10T08:50:20Z", "CTS1+exec_blob_from_fs(blobs/gnss_bestxyzb_ring_v2.blob,0,9000;5)" },
+    };
+    expect_steps("2026-10-10 firehose", &rows, flown, (int)(sizeof flown / sizeof flown[0]));
+    tap_okf(rows.n == 8, "nothing else: 8 rows (got %d)", rows.n);
+
+    // The default boot wait puts the log request a minute after power-on
+    plan_set(&p.act[0], "boot_wait", "60s", err, sizeof err);
+    plan_build_rows(&p, &rows, err, sizeof err);
+    int late = 0;
+    for (int i = 0; i < rows.n; ++i)
+        if (strcmp(rows.v[i].cmd, "CTS1+gnss_send_cmd_ascii(log rangecmpb ontime 30)") == 0)
+            late = rows.v[i].exec_ms == T("2026-10-10T07:15:30Z");
+    tap_okf(late, "a 60 s boot wait: the log request at 07:15:30");
+
+    // Stopping by deleting the blobs re-arms the beacon right after
+    plan_set(&p.act[0], "ring_stop_by", "delete_blobs", err, sizeof err);
+    plan_build_rows(&p, &rows, err, sizeof err);
+    tap_okf(rows.n == 9 && strcmp(rows.v[0].cmd, "CTS1+agenda_delete_by_name(exec_blob_from_fs)") == 0
+            && strcmp(rows.v[1].cmd, "CTS1+exec_blob_from_fs(blobs/extended_beacon_v4.blob,0,9000)") == 0
+            && rows.v[1].exec_ms == rows.v[0].exec_ms + 10000,
+            "delete_blobs: delete, then the beacon re-armed 10 s later");
+    plan_rows_free(&rows);
+    plan_free(&p);
+}
+
+static void test_values(void)
+{
+    plan_t p;
+    plan_init(&p);
+    long long ms = 0;
+    char err[256] = "";
+    tap_okf(plan_time_ms(&p, "los+60s", &ms, err, sizeof err) != 0,
+            "a relative time with no uplink pass is refused");
+    p.aos_ms = T("2026-11-28T05:41:12Z");
+    p.los_ms = T("2026-11-28T05:52:40Z");
+    tap_okf(plan_time_ms(&p, "los+2m", &ms, err, sizeof err) == 0 && ms == p.los_ms + 120000,
+            "los+2m");
+    tap_okf(plan_time_ms(&p, "aos-30s", &ms, err, sizeof err) == 0 && ms == p.aos_ms - 30000,
+            "aos-30s");
+    tap_okf(plan_time_ms(&p, "aos", &ms, err, sizeof err) == 0 && ms == p.aos_ms, "aos");
+    tap_okf(plan_time_ms(&p, "0", &ms, err, sizeof err) == 0 && ms == 0, "0 runs on arrival");
+    tap_okf(plan_time_ms(&p, "2026-11-28T06:00:00", &ms, err, sizeof err) == 0
+            && ms == T("2026-11-28T06:00:00Z"), "an ISO time without the Z");
+    tap_okf(plan_time_ms(&p, "tomorrow", &ms, err, sizeof err) != 0, "'tomorrow' is refused");
+    tap_okf(plan_time_ms(&p, "2026-11-28T06:00:00+01", &ms, err, sizeof err) != 0,
+            "an offset other than Z is refused");
+
+    double s;
+    tap_okf(plan_dur_s("90", &s) == 0 && s == 90.0, "90 is seconds");
+    tap_okf(plan_dur_s("1.5h", &s) == 0 && s == 5400.0, "1.5h");
+    tap_okf(plan_dur_s("2m", &s) == 0 && s == 120.0, "2m");
+    tap_okf(plan_dur_s("2 min", &s) != 0, "'2 min' is not a plan duration");
+    tap_okf(plan_dur_s("17m30s", &s) == 0 && s == 1050.0, "17m30s");
+    tap_okf(plan_dur_s("1h30m", &s) == 0 && s == 5400.0, "1h30m");
+    tap_okf(plan_dur_s("5m 90", &s) != 0, "a bare number after a unit is refused");
+    tap_okf(plan_dur_s("", &s) != 0, "empty is not a duration");
+
+    int i = plan_add(&p, plan_kind_find("mpi_run"));
+    plan_activity_t *a = &p.act[i];
+    tap_okf(plan_set(a, "pointing", "spin", err, sizeof err) != 0, "an unknown pointing is refused");
+    tap_okf(plan_set(a, "nth", "0", err, sizeof err) != 0, "crossing 0 is below the range");
+    tap_okf(plan_set(a, "nth", "1", err, sizeof err) == 0, "crossing 1 is allowed");
+    tap_okf(plan_set(a, "power_off", "yes", err, sizeof err) != 0, "a bool is 0 or 1");
+    tap_okf(plan_set(a, "colour", "red", err, sizeof err) != 0, "an unknown field is refused");
+
+    // The team's downlink pacing: size / 750 B/s in whole minutes, >= 2 min
+    tap_okf(pk_downlink_step_s(0) == 120, "unknown size: every 2 min");
+    tap_okf(pk_downlink_step_s(1000) == 120, "a small file: still 2 min");
+    tap_okf(pk_downlink_step_s(280800) == 420, "280800 B (375 s): every 7 min");
+    tap_okf(pk_downlink_step_s(90000) == 120, "90000 B (120 s): exactly 2 min");
+    tap_okf(pk_downlink_step_s(90750) == 180, "90750 B (121 s): 3 min");
+
+    double pitch[4], dwell[4];
+    tap_okf(pk_pitch_scan("-30:10,30:170", pitch, dwell, 4) == 2 && pitch[0] == -30.0
+            && dwell[1] == 170.0, "a pitch scan parses");
+    tap_okf(pk_pitch_scan("-30:0", pitch, dwell, 4) < 0, "a zero dwell is refused");
+    tap_okf(pk_pitch_scan("-30", pitch, dwell, 4) < 0, "a pitch with no dwell is refused");
+
+    char out[64];
+    pk_subst("camera/{DATE}_{TIME}Z.img", T("2026-09-17T07:11:48Z"), out, sizeof out);
+    tap_okf(strcmp(out, "camera/2026-09-17_071148Z.img") == 0, "{DATE}_{TIME}: %s", out);
+    plan_free(&p);
+}
+
+int main(void)
+{
+    test_sept17();
+    test_pitch_scan();
+    test_firehose();
+    test_values();
+    return tap_done();
+}

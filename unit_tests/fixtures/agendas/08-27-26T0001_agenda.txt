@@ -1,0 +1,147 @@
+# +----------+--------------+--------------------+------------------+----------+---------------------------------------------------------+------------+--------+--------+---------------------------------------------+
+# | Mode     | tssent (UTC) | tsexec Start (UTC) | tsexec End (UTC) | Interval | Telecommand                                             | resp_fname | Repeat | Random | TCMD Notes                                  |
+# | ---      | ---          | ---                | ---              | ---      | ---                                                     | ---        | ---    | ---    | ---                                         |
+# | str      | str          | str                | str              | str      | str                                                     | str        | str    | str    | str                                         |
+# +===================================================================================================================================================================================================================+
+# | Single   | past         | 0                  |                  |          | config_set_int_var(TCMD_require_unique_tssent,1)        |            | 5      | 5      | prevent double execution of commands        |
+# | Single   | 0            | 0                  |                  |          | SSO+sync_sat_time_to_ground()                           |            | 1      | 3      | update SSO time                             |
+# | Single   | 06:23:00     | 06:23:00           |                  |          | obc_set_stm32_sysclk_to_hse()                           |            | 1      | 3      | switch OBC clock to the higher accuracy HSE |
+# | Single   | 06:23:10     | 06:23:10           |                  |          | set_eps_time_based_on_obc_time()                        |            | 1      | 3      | update eps time                             |
+# | Single   | 06:23:20     | 06:23:20           |                  |          | adcs_synchronize_unix_time()                            |            | 1      | 3      | update adcs time                            |
+# | Single   | 06:23:30     | 06:23:30           |                  |          | log_set_sink_enabled_state(1,1)                         |            | 1      | 3      | Enable UHF Logging                          |
+# | Single   | 06:23:40     | 06:23:40           |                  |          | exec_blob_from_fs(blobs/extended_beacon_v3.blob,0,9000) |            | 1      | 3      | Enable/re-enable extended beacon            |
+# | Interval | 07:21:50     | 07:21:50           | 07:39:11         | 30 sec   | adcs_get_estimation_params()                            |            |        |        | Get ADCS configuration                      |
+# | Interval | 08:58:04     | 08:58:04           | 09:12:56         | 30 sec   | adcs_get_estimation_params()                            |            |        |        | Get ADCS configuration                      |
+# | Interval | 10:31:17     | 10:31:17           | 10:45:36         | 30 sec   | adcs_get_estimation_params()                            |            |        |        | Get ADCS configuration                      |
+# +----------+--------------+--------------------+------------------+----------+---------------------------------------------------------+------------+--------+--------+---------------------------------------------+
+
+
+
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+CTS1+obc_set_stm32_sysclk_to_hse()@tssent=1787898180000@tsexec=1787898180000!
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+SSO+sync_sat_time_to_ground()@tssent=0@tsexec=0!
+CTS1+obc_set_stm32_sysclk_to_hse()@tssent=1787898180000@tsexec=1787898180000!
+CTS1+set_eps_time_based_on_obc_time()@tssent=1787898190000@tsexec=1787898190000!
+CTS1+adcs_synchronize_unix_time()@tssent=1787898200000@tsexec=1787898200000!
+CTS1+log_set_sink_enabled_state(1,1)@tssent=1787898210000@tsexec=1787898210000!
+CTS1+exec_blob_from_fs(blobs/extended_beacon_v3.blob,0,9000)@tssent=1787898220000@tsexec=1787898220000!
+CTS1+adcs_get_estimation_params()@tssent=1787901710000@tsexec=1787901710000!
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+CTS1+adcs_get_estimation_params()@tssent=1787901740000@tsexec=1787901740000!
+CTS1+adcs_get_estimation_params()@tssent=1787901770000@tsexec=1787901770000!
+CTS1+adcs_get_estimation_params()@tssent=1787901800000@tsexec=1787901800000!
+CTS1+adcs_synchronize_unix_time()@tssent=1787898200000@tsexec=1787898200000!
+CTS1+adcs_get_estimation_params()@tssent=1787901830000@tsexec=1787901830000!
+CTS1+adcs_get_estimation_params()@tssent=1787901860000@tsexec=1787901860000!
+CTS1+adcs_get_estimation_params()@tssent=1787901890000@tsexec=1787901890000!
+CTS1+adcs_get_estimation_params()@tssent=1787901920000@tsexec=1787901920000!
+CTS1+adcs_get_estimation_params()@tssent=1787901950000@tsexec=1787901950000!
+SSO+sync_sat_time_to_ground()@tssent=0@tsexec=0!
+CTS1+adcs_get_estimation_params()@tssent=1787901980000@tsexec=1787901980000!
+CTS1+adcs_get_estimation_params()@tssent=1787902010000@tsexec=1787902010000!
+CTS1+set_eps_time_based_on_obc_time()@tssent=1787898190000@tsexec=1787898190000!
+CTS1+adcs_get_estimation_params()@tssent=1787902040000@tsexec=1787902040000!
+CTS1+adcs_get_estimation_params()@tssent=1787902070000@tsexec=1787902070000!
+CTS1+adcs_get_estimation_params()@tssent=1787902100000@tsexec=1787902100000!
+CTS1+adcs_get_estimation_params()@tssent=1787902130000@tsexec=1787902130000!
+CTS1+adcs_get_estimation_params()@tssent=1787902160000@tsexec=1787902160000!
+CTS1+adcs_get_estimation_params()@tssent=1787902190000@tsexec=1787902190000!
+CTS1+adcs_get_estimation_params()@tssent=1787902220000@tsexec=1787902220000!
+CTS1+adcs_get_estimation_params()@tssent=1787902250000@tsexec=1787902250000!
+CTS1+adcs_get_estimation_params()@tssent=1787902280000@tsexec=1787902280000!
+CTS1+adcs_get_estimation_params()@tssent=1787902310000@tsexec=1787902310000!
+CTS1+log_set_sink_enabled_state(1,1)@tssent=1787898210000@tsexec=1787898210000!
+CTS1+adcs_get_estimation_params()@tssent=1787902340000@tsexec=1787902340000!
+CTS1+adcs_get_estimation_params()@tssent=1787902370000@tsexec=1787902370000!
+CTS1+adcs_get_estimation_params()@tssent=1787902400000@tsexec=1787902400000!
+CTS1+adcs_get_estimation_params()@tssent=1787902430000@tsexec=1787902430000!
+CTS1+obc_set_stm32_sysclk_to_hse()@tssent=1787898180000@tsexec=1787898180000!
+CTS1+adcs_get_estimation_params()@tssent=1787902460000@tsexec=1787902460000!
+CTS1+obc_set_stm32_sysclk_to_hse()@tssent=1787898180000@tsexec=1787898180000!
+CTS1+adcs_get_estimation_params()@tssent=1787902490000@tsexec=1787902490000!
+CTS1+adcs_get_estimation_params()@tssent=1787902520000@tsexec=1787902520000!
+CTS1+adcs_get_estimation_params()@tssent=1787902550000@tsexec=1787902550000!
+CTS1+adcs_get_estimation_params()@tssent=1787902580000@tsexec=1787902580000!
+CTS1+adcs_get_estimation_params()@tssent=1787902610000@tsexec=1787902610000!
+CTS1+adcs_get_estimation_params()@tssent=1787902640000@tsexec=1787902640000!
+CTS1+adcs_get_estimation_params()@tssent=1787902670000@tsexec=1787902670000!
+CTS1+adcs_get_estimation_params()@tssent=1787902700000@tsexec=1787902700000!
+CTS1+adcs_get_estimation_params()@tssent=1787902730000@tsexec=1787902730000!
+CTS1+adcs_get_estimation_params()@tssent=1787907484000@tsexec=1787907484000!
+CTS1+exec_blob_from_fs(blobs/extended_beacon_v3.blob,0,9000)@tssent=1787898220000@tsexec=1787898220000!
+CTS1+adcs_get_estimation_params()@tssent=1787907514000@tsexec=1787907514000!
+CTS1+adcs_get_estimation_params()@tssent=1787907544000@tsexec=1787907544000!
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+CTS1+adcs_get_estimation_params()@tssent=1787907574000@tsexec=1787907574000!
+CTS1+adcs_get_estimation_params()@tssent=1787907604000@tsexec=1787907604000!
+CTS1+adcs_get_estimation_params()@tssent=1787907634000@tsexec=1787907634000!
+CTS1+adcs_get_estimation_params()@tssent=1787907664000@tsexec=1787907664000!
+CTS1+adcs_get_estimation_params()@tssent=1787907694000@tsexec=1787907694000!
+CTS1+adcs_get_estimation_params()@tssent=1787907724000@tsexec=1787907724000!
+CTS1+adcs_synchronize_unix_time()@tssent=1787898200000@tsexec=1787898200000!
+CTS1+adcs_get_estimation_params()@tssent=1787907754000@tsexec=1787907754000!
+CTS1+adcs_get_estimation_params()@tssent=1787907784000@tsexec=1787907784000!
+CTS1+adcs_get_estimation_params()@tssent=1787907814000@tsexec=1787907814000!
+CTS1+adcs_get_estimation_params()@tssent=1787907844000@tsexec=1787907844000!
+CTS1+adcs_get_estimation_params()@tssent=1787907874000@tsexec=1787907874000!
+CTS1+adcs_get_estimation_params()@tssent=1787907904000@tsexec=1787907904000!
+CTS1+adcs_get_estimation_params()@tssent=1787907934000@tsexec=1787907934000!
+CTS1+adcs_get_estimation_params()@tssent=1787907964000@tsexec=1787907964000!
+CTS1+adcs_get_estimation_params()@tssent=1787907994000@tsexec=1787907994000!
+CTS1+adcs_get_estimation_params()@tssent=1787908024000@tsexec=1787908024000!
+CTS1+adcs_get_estimation_params()@tssent=1787908054000@tsexec=1787908054000!
+CTS1+log_set_sink_enabled_state(1,1)@tssent=1787898210000@tsexec=1787898210000!
+CTS1+adcs_get_estimation_params()@tssent=1787908084000@tsexec=1787908084000!
+CTS1+adcs_get_estimation_params()@tssent=1787908114000@tsexec=1787908114000!
+CTS1+adcs_get_estimation_params()@tssent=1787908144000@tsexec=1787908144000!
+CTS1+adcs_get_estimation_params()@tssent=1787908174000@tsexec=1787908174000!
+CTS1+adcs_get_estimation_params()@tssent=1787908204000@tsexec=1787908204000!
+CTS1+adcs_get_estimation_params()@tssent=1787908234000@tsexec=1787908234000!
+CTS1+adcs_get_estimation_params()@tssent=1787908264000@tsexec=1787908264000!
+CTS1+adcs_get_estimation_params()@tssent=1787908294000@tsexec=1787908294000!
+CTS1+exec_blob_from_fs(blobs/extended_beacon_v3.blob,0,9000)@tssent=1787898220000@tsexec=1787898220000!
+CTS1+adcs_get_estimation_params()@tssent=1787908324000@tsexec=1787908324000!
+CTS1+adcs_get_estimation_params()@tssent=1787908354000@tsexec=1787908354000!
+CTS1+adcs_get_estimation_params()@tssent=1787913077000@tsexec=1787913077000!
+CTS1+set_eps_time_based_on_obc_time()@tssent=1787898190000@tsexec=1787898190000!
+CTS1+adcs_get_estimation_params()@tssent=1787913107000@tsexec=1787913107000!
+CTS1+adcs_get_estimation_params()@tssent=1787913137000@tsexec=1787913137000!
+CTS1+adcs_get_estimation_params()@tssent=1787913167000@tsexec=1787913167000!
+CTS1+adcs_get_estimation_params()@tssent=1787913197000@tsexec=1787913197000!
+CTS1+adcs_get_estimation_params()@tssent=1787913227000@tsexec=1787913227000!
+CTS1+adcs_get_estimation_params()@tssent=1787913257000@tsexec=1787913257000!
+CTS1+adcs_get_estimation_params()@tssent=1787913287000@tsexec=1787913287000!
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+CTS1+adcs_get_estimation_params()@tssent=1787913317000@tsexec=1787913317000!
+CTS1+adcs_get_estimation_params()@tssent=1787913347000@tsexec=1787913347000!
+CTS1+adcs_get_estimation_params()@tssent=1787913377000@tsexec=1787913377000!
+CTS1+adcs_get_estimation_params()@tssent=1787913407000@tsexec=1787913407000!
+SSO+sync_sat_time_to_ground()@tssent=0@tsexec=0!
+CTS1+set_eps_time_based_on_obc_time()@tssent=1787898190000@tsexec=1787898190000!
+CTS1+adcs_get_estimation_params()@tssent=1787913437000@tsexec=1787913437000!
+CTS1+adcs_get_estimation_params()@tssent=1787913467000@tsexec=1787913467000!
+CTS1+adcs_get_estimation_params()@tssent=1787913497000@tsexec=1787913497000!
+CTS1+adcs_get_estimation_params()@tssent=1787913527000@tsexec=1787913527000!
+CTS1+adcs_get_estimation_params()@tssent=1787913557000@tsexec=1787913557000!
+CTS1+adcs_synchronize_unix_time()@tssent=1787898200000@tsexec=1787898200000!
+CTS1+adcs_get_estimation_params()@tssent=1787913587000@tsexec=1787913587000!
+SSO+sync_sat_time_to_ground()@tssent=0@tsexec=0!
+CTS1+adcs_get_estimation_params()@tssent=1787913617000@tsexec=1787913617000!
+CTS1+adcs_get_estimation_params()@tssent=1787913647000@tsexec=1787913647000!
+CTS1+log_set_sink_enabled_state(1,1)@tssent=1787898210000@tsexec=1787898210000!
+CTS1+adcs_get_estimation_params()@tssent=1787913677000@tsexec=1787913677000!
+CTS1+adcs_get_estimation_params()@tssent=1787913707000@tsexec=1787913707000!
+CTS1+adcs_get_estimation_params()@tssent=1787913737000@tsexec=1787913737000!
+CTS1+adcs_get_estimation_params()@tssent=1787913767000@tsexec=1787913767000!
+CTS1+adcs_get_estimation_params()@tssent=1787913797000@tsexec=1787913797000!
+CTS1+exec_blob_from_fs(blobs/extended_beacon_v3.blob,0,9000)@tssent=1787898220000@tsexec=1787898220000!
+CTS1+adcs_get_estimation_params()@tssent=1787913827000@tsexec=1787913827000!
+CTS1+adcs_get_estimation_params()@tssent=1787913857000@tsexec=1787913857000!
+CTS1+adcs_get_estimation_params()@tssent=1787913887000@tsexec=1787913887000!
+CTS1+adcs_get_estimation_params()@tssent=1787913917000@tsexec=1787913917000!

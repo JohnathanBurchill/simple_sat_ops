@@ -32,6 +32,9 @@
 
 #include "tap.h"
 
+// tap_bail reports but carries on; these tests cannot.
+#define BAIL(...) do { tap_bail(__VA_ARGS__); exit(1); } while (0)
+
 #include "regions.h"
 
 #include <sgp4sdp4.h>
@@ -105,7 +108,7 @@ int main(void)
     char name[] = "FrontierSat";
     c.pred.tles_filename = tle;
     c.pred.satellite_ephem.name = name;
-    if (load_tle(&c.pred) != 0) tap_bail("cannot load %s", tle);
+    if (load_tle(&c.pred) != 0) BAIL("cannot load %s", tle);
 
     double jd0 = jd_of(2026, 11, 27, 0, 0, 0);
     double jd1 = jd0 + 1.5;
