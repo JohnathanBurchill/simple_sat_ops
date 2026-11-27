@@ -1567,13 +1567,19 @@ static int save(ui_t *u)
     if (a->plan_path[0]) {
         snprintf(path, sizeof path, "%s", a->plan_path);
     } else {
-        char name[64] = "plan";
+        // A folder per pass, as the pass folders are kept: Plans/yyyymmdd/hhmmL/,
+        // the uplink AOS in local time, the clock the agenda is named by
+        char name[64] = "plan", sub[48] = "";
         if (a->plan.aos_ms) {
             plan_agenda_filename(a->plan.aos_ms, name, sizeof name);
             char *e = strstr(name, "_agenda.txt");
             if (e) *e = '\0';
+            char day[16], hm[16];
+            t_local(a->plan.aos_ms, day, sizeof day, "%Y%m%d");
+            t_local(a->plan.aos_ms, hm, sizeof hm, "%H%ML");
+            snprintf(sub, sizeof sub, "/%s/%s", day, hm);
         }
-        snprintf(path, sizeof path, "%s/Plans/%s.plan", sso_operations_dir(), name);
+        snprintf(path, sizeof path, "%s/Plans%s/%s.plan", sso_operations_dir(), sub, name);
         if (!prompt(u, "Save the plan as", path, sizeof path, NULL)) return -1;
         char dir[1024];
         snprintf(dir, sizeof dir, "%s", path);
