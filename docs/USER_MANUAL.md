@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on the `planner` branch, commit
-`1c27bf0` (2026-11-27). This is a working draft.
+`205548d` (2026-11-27). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -1845,9 +1845,9 @@ is under [Activities](#activities).
      type `los+40m30s` and press Enter.
    - Leave the other fields at their defaults:
      - On `0`: one continuous recording.
-     - Power-on lead `9m`: both MPI power channels come on 9 minutes
-       before the start.
-     - Power off after `1`.
+     - Power-on lead `0`: no separate power lines.
+       `mpi_enable_active_mode` switches the MPI on and waits the 5 s it
+       takes to boot, and `mpi_disable_active_mode` switches it off.
      - Pointing `hold`: no ADCS commands.
    - Press Esc to finish editing.
 6. **Or aim the run at an auroral crossing.** Do this in place of step 5:
@@ -1863,16 +1863,11 @@ is under [Activities](#activities).
    right-hand pane lists its rows. For the example in step 5:
 
    ```text
-   06:04:51Z  eps_set_channel_enabled(mpi_5v,1)
-   06:05:01Z  eps_set_channel_enabled(mpi_12v,1)
    06:13:51Z  mpi_enable_active_mode(mpi_data/2026-11-28_061351Z.mpi)
    06:14:21Z  mpi_disable_active_mode()
-   06:14:31Z  eps_set_channel_enabled(mpi_12v,0)
-   06:14:41Z  eps_set_channel_enabled(mpi_5v,0)
    ```
 
-   On the timeline, the MPI lane shows the power-on lead as `░` and the
-   run as `█`.
+   On the timeline, the MPI lane shows the run as `█`.
 8. **Check the plan.**
    - Press `4` for the Findings tab. It should say "Nothing found." An
      error blocks the export: select it and press Enter to go to the
@@ -2060,7 +2055,7 @@ become the UTC date and `HHMMSS` of the step they belong to.
 | Pass preamble | The team's standard start: `TCMD_require_unique_tssent=1` and the `SSO+` clock sync on arrival, then 10 s apart the HSE clock, EPS and ADCS time, UHF logging, the extended-beacon blob (v5, `9000;5`) and the 30-day maximum uptime. Each step can be switched off. |
 | Beacon | The extended-beacon blob, the firmware beacon's period or message (41 characters at most), or `agenda_delete_by_name(exec_blob_from_fs)` -- which stops *every* self-rescheduling blob, the GNSS ring as well as the beacon. |
 | ADCS | Run mode, the wheel and CubeControl power preset, estimation parameters, estimation and control modes by name, commanded angles, and SD logging on (the team's `adcs_generic_command(104,...)` preset) or off, in the order the team sets them up. |
-| MPI run | Power-on (`mpi_5v`, `mpi_12v`) a lead time before the start, optional configuration, pointing, the recording in segments (`on_s`/`off_s`, each segment its own `mpi_data/` file), then the angles back to zero, power off and the SD log stopped. Pointing is `hold`, `fixed` angles, or a `pitch_scan` of `pitch:seconds` steps. |
+| MPI run | Pointing, the recording in segments (`on_s`/`off_s`, each segment its own `mpi_data/` file), then the angles back to zero and the SD log stopped. Pointing is `hold`, `fixed` angles, or a `pitch_scan` of `pitch:seconds` steps. `mpi_enable_active_mode` switches the MPI on and waits the 5 s it takes to boot, and each `mpi_disable_active_mode` switches it off, so a run has no power lines. The exception is an MPI command (a configuration): `mpi_5v` and `mpi_12v` come on just before the start, and the command goes once the MPI has booted. A run split into segments has the MPI switched off after each one, so the command reaches only the first; the checks warn of that. |
 | GNSS | Start or stop the BESTXYZB ring blob, one receiver command, or a firehose recording: stop the ring, power the receiver, wait for it to boot (60 s by default; OEM7 log requests do not survive a power cycle), the log commands, record for the set time, then stop, `unlogall`, power off and restart the ring. The ring can be stopped by its own STOP flag (which did not hold on 2026-10-10) or by deleting the blobs' reruns, which re-arms the beacon after. |
 | Picture | `camera_setup()` 30 s before `camera_capture(<file>,<light>)`, the name made to fit 31 characters. |
 | File downlink | The bulk-downlink blob for a file at a steady interval over a window: the file's size at 750 B/s rounded up to whole minutes, at least 2 minutes, unless set. |
@@ -2105,13 +2100,16 @@ line. On top of it, as errors (which block export) unless noted:
 - a command whose time comes before it is sent, or has passed, so it
   runs on arrival out of order, and an uplink longer than the pass
   (warnings);
-- walking the agenda in the order the satellite runs it: the MPI or
-  GNSS recording with its power off, the GNSS recording with the ring
-  blob running (which switches the receiver off in eclipse), a file
-  downlinked while or before it is written, two writers on one file,
-  `agenda_delete_all` ahead of later commands, a picture without its
-  set-up, and power, recording, SD logging or angles left on at the
-  end (warnings).
+- walking the agenda in the order the satellite runs it: the GNSS
+  recording with its power off or with the ring blob running (which
+  switches the receiver off in eclipse), a command to the MPI while it
+  is switched off, a file downlinked while or before it is written, two
+  writers on one file, and `agenda_delete_all` ahead of later commands;
+- and as warnings, from the same walk: a command to the MPI less than
+  5 s after its power comes on (it is not ready before), an MPI channel
+  switched off in the middle of a recording, an MPI command that later
+  segments of a run go without, a picture without its set-up, and
+  power, recording, SD logging or angles left on at the end.
 
 The walk starts from the latest beacon when it is under 6 hours old:
 the MPI's power from its EPS channels, the ADCS control mode, whether
