@@ -242,6 +242,11 @@ static void check_row(const plan_t *p, const plan_row_t *row, int r, const char 
 
     char name[64], args[PLAN_CMD_MAX];
     split_cmd(row->cmd, name, sizeof name, args, sizeof args);
+    // {DATE} and {TIME} are filled in only where a kind's help says so
+    if (strchr(row->cmd, '{') || strchr(row->cmd, '}') || strchr(row->resp_fname, '{'))
+        plan_findings_add(out, SEV_ERROR, "template-left", act, r, t,
+                          "a {DATE}/{TIME} placeholder is still in the command; this field "
+                          "takes the file's real name");
     // The firmware ends the arguments at the first ')', and simple_sat_ops
     // strips a ' #' to the end of the line as a comment.
     if (strpbrk(args, "()@!") || strstr(args, " #"))

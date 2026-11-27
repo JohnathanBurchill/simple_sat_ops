@@ -65,11 +65,12 @@ int orbit_ctx_set_elements(orbit_ctx_t *c, const char *name, const char *l1, con
 
 #ifdef WITH_SQLITE3
 int orbit_ctx_tle_from_db(orbit_ctx_t *c, const char *path, int catalog,
-                          double jd_target, char *src, size_t src_n)
+                          double jd_target, char *src, size_t src_n,
+                          char *err, size_t err_n)
 {
     sqlite3 *db = NULL;
     if (sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, NULL) != SQLITE_OK) {
-        fprintf(stderr, "Cannot open the packet database %s: %s\n", path,
+        snprintf(err, err_n, "Cannot open the packet database %s: %s", path,
                 db ? sqlite3_errmsg(db) : "out of memory");
         sqlite3_close(db);
         return -1;
@@ -77,7 +78,7 @@ int orbit_ctx_tle_from_db(orbit_ctx_t *c, const char *path, int catalog,
     sqlite3_stmt *st = NULL;
     const char *sql = "SELECT id, line1, line2 FROM tle WHERE catalog_number = ?1";
     if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) != SQLITE_OK) {
-        fprintf(stderr, "Cannot read TLEs from %s: %s\n", path, sqlite3_errmsg(db));
+        snprintf(err, err_n, "Cannot read TLEs from %s: %s", path, sqlite3_errmsg(db));
         sqlite3_close(db);
         return -1;
     }
@@ -102,7 +103,7 @@ int orbit_ctx_tle_from_db(orbit_ctx_t *c, const char *path, int catalog,
     sqlite3_close(db);
 
     if (best_id < 0) {
-        fprintf(stderr, "No FrontierSat (catalog %d) TLEs in %s\n", catalog, path);
+        snprintf(err, err_n, "No FrontierSat (catalog %d) TLEs in %s", catalog, path);
         return -1;
     }
     orbit_ctx_set_elements(c, "FrontierSat", l1, l2);

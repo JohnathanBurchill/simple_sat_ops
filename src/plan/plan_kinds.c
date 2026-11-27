@@ -194,8 +194,9 @@ static const plan_field_t PREAMBLE_FIELDS[] = {
     { "uhf_logging", "UHF logging", F_BOOL, "1", 0, -1, NULL, "log_set_sink_enabled_state(1,1)" },
     { "ext_beacon", "Extended beacon", F_BOOL, "1", 0, -1, NULL,
       "re-arm the extended-beacon blob (safe to repeat)" },
-    { "ext_beacon_blob", "Beacon blob", F_TEXT, "blobs/extended_beacon_v4.blob", 0, -1, NULL, "" },
-    { "ext_beacon_ms", "Beacon interval ms", F_INT, "9000", 1000, 600000, NULL, "" },
+    { "ext_beacon_blob", "Beacon blob", F_TEXT, "blobs/extended_beacon_v5.blob", 0, -1, NULL, "" },
+    { "ext_beacon_args", "Beacon args", F_TEXT, "9000;5", 0, -1, NULL,
+      "interval_ms[;history_count] (v5 sends that many stored beacons per run)" },
     { "reset_interval", "Max uptime", F_BOOL, "1", 0, -1, NULL,
       "config_set_int_var(STM32_system_reset_interval_sec,...)" },
     { "reset_interval_s", "Max uptime s", F_INT, "2592000", 3600, 31536000, NULL, "30 days" },
@@ -241,8 +242,8 @@ static int build_preamble(const plan_t *p, const plan_activity_t *a, int act, pl
     }
     if (pk_bool(a, "ext_beacon")) {
         if (pk_single(out, act, t, rep, rnd, "Re-enable extended beacon", err, errn,
-                      "CTS1+exec_blob_from_fs(%s,0,%d)", plan_get(a, "ext_beacon_blob"),
-                      pk_int(a, "ext_beacon_ms")) != 0) return -1;
+                      "CTS1+exec_blob_from_fs(%s,0,%s)", plan_get(a, "ext_beacon_blob"),
+                      plan_get(a, "ext_beacon_args")) != 0) return -1;
         t += step;
     }
     if (pk_bool(a, "reset_interval")) {

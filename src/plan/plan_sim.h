@@ -38,7 +38,7 @@ typedef enum { LANE_MPI, LANE_GNSS, LANE_ADCS, LANE_CAM, LANE_BEACON, LANE_DL, L
 typedef struct {
     plan_lane_t lane;
     long long t0, t1;
-    char label[24];
+    char label[48];
     int act;
 } plan_span_t;
 

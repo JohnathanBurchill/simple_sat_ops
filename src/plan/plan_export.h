@@ -34,6 +34,8 @@ typedef struct {
 } plan_text_t;
 
 void plan_text_free(plan_text_t *t);
+int plan_text_puts(plan_text_t *t, const char *s);
+int plan_text_printf(plan_text_t *t, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 
 // The rows as the team's table, every line prefixed "# " and ending in a
 // newline. The "tssent (UTC)" column is included when any row's @tssent

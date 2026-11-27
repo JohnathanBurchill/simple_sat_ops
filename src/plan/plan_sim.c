@@ -64,7 +64,7 @@ static int span_add(plan_spans_t *s, plan_lane_t lane, long long t0, long long t
 }
 
 typedef struct {
-    char file[160];
+    char file[200];
     long long t0, t1;     // t1 0 while open
     int act;
     const char *what;
@@ -75,7 +75,7 @@ typedef struct {
     long long mpi_rec, mpi_pwr, gnss_rec, gnss_pwr, ring, beacon, sd_log, ctrl, angles;
     int mpi_rec_act, mpi_pwr_act, gnss_rec_act, gnss_pwr_act, ring_act, beacon_act,
         sd_log_act, ctrl_act, angles_act;
-    char ctrl_label[24], angles_label[24];
+    char ctrl_label[48], angles_label[48];
 } open_t;
 
 typedef struct {
@@ -140,7 +140,7 @@ int plan_simulate(const plan_t *p, const plan_rows_t *rows, const plan_entries_t
     order_t *ord = malloc((size_t)(n ? n : 1) * sizeof *ord);
     long long *seen = malloc((size_t)(n ? n : 1) * sizeof *seen);
     writer_t *w = calloc(MAX_FILES, sizeof *w);
-    struct { char file[160]; long long t; int act, row; } *dl = calloc(MAX_FILES, sizeof *dl);
+    struct { char file[200]; long long t; int act, row; } *dl = calloc(MAX_FILES, sizeof *dl);
     if (!ord || !seen || !w || !dl) {
         free(ord);
         free(seen);
@@ -191,8 +191,10 @@ int plan_simulate(const plan_t *p, const plan_rows_t *rows, const plan_entries_t
         // A response file is a writer for the moment the command runs
         const char *rf = strstr(x->line, "@resp_fname=");
         if (rf) {
-            char file[160];
-            snprintf(file, sizeof file, "%.*s", (int) strcspn(rf + 12, "@!#"), rf + 12);
+            char file[200];
+            size_t fl = strcspn(rf + 12, "@!#");
+            if (fl >= sizeof file) fl = sizeof file - 1;
+            snprintf(file, sizeof file, "%.*s", (int) fl, rf + 12);
             int busy = writer_open(w, nw, file, t);
             if (busy >= 0)
                 plan_findings_add(f, SEV_ERROR, "file-two-writers", act, row, t,
