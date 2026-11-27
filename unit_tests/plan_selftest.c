@@ -105,7 +105,7 @@ static void test_sept17(void)
         "at", "2026-09-17T07:11:48Z", "light", "n", NULL });
     add(&p, "mpi_run", (const char *const[]) {
         "start", "2026-09-17T07:11:58Z", "stop", "2026-09-17T07:14:40Z",
-        "on_s", "60s", "off_s", "5s", NULL });
+        "length", "0", "on_s", "60s", "off_s", "5s", NULL });
     add(&p, "adcs", (const char *const[]) {
         "at", "2026-09-17T07:49:00Z", "sd_log", "stop", NULL });
     add(&p, "downlink", (const char *const[]) {
@@ -173,7 +173,7 @@ static void test_pitch_scan(void)
     plan_t p;
     plan_init(&p);
     add(&p, "mpi_run", (const char *const[]) {
-        "start", "2026-10-28T08:04:30Z", "stop", "2026-10-28T08:07:30Z",
+        "start", "2026-10-28T08:04:30Z", "stop", "2026-10-28T08:07:30Z", "length", "0",
         "power_lead", "570s", "power_off", "0", "no_temp_cutout", "1",
         "mpi_cmd_hex", "54 43 05 03 E8", "pointing", "pitch_scan", "pitch_scan", "-30:10,30:170",
         "sd_log", "1", "sd_log_hex", "80 61 00 30 80 00 00 08 00 00 0A 00 00",
@@ -220,13 +220,16 @@ static void test_mpi_power(void)
     plan_t p;
     plan_init(&p);
     add(&p, "mpi_run", (const char *const[]) {
-        "start", "2026-12-01T06:00:00Z", "stop", "2026-12-01T06:00:30Z", "random", "0", NULL });
+        "start", "2026-12-01T06:00:00Z", "random", "0", NULL });
     plan_rows_t rows = {0};
     char err[256] = "";
     int rc = plan_build_rows(&p, &rows, err, sizeof err);
     tap_okf(rc == 0 && rows.n == 2 && strstr(rows.v[0].cmd, "mpi_enable_active_mode(")
             && strstr(rows.v[1].cmd, "mpi_disable_active_mode("),
-            "a plain 30 s run: the enable and the disable, no power lines (%d rows)", rows.n);
+            "a plain run: 30 s by default, the enable and the disable, no power lines (%d rows)",
+            rows.n);
+    tap_okf(rc == 0 && rows.n == 2 && rows.v[1].exec_ms - rows.v[0].exec_ms == 30000,
+            "... the disable 30 s after the enable");
     plan_rows_free(&rows);
 
     plan_set(&p.act[0], "mpi_cmd_hex", "54 43 05 03 E8", err, sizeof err);
@@ -268,6 +271,40 @@ static void test_mpi_power(void)
     tap_okf(rc == 0 && off == 2, "power off after: both channels off after the stop (%d)", off);
     plan_rows_free(&rows);
     plan_free(&p);
+}
+
+// An MPI run in a plan file: a stop and no length records until the stop (how
+// every run was written before the length existed); neither, the 30 s
+// default; both, the length.
+static void test_length_file(void)
+{
+    static const char HEAD[] = "format 1\nuplink_aos 2026-12-01T05:00:00Z\n"
+                               "uplink_los 2026-12-01T05:10:00Z\n";
+    static const struct { const char *body; long long want_ms; const char *what; } C[] = {
+        { "[mpi_run]\nstart los+20m\nstop los+23m\n", 180000, "a stop and no length: until the stop" },
+        { "[mpi_run]\nstart los+20m\n", 30000, "neither: the 30 s default" },
+        { "[mpi_run]\nstart los+20m\nlength 45s\nstop los+23m\n", 45000, "both: the length" },
+        { "[mpi_run]\nstart los+20m\nstop los+23m\n[raw]\nat los+1m\ncmd CTS1+hello()\n", 180000,
+          "a stop and no length, then another activity: until the stop" },
+    };
+    for (int k = 0; k < (int)(sizeof C / sizeof C[0]); ++k) {
+        char text[512], err[256] = "";
+        snprintf(text, sizeof text, "%s%s", HEAD, C[k].body);
+        plan_t p;
+        plan_init(&p);
+        plan_rows_t rows = {0};
+        long long t0 = 0, t1 = 0;
+        int rc = plan_read_text(&p, text, "test", err, sizeof err);
+        if (rc == 0) rc = plan_build_rows(&p, &rows, err, sizeof err);
+        for (int i = 0; i < rows.n; ++i) {
+            if (strstr(rows.v[i].cmd, "mpi_enable_active_mode(")) t0 = rows.v[i].exec_ms;
+            if (strstr(rows.v[i].cmd, "mpi_disable_active_mode(")) t1 = rows.v[i].exec_ms;
+        }
+        tap_okf(rc == 0 && t1 - t0 == C[k].want_ms, "plan file, %s (%lld s; %s)", C[k].what,
+                (t1 - t0) / 1000, err);
+        plan_rows_free(&rows);
+        plan_free(&p);
+    }
 }
 
 static void test_firehose(void)
@@ -377,6 +414,7 @@ int main(void)
     test_sept17();
     test_pitch_scan();
     test_mpi_power();
+    test_length_file();
     test_firehose();
     test_values();
     return tap_done();

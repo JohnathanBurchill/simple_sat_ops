@@ -269,13 +269,17 @@ static const char *const POINTING[] = { "hold", "fixed", "pitch_scan", NULL };
 static const plan_field_t MPI_FIELDS[] = {
     { "target", "Target", F_ENUM, "time", 0, -1, MPI_TARGETS,
       "where to run: a time you give, an auroral, cusp or STEVE crossing, or an umbra. Snap (t) "
-      "fills start and stop from the orbit (region_crossings' quasi-dipole bands)" },
+      "starts it at the crossing's entry, or with Length 0 covers the crossing (region_crossings' "
+      "quasi-dipole bands)" },
     { "hemi", "Hemisphere", F_ENUM, "N", 0, -1, HEMIS, "" },
     { "dark", "Darkness", F_ENUM, "any", 0, -1, DARK, "umbra: only crossings in the Earth's shadow" },
     { "nth", "Which crossing", F_INT, "1", 1, 50, NULL, "1 = the first after the uplink pass" },
-    { "margin", "Margin", F_DUR, "30s", 0, 3600, NULL, "added before and after the crossing" },
+    { "margin", "Margin", F_DUR, "30s", 0, 3600, NULL,
+      "with Length 0, added before and after the crossing a snap covers" },
     { "start", "Start", F_TIME, "los+30m", 0, -1, NULL, "first MPI enable" },
-    { "stop", "Stop", F_TIME, "los+35m", 0, -1, NULL, "last MPI disable" },
+    { "length", "Length", F_DUR, "30s", 0, 86400, NULL,
+      "how long it records from Start; 0: until Stop" },
+    { "stop", "Stop", F_TIME, "los+30m30s", 0, -1, NULL, "last MPI disable, when Length is 0" },
     { "snapped", "Snapped to", F_TEXT, "", 0, -1, NULL,
       "what the last snap found (kept to check against newer TLEs)" },
     { "file", "File", F_TEXT, "mpi_data/{DATE}_{TIME}Z.mpi", 0, -1, NULL,
@@ -334,7 +338,9 @@ static int build_mpi(const plan_t *p, const plan_activity_t *a, int act, plan_ro
 {
     long long start, stop;
     if (pk_time(p, a, "start", &start, err, errn) != 0) return -1;
-    if (pk_time(p, a, "stop", &stop, err, errn) != 0) return -1;
+    double length = pk_dur(a, "length");
+    if (length > 0.0) stop = start + (long long) llround(length * 1000.0);
+    else if (pk_time(p, a, "stop", &stop, err, errn) != 0) return -1;
     if (start <= 0 || stop <= start) {
         snprintf(err, errn, "the run needs a start and a later stop");
         return -1;

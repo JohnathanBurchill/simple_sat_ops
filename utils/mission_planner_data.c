@@ -513,12 +513,17 @@ int mp_snap(mp_app_t *a, int act_index, const mp_candidate_t *c, char *err, size
         snprintf(err, errn, "only an MPI run can be snapped to a region");
         return -1;
     }
-    double m = 0.0;
+    // A run with a length starts at the crossing's entry (its stop shown as
+    // start plus length); with none it covers the crossing and the margin
+    double m = 0.0, len = 0.0;
     plan_dur_s(plan_get(x, "margin"), &m);
+    plan_dur_s(plan_get(x, "length"), &len);
     long long mm = (long long) llround(m * 1000.0);
+    long long s0 = len > 0.0 ? c->t0 : c->t0 - mm;
+    long long s1 = len > 0.0 ? c->t0 + (long long) llround(len * 1000.0) : c->t1 + mm;
     char t0[32], t1[32], what[96];
-    plan_format_iso(c->t0 - mm, t0, sizeof t0);
-    plan_format_iso(c->t1 + mm, t1, sizeof t1);
+    plan_format_iso(s0, t0, sizeof t0);
+    plan_format_iso(s1, t1, sizeof t1);
     snap_text(a, c, what, sizeof what);
     if (plan_set(x, "start", t0, err, errn) != 0 || plan_set(x, "stop", t1, err, errn) != 0
         || plan_set(x, "snapped", what, err, errn) != 0)

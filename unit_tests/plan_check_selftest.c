@@ -442,7 +442,7 @@ static void test_simulation(void)
     for (int seg = 0; seg <= 1; ++seg) {
         base_plan(&p);
         add(&p, "mpi_run", (const char *const[]) { "start", "los+20m", "stop", "los+23m",
-            "mpi_cmd_hex", "54 43 05 03 E8", "on_s", seg ? "60s" : "0", NULL });
+            "length", "0", "mpi_cmd_hex", "54 43 05 03 E8", "on_s", seg ? "60s" : "0", NULL });
         run(&p, -1, &r);
         tap_okf(count_code(&r, "mpi-command-lost") == seg, "an MPI command before a %s run: %s",
                 seg ? "segmented" : "continuous", seg ? "a warning, once" : "fine");
@@ -455,7 +455,7 @@ static void test_simulation(void)
     // An MPI run with power and pitch scan, then a downlink of its file
     base_plan(&p);
     add(&p, "mpi_run", (const char *const[]) { "start", "los+20m", "stop", "los+23m",
-        "file", "mpi_data/run.mpi", "pointing", "pitch_scan", "pitch_scan", "-30:60,30:120", NULL });
+        "length", "0", "file", "mpi_data/run.mpi", "pointing", "pitch_scan", "pitch_scan", "-30:60,30:120", NULL });
     add(&p, "downlink", (const char *const[]) { "file", "mpi_data/run.mpi", "from", "los+30m",
         "to", "los+40m", NULL });
     run(&p, -1, &r);

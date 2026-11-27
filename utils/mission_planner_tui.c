@@ -146,6 +146,9 @@ typedef struct {
     // 256 colours: faint enough for gridlines
     int rich;
     int act_top;
+    // The selected activity's pane: scrolled this far, for this activity,
+    // and how many lines a page is
+    int detail_top, detail_sel, detail_page;
 } ui_t;
 
 static const long long ZOOMS[] = {
@@ -903,6 +906,34 @@ static void wrap(int y, int x, int w, int maxl, int attr, const char *text)
     }
 }
 
+// A field that the others make moot: an MPI run's Stop when it has a Length.
+static int field_unused(const plan_activity_t *x, int f)
+{
+    double len = 0.0;
+    return strcmp(x->kind->name, "mpi_run") == 0 && strcmp(x->kind->fields[f].key, "stop") == 0
+        && plan_dur_s(plan_get(x, "length"), &len) == 0 && len > 0.0;
+}
+
+// One field's label and value on line y; sel highlights the one being changed.
+static void draw_field(ui_t *u, const plan_activity_t *x, int f, int y, int x0, int w, int sel)
+{
+    const plan_field_t *fd = &x->kind->fields[f];
+    int lw = 20, iw = w - 4;
+    int base = sel ? A(u, C_SEL) : 0;
+    fill(y, x0 + 1, w - 2, base);
+    put(y, x0 + 2, lw - 1, sel ? base | BOLD : A(u, C_LABEL), fd->label);
+    char v[PLAN_VAL_MAX];
+    snprintf(v, sizeof v, "%s", x->val[f]);
+    for (char *c = v; *c; ++c)
+        if (*c == '\n') *c = '/';
+    int unused = field_unused(x, f);
+    if (unused) snprintf(v, sizeof v, "Start + %s (the Length)", plan_get(x, "length"));
+    // A value changed from the kind's default stands out
+    int changed = strcmp(x->val[f], fd->def ? fd->def : "") != 0;
+    int vat = sel ? base | BOLD : !v[0] || unused ? A(u, C_DIM) : changed ? A(u, C_SET) | BOLD : 0;
+    put(y, x0 + 2 + lw, iw - lw, vat, v[0] ? v : "·");
+}
+
 static void draw_detail(ui_t *u, int y0, int x0, int h, int w)
 {
     mp_app_t *a = u->a;
@@ -918,58 +949,82 @@ static void draw_detail(ui_t *u, int y0, int x0, int h, int w)
     wrap(y, x0 + 2, iw, 2, A(u, C_DIM), x->kind->help);
     y += 2;
     int nf = x->kind->n_fields;
-    int lw = 20;
-    int room = h - 2 - 2 - 6;
-    if (room < 3) room = 3;
-    int top = 0;
-    if (u->editing && u->field >= room) top = u->field - room + 1;
-    for (int f = top; f < nf && y < y0 + 1 + 2 + room; ++f) {
-        const plan_field_t *fd = &x->kind->fields[f];
-        int sel = u->editing && f == u->field;
-        int base = sel ? A(u, C_SEL) : 0;
-        fill(y, x0 + 1, w - 2, base);
-        put(y, x0 + 2, lw - 1, sel ? base | BOLD : A(u, C_LABEL), fd->label);
-        char v[PLAN_VAL_MAX];
-        snprintf(v, sizeof v, "%s", x->val[f]);
-        for (char *c = v; *c; ++c)
-            if (*c == '\n') *c = '/';
-        // A value changed from the kind's default stands out
-        int changed = strcmp(x->val[f], fd->def ? fd->def : "") != 0;
-        int vat = sel ? base | BOLD : !v[0] ? A(u, C_DIM) : changed ? A(u, C_SET) | BOLD : 0;
-        put(y, x0 + 2 + lw, iw - lw, vat, v[0] ? v : "·");
-        y++;
-    }
-    if (u->editing && u->field < nf) {
-        const plan_field_t *fd = &x->kind->fields[u->field];
-        wrap(y0 + h - 3, x0 + 2, iw, 2, A(u, C_DIM), fd->help && *fd->help ? fd->help : fd->label);
+    if (u->editing) {
+        // The fields, scrolled to keep the one being changed in view, and its
+        // help; back out of editing, the pane starts again at its rows
+        u->detail_top = 0;
+        int room = h - 2 - 2 - 4;
+        if (room < 3) room = 3;
+        int top = u->field >= room ? u->field - room + 1 : 0;
+        for (int f = top; f < nf && y < y0 + 1 + 2 + room; ++f) draw_field(u, x, f, y++, x0, w, f == u->field);
+        if (u->field < nf) {
+            const plan_field_t *fd = &x->kind->fields[u->field];
+            wrap(y0 + h - 3, x0 + 2, iw, 2, A(u, C_DIM), fd->help && *fd->help ? fd->help : fd->label);
+        }
         return;
     }
-    // Its rows, and the first three findings, which keep only the lines they need
-    y++;
+
+    // The rest scrolls (PgUp/PgDn): the rows it sends, its findings, then its fields
     int nrow = 0, nfind = 0;
     for (int i = 0; i < a->rows.n; ++i)
         if (a->rows.v[i].act == u->sel) nrow++;
     for (int i = 0; i < a->findings.n; ++i)
         if (a->findings.v[i].act == u->sel) nfind++;
-    if (nfind > 3) nfind = 3;
-    putf(y++, x0 + 2, iw, A(u, C_DIM), "%d row%s", nrow, nrow == 1 ? "" : "s");
-    for (int i = 0; i < a->rows.n && y < y0 + h - 1 - nfind; ++i) {
-        const plan_row_t *r = &a->rows.v[i];
-        if (r->act != u->sel) continue;
+    int total = 1 + nrow + nfind + 1 + nf;
+    int y_first = y, H = y0 + h - 1 - y_first;
+    if (H < 3) return;
+    if (u->detail_sel != u->sel) {
+        u->detail_sel = u->sel;
+        u->detail_top = 0;
+    }
+    int top_max = total > H ? total - H + 1 : 0;
+    if (u->detail_top > top_max) u->detail_top = top_max;
+    if (u->detail_top < 0) u->detail_top = 0;
+    int top = u->detail_top;
+    int up = top > 0, down = top + (H - up) < total;
+    int cap = H - up - down;
+    u->detail_page = cap > 1 ? cap - 1 : 1;
+    if (up) putf(y_first, x0 + 2, iw, A(u, C_DIM), "▲ %d more above: PgUp", top);
+    if (down)
+        putf(y_first + H - 1, x0 + 2, iw, A(u, C_DIM), "▼ %d more below: PgDn", total - top - cap);
+    int li = 0;
+    // The screen line for the next virtual line, or -1 when it is scrolled away
+#define NEXT_Y() (li >= top && li < top + cap ? y_first + up + (li++ - top) : (li++, -1))
+    int yy = NEXT_Y();
+    if (yy >= 0) putf(yy, x0 + 2, iw, A(u, C_DIM), "%d row%s", nrow, nrow == 1 ? "" : "s");
+    // In the order they run (on arrival first), not the order they were built
+    int *order = malloc((size_t)(nrow ? nrow : 1) * sizeof *order), no = 0;
+    for (int i = 0; order && i < a->rows.n; ++i) {
+        if (a->rows.v[i].act != u->sel) continue;
+        int k = no++;
+        while (k > 0 && a->rows.v[order[k - 1]].exec_ms > a->rows.v[i].exec_ms) {
+            order[k] = order[k - 1];
+            k--;
+        }
+        order[k] = i;
+    }
+    for (int j = 0; j < no; ++j) {
+        const plan_row_t *r = &a->rows.v[order[j]];
+        if ((yy = NEXT_Y()) < 0) continue;
         char t[16] = "on arrival";
         if (r->exec_ms) t_utc(r->exec_ms, t, sizeof t, "%H:%M:%SZ");
         const char *c = strncmp(r->cmd, "CTS1+", 5) == 0 ? r->cmd + 5 : r->cmd;
         int xx = x0 + 2;
-        seg(y, &xx, A(u, C_LABEL), "%-10s ", t);
-        seg(y, &xx, 0, "%.*s", iw - 11, c);
-        if (r->mode == ROW_INTERVAL) seg(y, &xx, A(u, C_DIM), "  every %d s", r->interval_s);
-        y++;
+        seg(yy, &xx, A(u, C_LABEL), "%-10s ", t);
+        seg(yy, &xx, 0, "%.*s", iw - 11, c);
+        if (r->mode == ROW_INTERVAL) seg(yy, &xx, A(u, C_DIM), "  every %d s", r->interval_s);
     }
-    for (int i = 0; i < a->findings.n && y < y0 + h - 1; ++i) {
+    free(order);
+    for (int i = 0; i < a->findings.n; ++i) {
         const plan_finding_t *fd = &a->findings.v[i];
         if (fd->act != u->sel) continue;
-        putf(y++, x0 + 2, iw, sev_attr(u, fd->sev), "%s %s", sev_mark(fd->sev), fd->msg);
+        if ((yy = NEXT_Y()) >= 0)
+            putf(yy, x0 + 2, iw, sev_attr(u, fd->sev), "%s %s", sev_mark(fd->sev), fd->msg);
     }
+    (void) NEXT_Y();
+    for (int f = 0; f < nf; ++f)
+        if ((yy = NEXT_Y()) >= 0) draw_field(u, x, f, yy, x0, w, 0);
+#undef NEXT_Y
 }
 
 static void draw_plan(ui_t *u, int y0, int h)
@@ -1196,6 +1251,7 @@ static void help_screen(ui_t *u)
         "       t snap an MPI run to its target crossing or umbra (needs the orbit)",
         "       u choose the uplink pass    c pick a telecommand (adds a Telecommand activity)",
         "       h/l pan the timeline        +/- zoom          n centre on now   g on the uplink",
+        "       PgUp/PgDn scroll the selected activity's rows and fields",
         "",
         "Timeline lanes, each name in its colour: pass (orange: the uplink), sun (─ sunlit,",
         "       ▒ penumbra, █ umbra), aurora / cusp / STEVE (▀ north, ▄ south), then what",
@@ -1762,6 +1818,8 @@ static int handle_plan_key(ui_t *u, int ch)
             break;
         }
         case 'n': centre_on(u, now_ms()); break;
+        case KEY_NPAGE: u->detail_top += u->detail_page; break;
+        case KEY_PPAGE: u->detail_top -= u->detail_page; break;
         case 'g':
             if (u->sel < n && act_first_time(a, u->sel)) centre_on(u, act_first_time(a, u->sel));
             else if (a->plan.aos_ms) centre_on(u, a->plan.aos_ms);
