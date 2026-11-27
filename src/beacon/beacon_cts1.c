@@ -1209,3 +1209,21 @@ size_t cts1_packet_summary(char *buf, size_t cap,
     fclose(mem);
     return (size_t) pos;
 }
+
+const char *beacon_enum_name(beacon_enum_t which, uint8_t v, char *buf, size_t bufn)
+{
+    switch (which) {
+        case BEACON_ENUM_EPS_MODE:             return eps_mode_str(v, buf, bufn);
+        case BEACON_ENUM_OP_STATE:             return cts1_state_str(v, buf, bufn);
+        case BEACON_ENUM_REBOOT_REASON:        return reboot_reason_str(v, buf, bufn);
+        case BEACON_ENUM_GNSS_RX_MODE:         return gnss_rx_mode_str(v, buf, bufn);
+        case BEACON_ENUM_MPI_RX_MODE:          return mpi_rx_mode_str(v, buf, bufn);
+        case BEACON_ENUM_MPI_TRANSCEIVER:      return mpi_transceiver_str(v, buf, bufn);
+        case BEACON_ENUM_MPI_STOP_REASON:      return mpi_stop_reason_str(v, buf, bufn);
+        case BEACON_ENUM_ADCS_RUN_MODE:        return adcs_run_mode_str(v, buf, bufn);
+        case BEACON_ENUM_ADCS_ESTIMATION_MODE: return adcs_estimation_mode_str(v, buf, bufn);
+        case BEACON_ENUM_ADCS_CONTROL_MODE:    return adcs_control_mode_str(v, buf, bufn);
+    }
+    snprintf(buf, bufn, "%u", v);
+    return buf;
+}

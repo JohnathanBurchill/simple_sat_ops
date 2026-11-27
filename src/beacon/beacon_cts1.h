@@ -660,4 +660,21 @@ void cts1_rx_panel_summary(const uint8_t *packet, size_t len,
                            uint8_t packet_type, int rs_errs,
                            char *out, size_t out_size);
 
+// The firmware names of a beacon field's enum values (sat-1-rc3), for a
+// tool that shows them one at a time. A known value returns a literal; an
+// unknown one is printed as its number into buf, which is returned.
+typedef enum {
+    BEACON_ENUM_EPS_MODE,
+    BEACON_ENUM_OP_STATE,
+    BEACON_ENUM_REBOOT_REASON,
+    BEACON_ENUM_GNSS_RX_MODE,
+    BEACON_ENUM_MPI_RX_MODE,
+    BEACON_ENUM_MPI_TRANSCEIVER,
+    BEACON_ENUM_MPI_STOP_REASON,
+    BEACON_ENUM_ADCS_RUN_MODE,
+    BEACON_ENUM_ADCS_ESTIMATION_MODE,
+    BEACON_ENUM_ADCS_CONTROL_MODE,
+} beacon_enum_t;
+const char *beacon_enum_name(beacon_enum_t which, uint8_t v, char *buf, size_t bufn);
+
 #endif // BEACON_CTS1_H

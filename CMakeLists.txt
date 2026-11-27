@@ -864,6 +864,14 @@ add_executable(clip_ellipsis_selftest
 target_include_directories(clip_ellipsis_selftest PRIVATE ${UNIT_TESTS_INCLUDE})
 list(APPEND SSO_TARGETS clip_ellipsis_selftest)
 
+# The SatNOGS hour caches satnogs_passes and mission_planner read: real
+# cache rows, the re-listing rules at their boundaries, the request tally,
+# and the background lister against a stand-in script. Pure C.
+add_executable(satnogs_cache_selftest
+               unit_tests/satnogs_cache_selftest.c src/ipc/satnogs_cache.c)
+target_include_directories(satnogs_cache_selftest PRIVATE ${UNIT_TESTS_INCLUDE})
+list(APPEND SSO_TARGETS satnogs_cache_selftest)
+
 # FIR decimator selftest. Audits constructor validation, accessors,
 # DC unity gain, passband transparency, anti-alias rejection (> 30 dB
 # in the would-alias stopband), decimation-ratio output count, and
@@ -1328,7 +1336,7 @@ endif()
 # at a time and, like satnogs_browser, reaches the network only through a
 # script: scripts/satnogs_list_hour.sh. Needs nothing but ncurses.
 if (NCURSES_FOUND)
-    add_executable(satnogs_passes utils/satnogs_passes.c)
+    add_executable(satnogs_passes utils/satnogs_passes.c src/ipc/satnogs_cache.c)
     target_compile_definitions(satnogs_passes PRIVATE
         SATNOGS_PASSES_HAVE_NCURSES)
     target_include_directories(satnogs_passes PRIVATE ${NCURSES_INCLUDE_DIRS})
@@ -1392,7 +1400,7 @@ if (SGP4SDP4_LIB)
     # subauroral (STEVE) zone: SGP4 positions turned into quasi-dipole
     # latitude and MLT by tracing IGRF-14 field lines (magcoords.c). The
     # default TLE comes from the packet database when sqlite3 is present.
-    add_executable(region_crossings apps/region_crossings.c
+    add_executable(region_crossings apps/region_crossings.c src/orbit/regions.c
                    src/orbit/magcoords.c src/orbit/prediction.c
                    src/orbit/oem.c src/orbit/tle_csv.c src/ipc/sso_paths.c)
     target_link_libraries(region_crossings PRIVATE ${SGP4SDP4_LIB} m)
@@ -1403,6 +1411,18 @@ if (SGP4SDP4_LIB)
         target_link_libraries(region_crossings PRIVATE ${SQLITE3_LIBRARIES})
     endif()
     list(APPEND SSO_TARGETS region_crossings)
+
+    # The region and shadow search (src/orbit/regions.c) against the
+    # crossings region_crossings printed before the search moved out of it,
+    # similar-triangle shadow radii, and the closed-form cylindrical eclipse.
+    add_executable(regions_selftest unit_tests/regions_selftest.c src/orbit/regions.c
+                   src/orbit/magcoords.c src/orbit/prediction.c
+                   src/orbit/oem.c src/orbit/tle_csv.c src/ipc/sso_paths.c)
+    target_include_directories(regions_selftest PRIVATE ${UNIT_TESTS_INCLUDE})
+    target_compile_definitions(regions_selftest PRIVATE
+        FIXTURE_DIR="${CMAKE_SOURCE_DIR}/unit_tests/fixtures")
+    target_link_libraries(regions_selftest PRIVATE ${SGP4SDP4_LIB} m)
+    list(APPEND SSO_TARGETS regions_selftest)
 
     # IGRF-14 field, quasi-dipole coordinates and MLT against IRI's IGRF,
     # apexpy and a dipole-only closed form. Pure math; no SGP4.

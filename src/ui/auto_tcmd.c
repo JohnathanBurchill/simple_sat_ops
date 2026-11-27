@@ -30,6 +30,7 @@
 #include "sso_time.h"
 #include "tcmd_lint.h"      // TCMD_RF_MAX_LEN, tcmd_lint_file
 #include "ui_textfield.h"
+#include "uplink_time.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -64,32 +65,12 @@
 // the real measured per-burst time off the modal (last_burst_wall_s).
 #define AUTO_TCMD_MIN_INTERVAL_S 1.0
 
-// Wall-clock seconds one auto-tcmd send occupies, end to end. Mirrors
-// the framing and the fixed timing in tx_burst.c's build_iq / tx_burst_run:
-//
-//   frame_bytes = prefill(32) + ASM(4) + Golay(3)
-//                 + csp_hdr(4) + payload + hmac(4) + rs_parity(32)
-//                 + tailfill(1)
-//               = 80 + payload
-//
-//   burst_s     = start_delay(0.5)            // UHD timed-start lead
-//                 + state->tx.tx_preroll_ms/1000       // modulated 0xAA carrier
-//                 + frame_bytes * 8 / bit_rate // the frame itself
-//                 + postroll(0.050)
-//
-// The start lead matters: tx_burst_run schedules the burst 0.5 s ahead
-// and blocks until it completes, so each send is inhibited for the whole
-// span -- leaving it out is most of the per-burst underestimate. auto-tcmd
-// sends one burst per shot (repeat=1); the repeat count and inter-send
-// interval are folded in by the caller, so this stays a per-send quantum.
+// Wall-clock seconds one auto-tcmd send occupies, end to end (see
+// uplink_time.h for the breakdown). auto-tcmd sends one burst per shot
+// (repeat=1); the repeat count and inter-send interval are folded in by
+// the caller, so this stays a per-send quantum.
 static double auto_tcmd_burst_seconds(state_t *state, size_t payload_len) {
-    const double start_delay_s = 0.500;   // tx_burst.c start_delay_s
-    const double preroll_s     = (double) state->tx.tx_preroll_ms * 1e-3;
-    const double postroll_s    = 0.050;   // tx_burst.c postroll_ms
-    const double bit_rate      = 9600.0;
-    size_t frame_bytes = 80 + payload_len;
-    return start_delay_s + preroll_s
-         + ((double)(frame_bytes * 8) / bit_rate) + postroll_s;
+    return tcmd_burst_seconds(payload_len, (double) state->tx.tx_preroll_ms * 1e-3);
 }
 
 // "Xm Ys" formatter for the Progress line. Caller's buffer needs ~16
