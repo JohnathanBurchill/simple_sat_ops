@@ -55,10 +55,80 @@
 #include <unistd.h>
 
 enum {
-    C_BAR = 1, C_TAB, C_OK, C_WARN, C_ERR, C_DIM, C_ACCENT, C_SEL, C_PASS, C_UPLINK, C_SUN,
-    C_SHADOW, C_AURORA, C_CUSP, C_STEVE, C_MPI, C_GNSS, C_ADCS, C_CAM, C_BCN, C_DL, C_HILITE,
-    C_DANGER,
+    // Chrome: the bars, tabs, frames, text kinds, selection, pop-ups
+    C_BAR = 1, C_BAR_DIM, C_BAR_KEY, C_BAR_NAME, C_BAR_OK, C_BAR_WARN, C_BAR_ERR,
+    C_TAB, C_TAB_OFF, C_FRAME, C_FOCUS, C_TITLE, C_DIM, C_LABEL, C_SET, C_SEL,
+    C_MODAL, C_MODAL_DIM, C_MODAL_FRAME, C_MODAL_OK, C_MODAL_WARN, C_MODAL_ERR,
+    // Meaning: severity and the status ages
+    C_OK, C_WARN, C_ERR, C_NOTE, C_DANGER, C_ACCENT,
+    // The timeline: axis, the orbit's lanes, the subsystems' lanes
+    C_AXIS, C_NOW, C_PASS, C_UPLINK, C_SUN, C_PENUMBRA, C_UMBRA, C_AURORA, C_CUSP, C_STEVE,
+    C_MPI, C_GNSS, C_ADCS, C_CAM, C_BCN, C_DL, C_HILITE, C_SPARK, C_GRID,
 };
+
+// Each pair in a 256-colour terminal (xterm indices) and, where there are
+// only the eight basic colours, the nearest of those (the bar's status
+// figures become chips there, since red or green on blue cannot be read). Built for a dark
+// background: neutral greys for the chrome, a sky-blue accent, a teal-blue
+// selection, the severities kept to green, amber, coral and red, and a hue
+// of its own for every timeline lane, the north-south light of the aurora
+// green and STEVE's mauve among them.
+typedef struct {
+    short pair, fg, bg, fg8, bg8;
+} palette_t;
+
+static const palette_t PALETTE[] = {
+    { C_BAR,         252, 236, COLOR_WHITE,   COLOR_BLUE },
+    { C_BAR_DIM,     244, 236, COLOR_WHITE,   COLOR_BLUE },
+    { C_BAR_KEY,     117, 236, COLOR_YELLOW,  COLOR_BLUE },
+    { C_BAR_NAME,    231, 236, COLOR_WHITE,   COLOR_BLUE },
+    { C_BAR_OK,      114, 236, COLOR_BLACK,   COLOR_GREEN },
+    { C_BAR_WARN,    214, 236, COLOR_BLACK,   COLOR_YELLOW },
+    { C_BAR_ERR,     203, 236, COLOR_WHITE,   COLOR_RED },
+    { C_TAB,          16, 117, COLOR_BLACK,   COLOR_CYAN },
+    { C_TAB_OFF,     248, 236, COLOR_WHITE,   -1 },
+    { C_FRAME,       239,  -1, COLOR_BLUE,    -1 },
+    { C_FOCUS,        67,  -1, COLOR_CYAN,    -1 },
+    { C_TITLE,       117,  -1, COLOR_CYAN,    -1 },
+    { C_DIM,         244,  -1, COLOR_WHITE,   -1 },
+    { C_LABEL,       109,  -1, COLOR_CYAN,    -1 },
+    { C_SET,         230,  -1, COLOR_WHITE,   -1 },
+    { C_SEL,         231,  24, COLOR_WHITE,   COLOR_BLUE },
+    { C_MODAL,       252, 235, COLOR_WHITE,   -1 },
+    { C_MODAL_DIM,   244, 235, COLOR_WHITE,   -1 },
+    { C_MODAL_FRAME,  67, 235, COLOR_CYAN,    -1 },
+    { C_MODAL_OK,    114, 235, COLOR_GREEN,   -1 },
+    { C_MODAL_WARN,  214, 235, COLOR_YELLOW,  -1 },
+    { C_MODAL_ERR,   203, 235, COLOR_RED,     -1 },
+    { C_OK,          114,  -1, COLOR_GREEN,   -1 },
+    { C_WARN,        214,  -1, COLOR_YELLOW,  -1 },
+    { C_ERR,         203,  -1, COLOR_RED,     -1 },
+    { C_NOTE,        110,  -1, COLOR_CYAN,    -1 },
+    { C_DANGER,      231, 124, COLOR_WHITE,   COLOR_RED },
+    { C_ACCENT,      117,  -1, COLOR_CYAN,    -1 },
+    { C_AXIS,        242,  -1, COLOR_WHITE,   -1 },
+    { C_NOW,         203,  -1, COLOR_RED,     -1 },
+    { C_PASS,         71,  -1, COLOR_GREEN,   -1 },
+    { C_UPLINK,      214,  -1, COLOR_YELLOW,  -1 },
+    { C_SUN,         136,  -1, COLOR_YELLOW,  -1 },
+    { C_PENUMBRA,     61,  -1, COLOR_BLUE,    -1 },
+    { C_UMBRA,        26,  -1, COLOR_BLUE,    -1 },
+    { C_AURORA,       48,  -1, COLOR_GREEN,   -1 },
+    { C_CUSP,         44,  -1, COLOR_CYAN,    -1 },
+    { C_STEVE,       171,  -1, COLOR_MAGENTA, -1 },
+    { C_MPI,         211,  -1, COLOR_MAGENTA, -1 },
+    { C_GNSS,        179,  -1, COLOR_YELLOW,  -1 },
+    { C_ADCS,         75,  -1, COLOR_CYAN,    -1 },
+    { C_CAM,         229,  -1, COLOR_YELLOW,  -1 },
+    { C_BCN,         103,  -1, COLOR_WHITE,   -1 },
+    { C_DL,          152,  -1, COLOR_CYAN,    -1 },
+    { C_HILITE,      231,  -1, COLOR_WHITE,   -1 },
+    { C_SPARK,       116,  -1, COLOR_CYAN,    -1 },
+    { C_GRID,        238,  -1, -1,            -1 },
+};
+
+// curses' attributes are unsigned; this file mixes them with colour pairs as int.
+#define BOLD ((int) A_BOLD)
 
 typedef enum { TAB_STATUS, TAB_PLAN, TAB_AGENDA, TAB_FINDINGS, TAB_N } tab_t;
 
@@ -73,6 +143,8 @@ typedef struct {
     char msg[512];
     int msg_attr;
     int color;
+    // 256 colours: faint enough for gridlines
+    int rich;
     int act_top;
 } ui_t;
 
@@ -92,7 +164,16 @@ static long long now_ms(void)
 
 static int A(ui_t *u, int pair)
 {
-    return u->color ? COLOR_PAIR(pair) : 0;
+    if (u->color) return (int) COLOR_PAIR(pair);
+    // Without colour the bars, tabs, selection and danger still stand out
+    switch (pair) {
+        case C_BAR: case C_BAR_DIM: case C_BAR_KEY: case C_BAR_NAME: case C_BAR_OK:
+        case C_BAR_WARN: case C_BAR_ERR: case C_TAB: case C_SEL: case C_DANGER:
+            return A_REVERSE;
+        case C_SET: case C_TITLE: case C_HILITE:
+            return BOLD;
+    }
+    return 0;
 }
 
 // Bytes of s that fit in w columns.
@@ -138,10 +219,12 @@ static void fill(int y, int x, int w, int attr)
     attroff(attr);
 }
 
-static void frame(ui_t *u, int y, int x, int h, int w, const char *title)
+// A rounded box. `border` is its colour pair: C_FRAME, C_FOCUS for the
+// pane the keys act on, C_MODAL_FRAME for a pop-up.
+static void frame_in(ui_t *u, int y, int x, int h, int w, const char *title, int border)
 {
     if (h < 2 || w < 2) return;
-    int at = A(u, C_DIM);
+    int at = A(u, border);
     attron(at);
     mvaddstr(y, x, "╭");
     for (int i = 1; i < w - 1; ++i) mvaddstr(y, x + i, "─");
@@ -154,7 +237,20 @@ static void frame(ui_t *u, int y, int x, int h, int w, const char *title)
     for (int i = 1; i < w - 1; ++i) mvaddstr(y + h - 1, x + i, "─");
     mvaddstr(y + h - 1, x + w - 1, "╯");
     attroff(at);
-    if (title && *title) putf(y, x + 2, w - 4, A(u, C_ACCENT) | A_BOLD, " %s ", title);
+    int tat = border == C_MODAL_FRAME ? A(u, C_MODAL_FRAME) : A(u, C_TITLE);
+    if (title && *title) putf(y, x + 2, w - 4, tat | BOLD, " %s ", title);
+}
+
+static void frame(ui_t *u, int y, int x, int h, int w, const char *title)
+{
+    frame_in(u, y, x, h, w, title, C_FRAME);
+}
+
+// A pop-up: a raised panel with its own frame.
+static void panel(ui_t *u, int y, int x, int h, int w, const char *title)
+{
+    for (int r = 0; r < h; ++r) fill(y + r, x, w, A(u, C_MODAL));
+    frame_in(u, y, x, h, w, title, C_MODAL_FRAME);
 }
 
 __attribute__((format(strftime, 4, 0)))
@@ -198,10 +294,10 @@ static int age_attr(ui_t *u, long long now, long long t)
 static int sev_attr(ui_t *u, int sev)
 {
     switch (sev) {
-        case SEV_DANGER: return A(u, C_DANGER) | A_BOLD;
-        case SEV_ERROR:  return A(u, C_ERR) | A_BOLD;
+        case SEV_DANGER: return A(u, C_DANGER) | BOLD;
+        case SEV_ERROR:  return A(u, C_ERR) | BOLD;
         case SEV_WARN:   return A(u, C_WARN);
-        case SEV_INFO:   return A(u, C_ACCENT);
+        case SEV_INFO:   return A(u, C_NOTE);
     }
     return 0;
 }
@@ -217,14 +313,15 @@ static const char *sev_mark(int sev)
     return " ";
 }
 
+// A message for the bottom bar; kind is C_OK, C_WARN, C_ERR or 0.
 __attribute__((format(printf, 3, 4)))
-static void say(ui_t *u, int attr, const char *fmt, ...)
+static void say(ui_t *u, int kind, const char *fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(u->msg, sizeof u->msg, fmt, ap);
     va_end(ap);
-    u->msg_attr = attr;
+    u->msg_attr = kind;
 }
 
 // ---- per-activity summaries ----------------------------------------------------
@@ -273,30 +370,77 @@ static void act_summary(const plan_activity_t *x, char *out, size_t n)
 
 // ---- bars ------------------------------------------------------------------------
 
+// Text on a bar from column *x, advancing it; nothing past the screen.
+__attribute__((format(printf, 4, 5)))
+static void seg(int y, int *x, int attr, const char *fmt, ...)
+{
+    char buf[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    if (*x >= COLS - 1) return;
+    put(y, *x, COLS - 1 - *x, attr, buf);
+    int cols = 0;
+    for (const char *p = buf; *p; ++p)
+        if (((unsigned char) *p & 0xC0) != 0x80) cols++;
+    *x += cols;
+}
+
 static void draw_top(ui_t *u)
 {
     mp_app_t *a = u->a;
-    int bar = A(u, C_BAR) | A_BOLD;
-    fill(0, 0, COLS, bar);
-    char up[96] = "no uplink pass";
+    fill(0, 0, COLS, A(u, C_BAR));
+    int x = 1;
+    int sep = A(u, C_BAR_DIM);
+    seg(0, &x, A(u, C_BAR_KEY) | BOLD, "◆ ");
+    seg(0, &x, A(u, C_BAR_NAME) | BOLD, "mission_planner");
+    seg(0, &x, sep, "  │  ");
+
+    const char *name = a->plan_path[0] ? strrchr(a->plan_path, '/') : NULL;
+    name = name ? name + 1 : (a->plan_path[0] ? a->plan_path : "new plan");
+    seg(0, &x, A(u, C_BAR), "%s", name);
+    if (a->dirty) seg(0, &x, A(u, C_BAR_WARN) | BOLD, " ●");
+    seg(0, &x, sep, "  │  ");
+
     if (a->plan.aos_ms) {
         char s0[24], s1[16], l0[16];
         t_utc(a->plan.aos_ms, s0, sizeof s0, "%m-%d %H:%M");
         t_utc(a->plan.los_ms, s1, sizeof s1, "%H:%MZ");
         t_local(a->plan.aos_ms, l0, sizeof l0, "%H:%ML");
-        snprintf(up, sizeof up, "uplink %s-%s (%s)", s0, s1, l0);
+        seg(0, &x, sep, "uplink ");
+        seg(0, &x, A(u, C_BAR) | BOLD, "%s–%s", s0, s1);
+        seg(0, &x, sep, " %s", l0);
+    } else {
+        seg(0, &x, A(u, C_BAR_WARN), "no uplink pass");
     }
-    const char *name = a->plan_path[0] ? strrchr(a->plan_path, '/') : NULL;
-    name = name ? name + 1 : (a->plan_path[0] ? a->plan_path : "new plan");
+    seg(0, &x, sep, "  │  ");
+
+    int queued = plan_queue_entries(&a->entries) + (a->cctx.pending > 0 ? a->cctx.pending : 0);
+    seg(0, &x, queued > PLAN_AGENDA_SLOTS ? A(u, C_BAR_ERR) | BOLD
+               : queued > PLAN_AGENDA_SLOTS_WARN ? A(u, C_BAR_WARN) : A(u, C_BAR), "%d", queued);
+    seg(0, &x, sep, "/750 queued   ");
+    double upl = plan_uplink_seconds(&a->entries, &a->cctx, NULL);
+    double pass_s = a->plan.los_ms > a->plan.aos_ms ? (a->plan.los_ms - a->plan.aos_ms) / 1000.0 : 0;
+    seg(0, &x, pass_s > 0 && upl > pass_s ? A(u, C_BAR_WARN) : A(u, C_BAR), "%.0f s", upl);
+    seg(0, &x, sep, " to send");
+    seg(0, &x, sep, "  │  ");
+
     int count[4];
     plan_findings_count(&a->findings, count);
-    double upl = plan_uplink_seconds(&a->entries, &a->cctx, NULL);
-    char heard[32];
-    age_text(now_ms(), plan_status_last_heard(&a->status), heard, sizeof heard);
-    putf(0, 1, COLS - 2, bar, "mission_planner │ %s%s │ %s │ %d/750 queued │ uplink %.0f s │ "
-         "%d✖ %d▲ │ heard %s", name, a->dirty ? "*" : "", up,
-         plan_queue_entries(&a->entries) + (a->cctx.pending > 0 ? a->cctx.pending : 0), upl,
-         count[SEV_ERROR] + count[SEV_DANGER], count[SEV_WARN], heard);
+    int nerr = count[SEV_ERROR] + count[SEV_DANGER];
+    seg(0, &x, nerr ? A(u, C_BAR_ERR) | BOLD : sep, "✖ %d", nerr);
+    seg(0, &x, sep, "  ");
+    seg(0, &x, count[SEV_WARN] ? A(u, C_BAR_WARN) : sep, "▲ %d", count[SEV_WARN]);
+    seg(0, &x, sep, "  │  ");
+
+    long long heard = plan_status_last_heard(&a->status);
+    char age[32];
+    age_text(now_ms(), heard, age, sizeof age);
+    long long hh = heard ? (now_ms() - heard) / 3600000LL : 999;
+    seg(0, &x, sep, "heard ");
+    seg(0, &x, (hh < 3 ? A(u, C_BAR_OK) : hh < 12 ? A(u, C_BAR_WARN) : A(u, C_BAR_ERR)) | BOLD,
+        "%s", age);
 }
 
 static void draw_tabs(ui_t *u)
@@ -305,30 +449,57 @@ static void draw_tabs(ui_t *u)
     fill(1, 0, COLS, 0);
     int x = 1;
     for (int t = 0; t < TAB_N; ++t) {
-        int at = t == (int) u->tab ? (int)(A(u, C_TAB) | A_BOLD) : A(u, C_DIM);
-        putf(1, x, COLS - x, at, " %s ", NAMES[t]);
-        x += (int) strlen(NAMES[t]) + 3;
+        int at = t == (int) u->tab ? A(u, C_TAB) | BOLD : A(u, C_TAB_OFF);
+        seg(1, &x, at, " %s ", NAMES[t]);
+        x++;
     }
     mp_app_t *a = u->a;
-    const char *orb = a->orbit.state == 1 ? "working out the orbit..." :
-                      a->orbit.state == -1 ? a->orbit.err : "";
-    if (*orb) put(1, x + 2, COLS - x - 3, A(u, a->orbit.state == -1 ? C_ERR : C_WARN), orb);
-    else if (a->sn_msg[0]) put(1, x + 2, COLS - x - 3, A(u, C_DIM), a->sn_msg);
+    x += 2;
+    if (a->orbit.state == 1) seg(1, &x, A(u, C_WARN), "◌ working out the orbit…");
+    else if (a->orbit.state == -1) seg(1, &x, A(u, C_ERR), "✖ %s", a->orbit.err);
+    else if (a->sn_msg[0]) seg(1, &x, A(u, C_DIM), "%s", a->sn_msg);
+}
+
+// Key hints: "keys what  keys what", each key drawn in the key colour.
+static void hints(ui_t *u, int y, const char *text)
+{
+    int x = 1;
+    const char *p = text;
+    while (*p && x < COLS - 1) {
+        const char *end = strstr(p, "  ");
+        size_t len = end ? (size_t)(end - p) : strlen(p);
+        size_t kl = 0;
+        while (kl < len && p[kl] != ' ') kl++;
+        seg(y, &x, A(u, C_BAR_KEY) | BOLD, "%.*s", (int) kl, p);
+        seg(y, &x, A(u, C_BAR), "%.*s", (int)(len - kl), p + kl);
+        if (!end) break;
+        seg(y, &x, A(u, C_BAR_DIM), "  ");
+        p = end + 2;
+    }
 }
 
 static void draw_bottom(ui_t *u)
 {
     static const char *const KEYS[TAB_N] = {
         "r reload  1-4 tabs  w save  x export  ? help  q quit",
-        ("j/k select  e edit  a add  d delete  y copy  J/K move  t snap  u uplink pass  c command  "
+        ("j/k select  e edit  a add  d delete  y copy  J/K move  t snap  u uplink  c command  "
          "h/l pan  +/- zoom  w save  x export  ? help"),
-        "j/k scroll  PgUp/PgDn  g/G  x export  ? help  q quit",
-        "j/k select  Enter go to  ? help  q quit",
+        "j/k scroll  PgUp/PgDn page  g/G ends  x export  ? help  q quit",
+        "j/k select  Enter go to it  ? help  q quit",
     };
     fill(LINES - 1, 0, COLS, A(u, C_BAR));
-    if (u->msg[0]) put(LINES - 1, 1, COLS - 2, A(u, C_BAR) | A_BOLD, u->msg);
-    else put(LINES - 1, 1, COLS - 2, A(u, C_BAR), u->editing ?
-             "j/k field  Enter change  Space toggle  Esc done" : KEYS[u->tab]);
+    if (u->msg[0]) {
+        int kind = u->msg_attr == C_OK ? C_BAR_OK : u->msg_attr == C_WARN ? C_BAR_WARN
+                 : u->msg_attr == C_ERR ? C_BAR_ERR : C_BAR;
+        const char *mark = kind == C_BAR_OK ? "✔ " : kind == C_BAR_WARN ? "▲ "
+                         : kind == C_BAR_ERR ? "✖ " : "";
+        int x = 1;
+        seg(LINES - 1, &x, A(u, kind) | BOLD, "%s", mark);
+        seg(LINES - 1, &x, A(u, kind == C_BAR ? C_BAR : kind), "%s", u->msg);
+    } else {
+        hints(u, LINES - 1, u->editing ? "j/k field  Enter change  Space toggle  Esc done"
+                                       : KEYS[u->tab]);
+    }
 }
 
 // ---- status ----------------------------------------------------------------------
@@ -362,31 +533,39 @@ static void draw_status(ui_t *u, int y0, int h)
     long long now = now_ms();
     int wide = COLS >= 120;
     int lw = wide ? COLS / 2 : COLS;
-    int y = y0;
+    int y = y0, x;
+    int lab = A(u, C_LABEL), dim = A(u, C_DIM);
     char t1[48], t2[48];
 
     frame(u, y, 0, 7, lw, "Last heard");
+    x = 2;
+    seg(y + 1, &x, lab, "%-17s", "SatNOGS network");
     if (s->sn_last_end_ms) {
         age_text(now, s->sn_last_end_ms, t1, sizeof t1);
         t_utc(s->sn_last_end_ms, t2, sizeof t2, "%Y-%m-%d %H:%MZ");
-        putf(y + 1, 2, lw - 4, age_attr(u, now, s->sn_last_end_ms) | A_BOLD, "SatNOGS network   %-14s", t1);
-        putf(y + 1, 34, lw - 36, 0, "%s  %s, %d frames", t2, s->sn_last_station, s->sn_last_frames);
+        seg(y + 1, &x, age_attr(u, now, s->sn_last_end_ms) | BOLD, "%-14s", t1);
+        seg(y + 1, &x, dim, " %s  ", t2);
+        seg(y + 1, &x, 0, "%s", s->sn_last_station);
+        seg(y + 1, &x, dim, ", %d frames", s->sn_last_frames);
     } else {
-        putf(y + 1, 2, lw - 4, A(u, C_WARN), "SatNOGS network   nothing with frames in %d listed hour(s)",
-             s->sn_hours_listed);
+        seg(y + 1, &x, A(u, C_WARN), "nothing with frames in %d listed hour(s)", s->sn_hours_listed);
     }
-    static const char *const ORIG[ORIGIN_N] = { "this station   ", "SatNOGS decoded" };
+    static const char *const ORIG[ORIGIN_N] = { "this station", "SatNOGS decoded" };
     for (int o = 0; o < ORIGIN_N; ++o) {
+        x = 2;
         age_text(now, s->last_beacon_ms[o], t1, sizeof t1);
-        t_utc(s->last_beacon_ms[o], t2, sizeof t2, "%Y-%m-%d %H:%MZ");
-        putf(y + 2 + o, 2, lw - 4, age_attr(u, now, s->last_beacon_ms[o]), "%s   %-14s", ORIG[o], t1);
-        if (s->last_beacon_ms[o]) putf(y + 2 + o, 34, lw - 36, A(u, C_DIM), "%s  (beacon)", t2);
+        seg(y + 2 + o, &x, lab, "%-17s", ORIG[o]);
+        seg(y + 2 + o, &x, age_attr(u, now, s->last_beacon_ms[o]) | BOLD, "%-14s", t1);
+        if (s->last_beacon_ms[o]) {
+            t_utc(s->last_beacon_ms[o], t2, sizeof t2, "%Y-%m-%d %H:%MZ");
+            seg(y + 2 + o, &x, dim, " %s  beacon", t2);
+        }
     }
     age_text(now, s->sn_newest_listing_ms, t1, sizeof t1);
-    putf(y + 4, 2, lw - 4, A(u, C_DIM), "SatNOGS listings: %d of the last 25 hours cached, newest %s",
+    putf(y + 4, 2, lw - 4, dim, "SatNOGS listings: %d of the last 25 hours cached, newest %s",
          s->sn_hours_listed, t1);
-    if (!s->db_ok) putf(y + 5, 2, lw - 4, A(u, C_ERR), "%s", s->db_err);
-    else putf(y + 5, 2, lw - 4, A(u, C_DIM), "observations in 24 h: %d, %d with frames",
+    if (!s->db_ok) putf(y + 5, 2, lw - 4, A(u, C_ERR), "✖ %s", s->db_err);
+    else putf(y + 5, 2, lw - 4, dim, "observations in 24 h: %d, %d with frames",
               s->sn_obs_24h, s->sn_heard_24h);
     y += 7;
 
@@ -397,40 +576,75 @@ static void draw_status(ui_t *u, int y0, int h)
         memcpy(&b, s->basic, sizeof b);
         char n1[24], n2[24], n3[24];
         age_text(now, s->basic_ms, t1, sizeof t1);
-        putf(y + 1, 2, lw - 4, age_attr(u, now, s->basic_ms) | A_BOLD, "%s  (%s)", t1,
-             s->basic_origin == ORIGIN_SATNOGS ? "SatNOGS" : "this station");
+        x = 2;
+        seg(y + 1, &x, age_attr(u, now, s->basic_ms) | BOLD, "%s", t1);
+        seg(y + 1, &x, dim, "  from %s", s->basic_origin == ORIGIN_SATNOGS ? "SatNOGS" : "this station");
+
+        x = 2;
+        seg(y + 2, &x, lab, "state ");
+        seg(y + 2, &x, BOLD, "%-14s",
+            beacon_enum_name(BEACON_ENUM_OP_STATE, b.cts1_operation_state, n1, sizeof n1));
+        seg(y + 2, &x, lab, "EPS ");
+        seg(y + 2, &x, b.eps_mode_enum == 1 ? BOLD : A(u, C_WARN) | BOLD, "%s",
+            beacon_enum_name(BEACON_ENUM_EPS_MODE, b.eps_mode_enum, n2, sizeof n2));
+
         int batt = b.eps_battery_voltage_mV < 14000 ? A(u, C_ERR) : b.eps_battery_voltage_mV < 15000
                    ? A(u, C_WARN) : A(u, C_OK);
-        putf(y + 2, 2, lw - 4, 0, "state %s   EPS %s",
-             beacon_enum_name(BEACON_ENUM_OP_STATE, b.cts1_operation_state, n1, sizeof n1),
-             beacon_enum_name(BEACON_ENUM_EPS_MODE, b.eps_mode_enum, n2, sizeof n2));
-        putf(y + 3, 2, 30, batt | A_BOLD, "battery %.2f V %u%%", b.eps_battery_voltage_mV / 1000.0,
-             b.eps_battery_percent);
-        putf(y + 3, 32, lw - 34, 0, "PCU in %.1f W  out %.1f W", b.eps_total_pcu_power_input_cW / 100.0,
-             b.eps_total_pcu_power_output_cW / 100.0);
+        x = 2;
+        seg(y + 3, &x, lab, "battery ");
+        seg(y + 3, &x, batt | BOLD, "%.2f V %3u%%", b.eps_battery_voltage_mV / 1000.0,
+            b.eps_battery_percent);
+        seg(y + 3, &x, lab, "    solar in ");
+        seg(y + 3, &x, 0, "%.1f W", b.eps_total_pcu_power_input_cW / 100.0);
+        seg(y + 3, &x, lab, "  out ");
+        seg(y + 3, &x, 0, "%.1f W", b.eps_total_pcu_power_output_cW / 100.0);
+
         t_utc(s->basic_ms - (long long) b.uptime_ms, t2, sizeof t2, "%m-%d %H:%MZ");
-        putf(y + 4, 2, lw - 4, 0, "up %.1f h since %s, last reboot %s", b.uptime_ms / 3600000.0, t2,
-             beacon_enum_name(BEACON_ENUM_REBOOT_REASON, b.reboot_reason, n3, sizeof n3));
+        x = 2;
+        seg(y + 4, &x, lab, "up ");
+        seg(y + 4, &x, 0, "%.1f h", b.uptime_ms / 3600000.0);
+        seg(y + 4, &x, dim, " since %s", t2);
+        seg(y + 4, &x, lab, "   last reboot ");
+        seg(y + 4, &x, 0, "%s", beacon_enum_name(BEACON_ENUM_REBOOT_REASON, b.reboot_reason, n3, sizeof n3));
+
         int q = b.total_tcmd_queued_count;
-        putf(y + 5, 2, lw - 4, q > PLAN_AGENDA_SLOTS_WARN ? A(u, C_WARN) : 0,
-             "agenda %u queued, %u pending   last uplink %.1f h before", q,
-             b.pending_queued_tcmd_count, b.duration_since_last_uplink_ms / 3600000.0);
-        putf(y + 6, 2, lw - 4, 0, "clock %+.1f s   GNSS %s   MPI %s   OBC %.1f C",
-             ((long long) b.unix_epoch_time_ms - s->basic_ms) / 1000.0,
-             beacon_enum_name(BEACON_ENUM_GNSS_RX_MODE, b.gnss_rx_mode_enum, n1, sizeof n1),
-             beacon_enum_name(BEACON_ENUM_MPI_TRANSCEIVER, b.mpi_transceiver_state_enum, n2, sizeof n2),
-             b.obc_temperature_cC / 100.0);
+        x = 2;
+        seg(y + 5, &x, lab, "agenda ");
+        seg(y + 5, &x, q > PLAN_AGENDA_SLOTS_WARN ? A(u, C_WARN) | BOLD : BOLD, "%u", q);
+        seg(y + 5, &x, dim, " queued, %u pending", b.pending_queued_tcmd_count);
+        seg(y + 5, &x, lab, "   last uplink ");
+        seg(y + 5, &x, 0, "%.1f h", b.duration_since_last_uplink_ms / 3600000.0);
+        seg(y + 5, &x, dim, " before");
+
+        x = 2;
+        seg(y + 6, &x, lab, "clock ");
+        seg(y + 6, &x, 0, "%+.1f s", ((long long) b.unix_epoch_time_ms - s->basic_ms) / 1000.0);
+        seg(y + 6, &x, lab, "   GNSS ");
+        seg(y + 6, &x, 0, "%s", beacon_enum_name(BEACON_ENUM_GNSS_RX_MODE, b.gnss_rx_mode_enum, n1, sizeof n1));
+        seg(y + 6, &x, lab, "   MPI ");
+        seg(y + 6, &x, 0, "%s",
+            beacon_enum_name(BEACON_ENUM_MPI_TRANSCEIVER, b.mpi_transceiver_state_enum, n2, sizeof n2));
+        seg(y + 6, &x, lab, "   OBC ");
+        seg(y + 6, &x, 0, "%.1f C", b.obc_temperature_cC / 100.0);
         if (s->have_ext) {
-            COMMS_beacon_extended_packet_t x;
-            memcpy(&x, s->ext, sizeof x);
+            COMMS_beacon_extended_packet_t xb;
+            memcpy(&xb, s->ext, sizeof xb);
             beacon_ext_adcs_state_t ad;
-            beacon_ext_adcs_state(x.adcs_current_state_1, &ad);
-            if (ad.reported)
-                putf(y + 7, 2, lw - 4, A(u, C_ACCENT), "ADCS %s est %s  r %.0f p %.0f y %.0f deg",
-                     beacon_enum_name(BEACON_ENUM_ADCS_CONTROL_MODE, ad.control_mode, n1, sizeof n1),
-                     beacon_enum_name(BEACON_ENUM_ADCS_ESTIMATION_MODE, ad.estimation_mode, n2, sizeof n2),
-                     x.adcs_estimated_roll_angle_cdeg / 100.0, x.adcs_estimated_pitch_angle_cdeg / 100.0,
-                     x.adcs_estimated_yaw_angle_cdeg / 100.0);
+            beacon_ext_adcs_state(xb.adcs_current_state_1, &ad);
+            x = 2;
+            if (ad.reported) {
+                seg(y + 7, &x, lab, "ADCS ");
+                seg(y + 7, &x, A(u, C_ADCS) | BOLD, "%s",
+                    beacon_enum_name(BEACON_ENUM_ADCS_CONTROL_MODE, ad.control_mode, n1, sizeof n1));
+                seg(y + 7, &x, lab, "  est ");
+                seg(y + 7, &x, A(u, C_ADCS), "%s",
+                    beacon_enum_name(BEACON_ENUM_ADCS_ESTIMATION_MODE, ad.estimation_mode, n2, sizeof n2));
+                seg(y + 7, &x, dim, "   r %.0f  p %.0f  y %.0f deg",
+                    xb.adcs_estimated_roll_angle_cdeg / 100.0, xb.adcs_estimated_pitch_angle_cdeg / 100.0,
+                    xb.adcs_estimated_yaw_angle_cdeg / 100.0);
+            } else {
+                seg(y + 7, &x, dim, "ADCS did not answer the extended beacon's query");
+            }
         }
     } else {
         put(y + 1, 2, lw - 4, A(u, C_WARN), "no beacon in the packet database");
@@ -445,33 +659,49 @@ static void draw_status(ui_t *u, int y0, int h)
     frame(u, ry, x0, rh, rw, "Last 24 hours");
     static const char *const TYPES[PT_N] = { "basic beacons", "extended beacons", "log messages",
                                              "tcmd responses", "bulk chunks", "other" };
-    putf(ry + 1, x0 + 2, rw - 4, A(u, C_DIM), "%-18s %8s %8s", "", "here", "SatNOGS");
+    putf(ry + 1, x0 + 2, rw - 4, dim, "%-18s %8s %8s", "", "here", "SatNOGS");
     int r = ry + 2;
-    for (int t = 0; t < PT_N; ++t)
-        putf(r++, x0 + 2, rw - 4, 0, "%-18s %8d %8d", TYPES[t], s->counts[t][0], s->counts[t][1]);
-    putf(r++, x0 + 2, rw - 4, A_BOLD, "%-18s %8d %8d", "passes", s->passes[0], s->passes[1]);
+    for (int t = 0; t < PT_N; ++t) {
+        x = x0 + 2;
+        seg(r, &x, lab, "%-18s", TYPES[t]);
+        seg(r, &x, s->counts[t][0] ? 0 : dim, " %8d", s->counts[t][0]);
+        seg(r, &x, s->counts[t][1] ? 0 : dim, " %8d", s->counts[t][1]);
+        r++;
+    }
+    x = x0 + 2;
+    seg(r, &x, lab | BOLD, "%-18s", "passes");
+    seg(r, &x, BOLD, " %8d %8d", s->passes[0], s->passes[1]);
+    r++;
     age_text(now, s->last_sent_ms, t1, sizeof t1);
-    putf(r++, x0 + 2, rw - 4, 0, "telecommands sent %d, last %s", s->sent_24h, t1);
+    x = x0 + 2;
+    seg(r, &x, lab, "telecommands sent ");
+    seg(r, &x, BOLD, "%d", s->sent_24h);
+    seg(r, &x, dim, ", last %s", t1);
+    r++;
     for (int i = 0; i < s->n_reboots && r < ry + rh - 2; ++i) {
         char n1[24];
         t_utc(s->reboots[i].boot_ms, t2, sizeof t2, "%m-%d %H:%MZ");
-        putf(r++, x0 + 2, rw - 4, A(u, C_WARN), "reboot %s (%s) after %.1f h", t2,
+        putf(r++, x0 + 2, rw - 4, A(u, C_WARN), "▲ reboot %s (%s) after %.1f h up", t2,
              beacon_enum_name(BEACON_ENUM_REBOOT_REASON, (uint8_t) s->reboots[i].reason, n1, sizeof n1),
              s->reboots[i].up_before_h);
     }
     r++;
-    putf(r++, x0 + 2, rw - 4, A(u, C_DIM), "%-22s %8s %8s %8s  %s", "", "min", "max", "last",
-         "hourly, oldest left");
+    putf(r++, x0 + 2, rw - 4, dim, "%-22s %8s %8s %8s  %s", "", "min", "max", "last",
+         "hourly means, oldest left");
     for (int i = 0; i < s->n_series && r < ry + rh - 1; ++i) {
-        const status_series_t *x = &s->series[i];
-        if (x->n == 0) {
-            putf(r++, x0 + 2, rw - 4, A(u, C_DIM), "%-22s %8s", x->label, "-");
+        const status_series_t *xs = &s->series[i];
+        x = x0 + 2;
+        seg(r, &x, lab, "%-22.22s", xs->label);
+        if (xs->n == 0) {
+            seg(r, &x, dim, " %8s", "-");
+            r++;
             continue;
         }
+        seg(r, &x, 0, " %8.2f %8.2f", xs->min, xs->max);
+        seg(r, &x, BOLD, " %8.2f", xs->last);
         char sp[128];
-        sparkline(x, sp, sizeof sp);
-        putf(r, x0 + 2, rw - 4, 0, "%-22.22s %8.2f %8.2f %8.2f", x->label, x->min, x->max, x->last);
-        put(r, x0 + 2 + 50, rw - 54, A(u, C_ACCENT), sp);
+        sparkline(xs, sp, sizeof sp);
+        put(r, x0 + 2 + 50, rw - 54, A(u, C_SPARK), sp);
         r++;
     }
 }
@@ -522,22 +752,27 @@ static void draw_timeline(ui_t *u, int y0, int h)
         if ((double) STEPS[i] / span * W >= 7.0) { step = STEPS[i]; break; }
     int ay = y0 + 1, x0 = 1 + lab;
     fill(ay, x0, W, 0);
+    // The tick columns, for faint gridlines down the lanes
+    char tick[1024] = {0};
     for (long long t = (t0 / step + 1) * step; t < t0 + span; t += step) {
         int c = (int)((double)(t - t0) / span * W);
+        if (c >= 0 && c < (int) sizeof tick) tick[c] = 1;
         char lbl[16];
         t_utc(t, lbl, sizeof lbl, step < 86400000LL && (t % 86400000LL) != 0 ? "%H:%M" : "%m-%d");
-        put(ay, x0 + c, W - c, A(u, C_DIM), "┊");
+        put(ay, x0 + c, W - c, A(u, C_AXIS), "┊");
         put(ay, x0 + c + 1, W - c - 1, A(u, C_DIM), lbl);
     }
     long long now = now_ms();
-    if (now >= t0 && now < t0 + span) put(ay, x0 + (int)((double)(now - t0) / span * W), 1, A(u, C_ERR) | A_BOLD, "◆");
-    put(ay, x0 + W / 2, 1, A(u, C_ACCENT) | A_BOLD, "▼");
+    if (now >= t0 && now < t0 + span) put(ay, x0 + (int)((double)(now - t0) / span * W), 1, A(u, C_NOW) | BOLD, "◆");
+    // The centre, pointed at from the frame above the axis
+    put(y0, x0 + W / 2, 1, A(u, C_ACCENT) | BOLD, "▼");
 
+    // Each lane's name in its own colour, so the names are the legend
     static const int LANE_COLOR[N_LANES] = { C_PASS, C_SUN, C_AURORA, C_CUSP, C_STEVE, C_MPI, C_GNSS,
                                              C_ADCS, C_CAM, C_BCN, C_DL };
     for (int l = 0; l < N_LANES && 2 + l < h - 1; ++l) {
         int y = y0 + 2 + l;
-        put(y, 1, lab, A(u, C_DIM), LANE_NAMES[l]);
+        put(y, 1, lab, A(u, l == L_SUN ? C_DIM : LANE_COLOR[l]), LANE_NAMES[l]);
         for (int c = 0; c < W; ++c) {
             long long a0 = t0 + (long long)((double) c / W * span);
             long long a1 = t0 + (long long)((double)(c + 1) / W * span);
@@ -547,7 +782,7 @@ static void draw_timeline(ui_t *u, int y0, int h)
                 for (int i = 0; i < o->n_passes; ++i)
                     if (overlaps(o->passes[i].aos_ms, o->passes[i].los_ms, a0, a1)) {
                         g = "█";
-                        if (mp_is_uplink(a, &o->passes[i])) at = A(u, C_UPLINK) | A_BOLD;
+                        if (mp_is_uplink(a, &o->passes[i])) at = A(u, C_UPLINK) | BOLD;
                     }
             } else if (l == L_SUN && o->ready) {
                 int st = 0;
@@ -556,7 +791,7 @@ static void draw_timeline(ui_t *u, int y0, int h)
                         && o->shadow[i].shadow > st)
                         st = o->shadow[i].shadow;
                 g = st == SHADOW_UMBRA ? "█" : st == SHADOW_PENUMBRA ? "▒" : "─";
-                at = st ? A(u, C_SHADOW) : A(u, C_SUN);
+                at = A(u, st == SHADOW_UMBRA ? C_UMBRA : st == SHADOW_PENUMBRA ? C_PENUMBRA : C_SUN);
             } else if (l >= L_AURORA && l <= L_STEVE && o->ready) {
                 int region = l == L_AURORA ? MAG_REGION_AURORA : l == L_CUSP ? MAG_REGION_CUSP : MAG_REGION_STEVE;
                 int n = 0, s = 0;
@@ -579,8 +814,12 @@ static void draw_timeline(ui_t *u, int y0, int h)
                             || strcmp(sp->label, "xbcn") == 0;
                     const char *gg = point ? "▼" : weak ? "░" : "█";
                     if (strcmp(g, " ") == 0 || strcmp(g, "░") == 0) g = gg;
-                    if (sp->act == u->sel && u->tab == TAB_PLAN) at = A(u, C_HILITE) | A_BOLD;
+                    if (sp->act == u->sel && u->tab == TAB_PLAN) at = A(u, C_HILITE) | BOLD;
                 }
+            }
+            if (g[0] == ' ' && u->rich && c < (int) sizeof tick && tick[c]) {
+                g = "┊";
+                at = A(u, C_GRID);
             }
             put(y, x0 + c, 1, at, g);
         }
@@ -589,10 +828,22 @@ static void draw_timeline(ui_t *u, int y0, int h)
 
 // ---- plan tab -----------------------------------------------------------------------
 
+// The colour an activity shares with its lane on the timeline.
+static int kind_color(const plan_kind_t *k)
+{
+    static const struct { const char *name; int pair; } MAP[] = {
+        { "mpi_run", C_MPI }, { "gnss", C_GNSS }, { "adcs", C_ADCS }, { "camera", C_CAM },
+        { "beacon", C_BCN }, { "downlink", C_DL }, { "preamble", C_ACCENT },
+    };
+    for (size_t i = 0; i < sizeof MAP / sizeof MAP[0]; ++i)
+        if (strcmp(k->name, MAP[i].name) == 0) return MAP[i].pair;
+    return 0;
+}
+
 static void draw_activities(ui_t *u, int y0, int x0, int h, int w)
 {
     mp_app_t *a = u->a;
-    frame(u, y0, x0, h, w, "Activities");
+    frame_in(u, y0, x0, h, w, "Activities", u->editing ? C_FRAME : C_FOCUS);
     int rows = h - 2;
     if (u->sel < u->act_top) u->act_top = u->sel;
     if (u->sel >= u->act_top + rows) u->act_top = u->sel - rows + 1;
@@ -602,16 +853,26 @@ static void draw_activities(ui_t *u, int y0, int x0, int h, int w)
         if (i >= a->plan.n_act) break;
         const plan_activity_t *x = &a->plan.act[i];
         int sel = i == u->sel;
-        int at = sel ? A(u, C_SEL) | A_BOLD : 0;
-        fill(y, x0 + 1, w - 2, at);
+        int base = sel ? A(u, C_SEL) : 0;
+        fill(y, x0 + 1, w - 2, base);
+        int worst = act_worst(a, i);
+        if (worst >= 0) put(y, x0 + 1, 1, sev_attr(u, worst), sev_mark(worst));
+        int kc = kind_color(x->kind);
+        put(y, x0 + 2, 1, kc ? A(u, kc) : A(u, C_DIM), "▌");
         char when[16] = "";
         long long t = act_first_time(a, i);
         if (t) t_utc(t, when, sizeof when, "%H:%M:%S");
         char sum[96];
         act_summary(x, sum, sizeof sum);
-        int worst = act_worst(a, i);
-        put(y, x0 + 1, 2, worst >= 0 ? sev_attr(u, worst) : 0, sev_mark(worst));
-        putf(y, x0 + 3, w - 4, at, "%2d %-14.14s %8s %s", i + 1, x->kind->title, when, sum);
+        int right = x0 + w - 1;
+        char line[256];
+        snprintf(line, sizeof line, "%2d ", i + 1);
+        put(y, x0 + 4, right - (x0 + 4), sel ? base | BOLD : A(u, C_DIM), line);
+        snprintf(line, sizeof line, "%-14.14s ", x->kind->title);
+        put(y, x0 + 7, right - (x0 + 7), sel ? base | BOLD : (kc ? A(u, kc) : 0) | BOLD, line);
+        snprintf(line, sizeof line, "%8s ", when);
+        put(y, x0 + 22, right - (x0 + 22), sel ? base : A(u, C_LABEL), line);
+        put(y, x0 + 31, right - (x0 + 31), sel ? base : 0, sum);
     }
     if (a->plan.n_act == 0)
         put(y0 + 1, x0 + 2, w - 4, A(u, C_DIM), "no activities: a adds one");
@@ -645,8 +906,8 @@ static void draw_detail(ui_t *u, int y0, int x0, int h, int w)
     }
     const plan_activity_t *x = &a->plan.act[u->sel];
     char title[96];
-    snprintf(title, sizeof title, "%d %s%s", u->sel + 1, x->kind->title, u->editing ? " (editing)" : "");
-    frame(u, y0, x0, h, w, title);
+    snprintf(title, sizeof title, "%d %s%s", u->sel + 1, x->kind->title, u->editing ? " · editing" : "");
+    frame_in(u, y0, x0, h, w, title, u->editing ? C_FOCUS : C_FRAME);
     int y = y0 + 1, iw = w - 4;
     wrap(y, x0 + 2, iw, 2, A(u, C_DIM), x->kind->help);
     y += 2;
@@ -659,14 +920,17 @@ static void draw_detail(ui_t *u, int y0, int x0, int h, int w)
     for (int f = top; f < nf && y < y0 + 1 + 2 + room; ++f) {
         const plan_field_t *fd = &x->kind->fields[f];
         int sel = u->editing && f == u->field;
-        int at = sel ? A(u, C_SEL) | A_BOLD : 0;
-        fill(y, x0 + 1, w - 2, at);
-        putf(y, x0 + 2, lw, sel ? at : A(u, C_ACCENT), "%s", fd->label);
+        int base = sel ? A(u, C_SEL) : 0;
+        fill(y, x0 + 1, w - 2, base);
+        put(y, x0 + 2, lw - 1, sel ? base | BOLD : A(u, C_LABEL), fd->label);
         char v[PLAN_VAL_MAX];
         snprintf(v, sizeof v, "%s", x->val[f]);
         for (char *c = v; *c; ++c)
             if (*c == '\n') *c = '/';
-        put(y, x0 + 2 + lw, iw - lw, at, v[0] ? v : "·");
+        // A value changed from the kind's default stands out
+        int changed = strcmp(x->val[f], fd->def ? fd->def : "") != 0;
+        int vat = sel ? base | BOLD : !v[0] ? A(u, C_DIM) : changed ? A(u, C_SET) | BOLD : 0;
+        put(y, x0 + 2 + lw, iw - lw, vat, v[0] ? v : "·");
         y++;
     }
     if (u->editing && u->field < nf) {
@@ -679,14 +943,18 @@ static void draw_detail(ui_t *u, int y0, int x0, int h, int w)
     int nrow = 0;
     for (int i = 0; i < a->rows.n; ++i)
         if (a->rows.v[i].act == u->sel) nrow++;
-    putf(y++, x0 + 2, iw, A(u, C_DIM), "%d row(s):", nrow);
+    putf(y++, x0 + 2, iw, A(u, C_DIM), "%d row%s", nrow, nrow == 1 ? "" : "s");
     for (int i = 0; i < a->rows.n && y < y0 + h - 4; ++i) {
         const plan_row_t *r = &a->rows.v[i];
         if (r->act != u->sel) continue;
         char t[16] = "on arrival";
         if (r->exec_ms) t_utc(r->exec_ms, t, sizeof t, "%H:%M:%SZ");
         const char *c = strncmp(r->cmd, "CTS1+", 5) == 0 ? r->cmd + 5 : r->cmd;
-        putf(y++, x0 + 2, iw, 0, "%-10s %s%s", t, c, r->mode == ROW_INTERVAL ? "  (repeating)" : "");
+        int xx = x0 + 2;
+        seg(y, &xx, A(u, C_LABEL), "%-10s ", t);
+        seg(y, &xx, 0, "%.*s", iw - 11, c);
+        if (r->mode == ROW_INTERVAL) seg(y, &xx, A(u, C_DIM), "  every %d s", r->interval_s);
+        y++;
     }
     for (int i = 0; i < a->findings.n && y < y0 + h - 1; ++i) {
         const plan_finding_t *fd = &a->findings.v[i];
@@ -722,14 +990,14 @@ static void draw_agenda(ui_t *u, int y0, int h)
     char name[64] = "(no uplink pass)";
     if (a->plan.aos_ms) plan_agenda_filename(a->plan.aos_ms, name, sizeof name);
     char title[160];
-    snprintf(title, sizeof title, "%s   %d lines, %d timed", name, a->entries.n,
+    snprintf(title, sizeof title, "%s · %d lines, %d timed", name, a->entries.n,
              plan_queue_entries(&a->entries));
     frame(u, y0, 0, h, COLS, title);
     int rows = h - 2;
     if (u->agenda_top > a->entries.n - rows) u->agenda_top = a->entries.n - rows;
     if (u->agenda_top < 0) u->agenda_top = 0;
     if (a->build_err[0]) {
-        put(y0 + 1, 2, COLS - 4, A(u, C_ERR), a->build_err);
+        putf(y0 + 1, 2, COLS - 4, A(u, C_ERR), "✖ %s", a->build_err);
         return;
     }
     for (int r = 0; r < rows; ++r) {
@@ -742,8 +1010,17 @@ static void draw_agenda(ui_t *u, int y0, int h)
             t_local(e->tsexec_ms, l, sizeof l, "%H:%ML");
         }
         int w = row_worst(a, e->row);
-        int at = w >= SEV_WARN ? sev_attr(u, w) : e->random_copy ? A(u, C_DIM) : 0;
-        putf(y0 + 1 + r, 2, COLS - 4, at, "%4d %-9s %-6s %s", i + 1, t, l, e->line);
+        int y = y0 + 1 + r, x = 2;
+        seg(y, &x, w >= SEV_WARN ? sev_attr(u, w) : A(u, C_DIM), "%s%4d ",
+            w >= SEV_WARN ? sev_mark(w) : " ", i + 1);
+        seg(y, &x, A(u, C_LABEL), "%-9s ", t);
+        seg(y, &x, A(u, C_DIM), "%-6s ", l);
+        // The command bright, its tags quieter; a Random copy all quiet
+        const char *tags = strstr(e->line, "@tssent=");
+        size_t cl = tags ? (size_t)(tags - e->line) : strlen(e->line);
+        int cat = w >= SEV_WARN ? sev_attr(u, w) : e->random_copy ? A(u, C_DIM) : 0;
+        seg(y, &x, cat, "%.*s", (int) cl, e->line);
+        if (tags) seg(y, &x, A(u, C_DIM), "%s", tags);
     }
 }
 
@@ -753,7 +1030,7 @@ static void draw_findings(ui_t *u, int y0, int h)
     int count[4];
     plan_findings_count(&a->findings, count);
     char title[128];
-    snprintf(title, sizeof title, "%d danger  %d error  %d warning  %d note", count[SEV_DANGER],
+    snprintf(title, sizeof title, "%d danger · %d error · %d warning · %d note", count[SEV_DANGER],
              count[SEV_ERROR], count[SEV_WARN], count[SEV_INFO]);
     frame(u, y0, 0, h, COLS, title);
     int rows = h - 2;
@@ -761,22 +1038,26 @@ static void draw_findings(ui_t *u, int y0, int h)
     if (u->find_sel < 0) u->find_sel = 0;
     if (u->find_sel < u->find_top) u->find_top = u->find_sel;
     if (u->find_sel >= u->find_top + rows) u->find_top = u->find_sel - rows + 1;
-    if (a->findings.n == 0) put(y0 + 1, 2, COLS - 4, A(u, C_OK), "Nothing found.");
+    if (a->findings.n == 0) put(y0 + 1, 2, COLS - 4, A(u, C_OK) | BOLD, "✔ Nothing found.");
     for (int r = 0; r < rows; ++r) {
         int i = u->find_top + r;
         if (i >= a->findings.n) break;
         const plan_finding_t *f = &a->findings.v[i];
         int sel = i == u->find_sel;
-        int y = y0 + 1 + r;
-        if (sel) fill(y, 1, COLS - 2, A(u, C_SEL));
+        int y = y0 + 1 + r, x = 2;
+        int base = sel ? A(u, C_SEL) : 0;
+        if (sel) fill(y, 1, COLS - 2, base);
         char t[16] = "";
         if (f->t_ms > 0) t_utc(f->t_ms, t, sizeof t, "%H:%M:%SZ");
         char where[32] = "agenda";
         if (f->act >= 0 && f->act < a->plan.n_act)
             snprintf(where, sizeof where, "%d %s", f->act + 1, a->plan.act[f->act].kind->name);
-        put(y, 2, 2, sev_attr(u, f->sev), sev_mark(f->sev));
-        putf(y, 4, COLS - 6, sel ? (int)(A(u, C_SEL) | A_BOLD) : sev_attr(u, f->sev), "%-7s %-18s %-14s %-9s %s",
-             plan_sev_label(f->sev), f->code, where, t, f->msg);
+        seg(y, &x, sel ? base | BOLD : sev_attr(u, f->sev), "%s %-7s ", sev_mark(f->sev),
+            plan_sev_label(f->sev));
+        seg(y, &x, sel ? base : A(u, C_DIM), "%-18s ", f->code);
+        seg(y, &x, sel ? base : A(u, C_LABEL), "%-14s ", where);
+        seg(y, &x, sel ? base : A(u, C_DIM), "%-9s ", t);
+        seg(y, &x, sel ? base | BOLD : 0, "%s", f->msg);
     }
 }
 
@@ -794,13 +1075,12 @@ static int pick(ui_t *u, const char *title, char **items, int n, int sel)
         draw_all(u);
         int w = COLS - 8, h = n + 2 < LINES - 4 ? n + 2 : LINES - 4;
         int x0 = 4, y0 = (LINES - h) / 2;
-        for (int r = 0; r < h; ++r) fill(y0 + r, x0, w, 0);
-        frame(u, y0, x0, h, w, title);
+        panel(u, y0, x0, h, w, title);
         int rows = h - 2;
         if (sel < top) top = sel;
         if (sel >= top + rows) top = sel - rows + 1;
         for (int r = 0; r < rows && top + r < n; ++r) {
-            int at = top + r == sel ? A(u, C_SEL) | A_BOLD : 0;
+            int at = top + r == sel ? A(u, C_SEL) | BOLD : A(u, C_MODAL);
             fill(y0 + 1 + r, x0 + 1, w - 2, at);
             put(y0 + 1 + r, x0 + 2, w - 4, at, items[top + r]);
         }
@@ -828,18 +1108,20 @@ static int prompt(ui_t *u, const char *title, char *buf, size_t cap, check_fn ch
     for (;;) {
         draw_all(u);
         int w = COLS - 4, x0 = 2, h = check ? 5 : 4, y0 = LINES / 2 - 2;
-        for (int r = 0; r < h; ++r) fill(y0 + r, x0, w, 0);
-        frame(u, y0, x0, h, w, title);
+        panel(u, y0, x0, h, w, title);
         int fw = w - 4;
         int off = cur > fw - 1 ? cur - fw + 1 : 0;
-        put(y0 + 1, x0 + 2, fw, A_BOLD, buf + off);
+        put(y0 + 1, x0 + 2, fw, A(u, C_MODAL) | BOLD, buf + off);
         if (check) {
             char msg[512] = "";
             int sev = -1;
             check(buf, msg, sizeof msg, &sev);
-            put(y0 + 2, x0 + 2, fw, sev >= 0 ? sev_attr(u, sev) : A(u, C_OK), msg[0] ? msg : "ok");
+            int mat = sev >= SEV_ERROR ? A(u, C_MODAL_ERR) | BOLD : sev == SEV_WARN ? A(u, C_MODAL_WARN)
+                    : A(u, C_MODAL_OK);
+            putf(y0 + 2, x0 + 2, fw, mat, "%s %s", sev >= SEV_ERROR ? "✖" : sev == SEV_WARN ? "▲" : "✔",
+                 msg[0] ? msg : "ok");
         }
-        put(y0 + h - 2, x0 + 2, fw, A(u, C_DIM), "Enter accept   Esc cancel   ^U clear   ^W word");
+        put(y0 + h - 2, x0 + 2, fw, A(u, C_MODAL_DIM), "Enter accept   Esc cancel   ^U clear   ^W word");
         move(y0 + 1, x0 + 2 + (cur - off));
         refresh();
         int ch = getch();
@@ -867,9 +1149,8 @@ static int confirm(ui_t *u, const char *question)
     int w = (int) strlen(question) + 12;
     if (w > COLS - 4) w = COLS - 4;
     int x0 = (COLS - w) / 2, y0 = LINES / 2 - 1;
-    for (int r = 0; r < 3; ++r) fill(y0 + r, x0, w, 0);
-    frame(u, y0, x0, 3, w, "");
-    putf(y0 + 1, x0 + 2, w - 4, A_BOLD, "%s  (y/n)", question);
+    panel(u, y0, x0, 3, w, "");
+    putf(y0 + 1, x0 + 2, w - 4, A(u, C_MODAL) | BOLD, "%s  (y/n)", question);
     refresh();
     for (;;) {
         int ch = getch();
@@ -898,9 +1179,10 @@ static void help_screen(ui_t *u)
         "       u choose the uplink pass    c pick a telecommand (adds a Telecommand activity)",
         "       h/l pan the timeline        +/- zoom          n centre on now   g on the uplink",
         "",
-        "Timeline lanes: pass (yellow: the uplink), sun (─ sunlit, ▒ penumbra, █ umbra),",
-        "       aurora / cusp / STEVE (▀ north, ▄ south), then what the agenda has each",
-        "       subsystem doing: █ recording or a mode, ░ power, ring, logging, ▼ an event.",
+        "Timeline lanes, each name in its colour: pass (orange: the uplink), sun (─ sunlit,",
+        "       ▒ penumbra, █ umbra), aurora / cusp / STEVE (▀ north, ▄ south), then what",
+        "       the agenda has each subsystem doing: █ recording or a mode, ░ power, ring,",
+        "       logging, ▼ an event. The selected activity's marks are white.",
         "",
         "Times in fields: 2026-11-28T06:51:23Z, 0 (run on arrival), aos+90s, los+2m, los-30s.",
         "Durations: 30s, 2m, 1h30m.  {DATE} and {TIME} in file names are the UTC start.",
@@ -914,9 +1196,8 @@ static void help_screen(ui_t *u)
     draw_all(u);
     int h = n + 2 < LINES - 2 ? n + 2 : LINES - 2, w = COLS - 4;
     int y0 = (LINES - h) / 2;
-    for (int r = 0; r < h; ++r) fill(y0 + r, 2, w, 0);
-    frame(u, y0, 2, h, w, "mission_planner keys");
-    for (int i = 0; i < n && i < h - 2; ++i) put(y0 + 1 + i, 4, w - 4, 0, LINES_[i]);
+    panel(u, y0, 2, h, w, "mission_planner keys");
+    for (int i = 0; i < n && i < h - 2; ++i) put(y0 + 1 + i, 4, w - 4, A(u, C_MODAL), LINES_[i]);
     refresh();
     timeout(-1);
     getch();
@@ -968,11 +1249,11 @@ static void edit_field(ui_t *u)
             if (plan_field_check(&a->plan, f, val, err, sizeof err) == 0
                 && plan_set(x, f->key, val, err, sizeof err) == 0)
                 break;
-            say(u, A(u, C_ERR), "%s", err);
+            say(u, C_ERR, "%s", err);
         }
     }
     if (err[0]) {
-        say(u, A(u, C_ERR), "%s", err);
+        say(u, C_ERR, "%s", err);
         return;
     }
     a->dirty = 1;
@@ -1023,27 +1304,34 @@ static void pick_command(ui_t *u)
         if (sel >= n) sel = n ? n - 1 : 0;
         draw_all(u);
         int w = COLS - 4, h = LINES - 4, x0 = 2, y0 = 2;
-        for (int r = 0; r < h; ++r) fill(y0 + r, x0, w, 0);
         char title[96];
         snprintf(title, sizeof title, "Telecommands (%s, %d of %zu)", TCMD_SPEC_FW_TAG, n, TCMD_SPEC_COUNT);
-        frame(u, y0, x0, h, w, title);
-        putf(y0 + 1, x0 + 2, w - 4, A_BOLD, "filter: %s", filter);
+        panel(u, y0, x0, h, w, title);
+        int fx = x0 + 2;
+        seg(y0 + 1, &fx, A(u, C_MODAL_DIM), "filter ");
+        seg(y0 + 1, &fx, A(u, C_MODAL) | BOLD, "%s", filter);
         int rows = h - 4;
         if (sel < top) top = sel;
         if (sel >= top + rows) top = sel - rows + 1;
         for (int r = 0; r < rows && top + r < n; ++r) {
             const tcmd_spec_t *sp = &TCMD_SPEC[match[top + r]];
-            int at = top + r == sel ? A(u, C_SEL) | A_BOLD : 0;
-            int risk = sp->readiness == TCMD_READY_OPERATION ? 0 : sp->readiness >= TCMD_READY_GROUND_ONLY
-                       ? A(u, C_ERR) : A(u, C_WARN);
-            fill(y0 + 2 + r, x0 + 1, w - 2, at);
-            putf(y0 + 2 + r, x0 + 2, w - 4, at ? at : risk, "%-48s %d arg%s %-8s %s", sp->name,
-                 sp->num_args, sp->num_args == 1 ? " " : "s", sp->arg_types,
-                 tcmd_readiness_label(sp->readiness));
+            int on = top + r == sel;
+            int base = on ? A(u, C_SEL) : A(u, C_MODAL);
+            // Routine commands plain; expert and testing ones amber; ground-only
+            // and high-risk ones red
+            int risk = sp->readiness == TCMD_READY_OPERATION ? A(u, C_MODAL)
+                     : sp->readiness >= TCMD_READY_GROUND_ONLY ? A(u, C_MODAL_ERR) : A(u, C_MODAL_WARN);
+            fill(y0 + 2 + r, x0 + 1, w - 2, base);
+            int cx = x0 + 2;
+            seg(y0 + 2 + r, &cx, on ? base | BOLD : A(u, C_MODAL) | BOLD, "%-48s ", sp->name);
+            seg(y0 + 2 + r, &cx, on ? base : A(u, C_MODAL_DIM), "%d arg%s %-8s ", sp->num_args,
+                sp->num_args == 1 ? " " : "s", sp->arg_types);
+            seg(y0 + 2 + r, &cx, on ? base : risk, "%s", tcmd_readiness_label(sp->readiness));
         }
-        put(y0 + h - 1, x0 + 2, w - 4, A(u, C_DIM),
-            " type to filter  ↑/↓ choose  Enter use  Esc cancel  (u int, i signed, d decimal, h hex, b base64, s text) ");
-        move(y0 + 1, x0 + 10 + cur);
+        put(y0 + h - 2, x0 + 2, w - 4, A(u, C_MODAL_DIM),
+            "type to filter   ↑/↓ choose   Enter use   Esc cancel   "
+            "u int  i signed  d decimal  h hex  b base64  s text");
+        move(y0 + 1, x0 + 9 + cur);
         refresh();
         int ch = getch();
         if (ch == ERR) continue;
@@ -1096,7 +1384,7 @@ static void choose_uplink(ui_t *u)
 {
     mp_app_t *a = u->a;
     if (!a->orbit.ready) {
-        say(u, A(u, C_WARN), "the passes are not worked out yet");
+        say(u, C_WARN, "the passes are not worked out yet");
         return;
     }
     long long now = now_ms();
@@ -1121,29 +1409,29 @@ static void choose_uplink(ui_t *u)
     if (k < 0) return;
     mp_set_uplink(a, &a->orbit.passes[idx[k]]);
     recompute(u);
-    say(u, A(u, C_OK), "uplink pass set; times written aos+/los+ moved with it");
+    say(u, C_OK, "uplink pass set; times written aos+/los+ moved with it");
 }
 
 static void snap(ui_t *u)
 {
     mp_app_t *a = u->a;
     if (u->sel >= a->plan.n_act || strcmp(a->plan.act[u->sel].kind->name, "mpi_run") != 0) {
-        say(u, A(u, C_WARN), "select an MPI run to snap");
+        say(u, C_WARN, "select an MPI run to snap");
         return;
     }
     if (!a->orbit.ready) {
-        say(u, A(u, C_WARN), "the orbit is not worked out yet");
+        say(u, C_WARN, "the orbit is not worked out yet");
         return;
     }
     plan_activity_t *x = &a->plan.act[u->sel];
     if (strcmp(plan_get(x, "target"), "time") == 0) {
-        say(u, A(u, C_WARN), "set its target (aurora, cusp, steve or umbra) first");
+        say(u, C_WARN, "set its target (aurora, cusp, steve or umbra) first");
         return;
     }
     mp_candidate_t c[64];
     int n = mp_candidates(a, x, c, 64);
     if (n == 0) {
-        say(u, A(u, C_WARN), "no %s crossing fits after the uplink in the next %d hours",
+        say(u, C_WARN, "no %s crossing fits after the uplink in the next %d hours",
             plan_get(x, "target"), MP_ORBIT_HOURS);
         return;
     }
@@ -1168,14 +1456,14 @@ static void snap(ui_t *u)
     if (k < 0) return;
     char err[256];
     if (mp_snap(a, u->sel, &c[k], err, sizeof err) != 0) {
-        say(u, A(u, C_ERR), "%s", err);
+        say(u, C_ERR, "%s", err);
         return;
     }
     char nb[16];
     snprintf(nb, sizeof nb, "%d", k + 1);
     plan_set(x, "nth", nb, err, sizeof err);
     recompute(u);
-    say(u, A(u, C_OK), "snapped to %s", plan_get(x, "snapped"));
+    say(u, C_OK, "snapped to %s", plan_get(x, "snapped"));
 }
 
 static int save(ui_t *u)
@@ -1203,12 +1491,12 @@ static int save(ui_t *u)
     }
     char err[512];
     if (plan_save(&a->plan, path, err, sizeof err) != 0) {
-        say(u, A(u, C_ERR), "%s", err);
+        say(u, C_ERR, "%s", err);
         return -1;
     }
     snprintf(a->plan_path, sizeof a->plan_path, "%s", path);
     a->dirty = 0;
-    say(u, A(u, C_OK), "saved %s", path);
+    say(u, C_OK, "saved %s", path);
     return 0;
 }
 
@@ -1219,7 +1507,7 @@ static void export_agenda(ui_t *u)
     int count[4];
     plan_findings_count(&a->findings, count);
     if (count[SEV_ERROR]) {
-        say(u, A(u, C_ERR), "not exported: %d error(s) (tab 4). From the command line, "
+        say(u, C_ERR, "not exported: %d error(s) (tab 4). From the command line, "
             "--ignore-at-your-peril-all-tc-errors writes it anyway", count[SEV_ERROR]);
         return;
     }
@@ -1227,7 +1515,7 @@ static void export_agenda(ui_t *u)
         char word[32] = "";
         if (!prompt(u, "A brick-risk command: type DANGER to export it anyway", word, sizeof word, NULL)
             || strcmp(word, "DANGER") != 0) {
-            say(u, A(u, C_WARN), "not exported");
+            say(u, C_WARN, "not exported");
             return;
         }
     }
@@ -1236,11 +1524,11 @@ static void export_agenda(ui_t *u)
     if (mp_export(a, dir, 0, path, sizeof path, err, sizeof err) != 0) {
         if (strstr(err, "exists") && confirm(u, "That agenda exists. Overwrite it?")) {
             if (mp_export(a, dir, 1, path, sizeof path, err, sizeof err) != 0) {
-                say(u, A(u, C_ERR), "%s", err);
+                say(u, C_ERR, "%s", err);
                 return;
             }
         } else {
-            say(u, A(u, C_ERR), "%s", err);
+            say(u, C_ERR, "%s", err);
             return;
         }
     }
@@ -1248,7 +1536,7 @@ static void export_agenda(ui_t *u)
     FILE *devnull = fopen("/dev/null", "w");
     int errors = tcmd_lint_file(path, devnull, &warns, &dangers);
     if (devnull) fclose(devnull);
-    say(u, errors || dangers ? A(u, C_ERR) : A(u, C_OK),
+    say(u, errors || dangers ? C_ERR : C_OK,
         "wrote %s (+ .csv); simple_sat_ops' startup lint: %d error(s), %d danger(s), %d warning(s)",
         path, errors, dangers, warns);
 }
@@ -1261,7 +1549,7 @@ static void import_file(ui_t *u)
     if (!prompt(u, "Import an agenda (.txt) or team sheet (.csv)", path, sizeof path, NULL)) return;
     char *text = plan_slurp(path, NULL);
     if (!text) {
-        say(u, A(u, C_ERR), "cannot read %s: %s", path, strerror(errno));
+        say(u, C_ERR, "cannot read %s: %s", path, strerror(errno));
         return;
     }
     char err[512] = "";
@@ -1273,19 +1561,19 @@ static void import_file(ui_t *u)
         long long anchor = 0;
         if (plan_agenda_anchor(text, &anchor) != 0) {
             free(text);
-            say(u, A(u, C_ERR), "%s has no timed telecommands", path);
+            say(u, C_ERR, "%s has no timed telecommands", path);
             return;
         }
         n = plan_import_table(&a->plan, text, anchor, err, sizeof err);
     }
     free(text);
     if (n < 0) {
-        say(u, A(u, C_ERR), "%s", err);
+        say(u, C_ERR, "%s", err);
         return;
     }
     a->dirty = 1;
     recompute(u);
-    say(u, A(u, C_OK), "%d rows imported as Telecommand activities", n);
+    say(u, C_OK, "%d rows imported as Telecommand activities", n);
 }
 
 static void centre_on(ui_t *u, long long t)
@@ -1317,31 +1605,12 @@ static void colors(ui_t *u)
     start_color();
     use_default_colors();
     u->color = 1;
-    int dim = COLORS >= 256 ? 244 : COLOR_WHITE;
-    int selbg = COLORS >= 256 ? 238 : COLOR_BLUE;
-    init_pair(C_BAR, COLOR_WHITE, COLOR_BLUE);
-    init_pair(C_TAB, COLOR_BLACK, COLOR_CYAN);
-    init_pair(C_OK, COLOR_GREEN, -1);
-    init_pair(C_WARN, COLOR_YELLOW, -1);
-    init_pair(C_ERR, COLOR_RED, -1);
-    init_pair(C_DIM, dim, -1);
-    init_pair(C_ACCENT, COLOR_CYAN, -1);
-    init_pair(C_SEL, COLOR_WHITE, selbg);
-    init_pair(C_PASS, COLOR_GREEN, -1);
-    init_pair(C_UPLINK, COLOR_YELLOW, -1);
-    init_pair(C_SUN, COLOR_YELLOW, -1);
-    init_pair(C_SHADOW, COLOR_BLUE, -1);
-    init_pair(C_AURORA, COLOR_GREEN, -1);
-    init_pair(C_CUSP, COLOR_CYAN, -1);
-    init_pair(C_STEVE, COLOR_MAGENTA, -1);
-    init_pair(C_MPI, COLOR_MAGENTA, -1);
-    init_pair(C_GNSS, COLOR_GREEN, -1);
-    init_pair(C_ADCS, COLOR_CYAN, -1);
-    init_pair(C_CAM, COLOR_YELLOW, -1);
-    init_pair(C_BCN, COLOR_BLUE, -1);
-    init_pair(C_DL, COLOR_WHITE, -1);
-    init_pair(C_HILITE, COLOR_BLACK, COLOR_YELLOW);
-    init_pair(C_DANGER, COLOR_WHITE, COLOR_RED);
+    int rich = COLORS >= 256;
+    u->rich = rich;
+    for (size_t i = 0; i < sizeof PALETTE / sizeof PALETTE[0]; ++i) {
+        const palette_t *p = &PALETTE[i];
+        init_pair(p->pair, rich ? p->fg : p->fg8, rich ? p->bg : p->bg8);
+    }
 }
 
 static void start_orbit(ui_t *u)
@@ -1509,11 +1778,11 @@ int mp_tui_run(mp_app_t *a, int offline)
                     if (p) {
                         mp_set_uplink(a, p);
                         centre_on(&u, p->aos_ms + u.view_span / 2 - 3600000LL);
-                        say(&u, A(&u, C_OK), "uplink pass: the next one above 10 deg (u to choose another)");
+                        say(&u, C_OK, "uplink pass: the next one above 10 deg (u to choose another)");
                     }
                 }
             } else {
-                say(&u, A(&u, C_ERR), "orbit: %s", a->orbit.err);
+                say(&u, C_ERR, "orbit: %s", a->orbit.err);
             }
             recompute(&u);
         }
@@ -1552,7 +1821,7 @@ int mp_tui_run(mp_app_t *a, int offline)
                 mp_status_reload(a);
                 if (!u.offline) mp_satnogs_refresh(a, 1, 6);
                 recompute(&u);
-                say(&u, A(&u, C_OK), "re-read the packet database%s", u.offline ? "" : "; listing SatNOGS");
+                say(&u, C_OK, "re-read the packet database%s", u.offline ? "" : "; listing SatNOGS");
                 continue;
             }
             if (ch == 'q') {

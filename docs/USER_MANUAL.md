@@ -1805,12 +1805,17 @@ Four tabs, `1` to `4`:
   the housekeeping that matters for planning with an hourly sparkline.
 - **Plan.** A timeline over the list of activities and the selected
   one's fields and the rows it makes. The timeline's lanes: `pass`
-  (yellow is the uplink pass), `sun` (`─` sunlit, `▒` penumbra, `█`
+  (orange is the uplink pass), `sun` (`─` sunlit, `▒` penumbra, `█`
   umbra), `aurora`, `cusp` and `STEVE` (`▀` a crossing in the north,
   `▄` in the south), then what the agenda has each subsystem doing --
   `█` recording or a mode, `░` power, the GNSS ring, logging or the
   beacon blob, `▼` a one-off event such as a picture or a downlink
-  request. The selected activity's marks are highlighted.
+  request. Each lane has a colour of its own and its name is drawn in
+  it, so the names are the legend; an activity in the list carries its
+  lane's colour too, and the selected activity's marks turn white.
+  Values changed from an activity's defaults are shown bright. The
+  colours are made for a dark terminal with 256 colours; with only
+  eight the scheme falls back to the nearest ones.
 - **Agenda.** The lines that will be written, with their UTC and local
   times; a line is coloured by the worst finding against it, and Random
   copies are dimmed.
