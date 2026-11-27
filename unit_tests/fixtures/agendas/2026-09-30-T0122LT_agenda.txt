@@ -1,0 +1,165 @@
+# +----------+--------------+--------------------+------------------+----------+-------------------------------------------------------------------------------------------------------------------------------------------------------------------+------------+--------+--------+------------+
+# | Mode     | tssent (UTC) | tsexec Start (UTC) | tsexec End (UTC) | Interval | Telecommand                                                                                                                                                       | resp_fname | Repeat | Random | TCMD Notes |
+# | ---      | ---          | ---                | ---              | ---      | ---                                                                                                                                                               | ---        | ---    | ---    | ---        |
+# | str      | str          | str                | str              | str      | str                                                                                                                                                               | str        | str    | str    | str        |
+# +============================================================================================================================================================================================================================================================================================+
+# | Single   | past         | 0                  |                  |          | config_set_int_var(TCMD_require_unique_tssent,1)                                                                                                                  |            | 1      | 5      |            |
+# | Single   | 07:40:00     | 07:40:00           |                  |          | fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,1352,0adc322bbcd9199a43f6a3039a4218dcdff898347b44b6e7322b0cd8dff890347b44b0e7dff88c347b44ace7dff888347b441493) |            | 1      | 5      |            |
+# | Single   | 07:40:10     | 07:40:10           |                  |          | fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,1404,a9e7dff884347b4414930124a3e7dff87c3400247b44f2e7dff8743401967b440093dff870340f227b4404214ff4805000f078fe) |            | 1      | 5      |            |
+# | Single   | 07:40:20     | 07:40:20           |                  |          | fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3016,00f06afb0025002340f2ee221a990978022940f09680a84a5af802104ff4a47202fb03118ca800f0f7fa00f05dfbcde9ca0100f0) |            | 1      | 5      |            |
+# | Single   | 07:40:30     | 07:40:30           |                  |          | fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3068,59fb1d9a40f24c439a42b8bf1a46101841ebe271cde9cc018ca800f0fbfa002800f08780a4247ae032b202ebc202169800231201) |            | 1      | 5      |            |
+# | Single   | 07:40:40     | 07:40:40           |                  |          | fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3120,50a900f0f5fa002810da924b01977b440093914b0f227b4404214ff4805000f027fb169850a900f003fbb7e705eb850505eb8505) |            | 1      | 5      |            |
+# | Single   | 07:40:50     | 07:40:50           |                  |          | fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3172,06eb45031b9600261f93354637464ff030031e968df83032b9f80830adf831321f9b16983344adf833320df23522902350a900f0) |            | 1      | 5      |            |
+# | Single   | 07:41:00     | 07:41:00           |                  |          | fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3276,bfb2169850a900f0c5fa159779e7b9f808300133a9f8083095218ca800f0cafa38b10137bfb2159a0136b3b29a42bad8e7e70135) |            | 1      | 5      |            |
+# | Single   | 07:41:10     | 07:41:10           |                  |          | fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3328,adb2f6e70025fff770bb1a990133013193421a917ff45eafa32400f085f9189b00931399179b33aa2046fff7bcb9594b5af80320) |            | 1      | 5      |            |
+# | Single   | 07:41:20     | 07:41:20           |                  |          | fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3380,1368013b13601c9b012b65d1554a18217a4450a800f07efa119b8ca8002b66d0514a009443467a44282100f073fa129b002b5fd0) |            | 1      | 5      |            |
+# | Single   | 07:41:30     | 07:41:30           |                  |          | fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,4004,130c4ff03f0c45181c46914209d3002323700846f0bd013104f8016b013589b2f3e72e783b2e02d0e71abc45f3dc00232370425c) |            | 1      | 5      |            |
+# | Single   | 07:41:40     | 07:41:40           |                  |          | fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,4056,4b1c9bb23b2a08bf1946e8e70c4b0d4a7b449a5892f8281009b9002070470a49595809780029f8d008495b589b6a2c32002bf2d0) |            | 1      | 5      |            |
+# | Single   | 07:41:50     | 07:41:50           |                  |          | fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,4108,934201d01b68f9e701207047900900002c000000300000001000000030b5134d87b0fff7d9ff7d44114bec58c0b1114beb580593) |            | 1      | 5      |            |
+# | Single   | 07:42:00     | 07:42:00           |                  |          | fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5096,6f6666204641494c45442e0025733a204550535f7365745f6368616e6e656c5f656e61626c656428474e53532c20302920626566) |            | 1      | 5      |            |
+# | Single   | 07:42:10     | 07:42:10           |                  |          | fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5148,6f72652065786974202d3e2025640020474e535320706f77657220756e746f756368656420284e4f5f4550535f4354524c292e00) |            | 1      | 5      |            |
+# | Single   | 07:42:20     | 07:42:20           |                  |          | fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5564,4443535f6765745f7261775f636f617273655f73756e5f73656e736f725f315f746f5f362829202d3e2025643b20617373756d69) |            | 1      | 5      |            |
+# | Single   | 07:42:30     | 07:42:30           |                  |          | fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5616,6e672065636c697073650025733a20455053207175657279206661696c65642c20627574205242463d42454e434820736f207374) |            | 1      | 5      |            |
+# | Interval | 08:34:00     | 08:34:00           | 08:51:00         | 30 sec   | exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)                                                                                  |            |        |        |            |
+# +----------+--------------+--------------------+------------------+----------+-------------------------------------------------------------------------------------------------------------------------------------------------------------------+------------+--------+--------+------------+
+
+
+
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3068,59fb1d9a40f24c439a42b8bf1a46101841ebe271cde9cc018ca800f0fbfa002800f08780a4247ae032b202ebc202169800231201)@tssent=1790754030000@tsexec=1790754030000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3172,06eb45031b9600261f93354637464ff030031e968df83032b9f80830adf831321f9b16983344adf833320df23522902350a900f0)@tssent=1790754050000@tsexec=1790754050000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,1352,0adc322bbcd9199a43f6a3039a4218dcdff898347b44b6e7322b0cd8dff890347b44b0e7dff88c347b44ace7dff888347b441493)@tssent=1790754000000@tsexec=1790754000000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,4056,4b1c9bb23b2a08bf1946e8e70c4b0d4a7b449a5892f8281009b9002070470a49595809780029f8d008495b589b6a2c32002bf2d0)@tssent=1790754100000@tsexec=1790754100000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5148,6f72652065786974202d3e2025640020474e535320706f77657220756e746f756368656420284e4f5f4550535f4354524c292e00)@tssent=1790754130000@tsexec=1790754130000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3328,adb2f6e70025fff770bb1a990133013193421a917ff45eafa32400f085f9189b00931399179b33aa2046fff7bcb9594b5af80320)@tssent=1790754070000@tsexec=1790754070000!
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5564,4443535f6765745f7261775f636f617273655f73756e5f73656e736f725f315f746f5f362829202d3e2025643b20617373756d69)@tssent=1790754140000@tsexec=1790754140000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,1352,0adc322bbcd9199a43f6a3039a4218dcdff898347b44b6e7322b0cd8dff890347b44b0e7dff88c347b44ace7dff888347b441493)@tssent=1790754000000@tsexec=1790754000000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,1404,a9e7dff884347b4414930124a3e7dff87c3400247b44f2e7dff8743401967b440093dff870340f227b4404214ff4805000f078fe)@tssent=1790754010000@tsexec=1790754010000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3016,00f06afb0025002340f2ee221a990978022940f09680a84a5af802104ff4a47202fb03118ca800f0f7fa00f05dfbcde9ca0100f0)@tssent=1790754020000@tsexec=1790754020000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3068,59fb1d9a40f24c439a42b8bf1a46101841ebe271cde9cc018ca800f0fbfa002800f08780a4247ae032b202ebc202169800231201)@tssent=1790754030000@tsexec=1790754030000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3120,50a900f0f5fa002810da924b01977b440093914b0f227b4404214ff4805000f027fb169850a900f003fbb7e705eb850505eb8505)@tssent=1790754040000@tsexec=1790754040000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3172,06eb45031b9600261f93354637464ff030031e968df83032b9f80830adf831321f9b16983344adf833320df23522902350a900f0)@tssent=1790754050000@tsexec=1790754050000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3276,bfb2169850a900f0c5fa159779e7b9f808300133a9f8083095218ca800f0cafa38b10137bfb2159a0136b3b29a42bad8e7e70135)@tssent=1790754060000@tsexec=1790754060000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5616,6e672065636c697073650025733a20455053207175657279206661696c65642c20627574205242463d42454e434820736f207374)@tssent=1790754150000@tsexec=1790754150000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3276,bfb2169850a900f0c5fa159779e7b9f808300133a9f8083095218ca800f0cafa38b10137bfb2159a0136b3b29a42bad8e7e70135)@tssent=1790754060000@tsexec=1790754060000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3328,adb2f6e70025fff770bb1a990133013193421a917ff45eafa32400f085f9189b00931399179b33aa2046fff7bcb9594b5af80320)@tssent=1790754070000@tsexec=1790754070000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,4056,4b1c9bb23b2a08bf1946e8e70c4b0d4a7b449a5892f8281009b9002070470a49595809780029f8d008495b589b6a2c32002bf2d0)@tssent=1790754100000@tsexec=1790754100000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3380,1368013b13601c9b012b65d1554a18217a4450a800f07efa119b8ca8002b66d0514a009443467a44282100f073fa129b002b5fd0)@tssent=1790754080000@tsexec=1790754080000!
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3380,1368013b13601c9b012b65d1554a18217a4450a800f07efa119b8ca8002b66d0514a009443467a44282100f073fa129b002b5fd0)@tssent=1790754080000@tsexec=1790754080000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3120,50a900f0f5fa002810da924b01977b440093914b0f227b4404214ff4805000f027fb169850a900f003fbb7e705eb850505eb8505)@tssent=1790754040000@tsexec=1790754040000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,4004,130c4ff03f0c45181c46914209d3002323700846f0bd013104f8016b013589b2f3e72e783b2e02d0e71abc45f3dc00232370425c)@tssent=1790754090000@tsexec=1790754090000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,4004,130c4ff03f0c45181c46914209d3002323700846f0bd013104f8016b013589b2f3e72e783b2e02d0e71abc45f3dc00232370425c)@tssent=1790754090000@tsexec=1790754090000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,4056,4b1c9bb23b2a08bf1946e8e70c4b0d4a7b449a5892f8281009b9002070470a49595809780029f8d008495b589b6a2c32002bf2d0)@tssent=1790754100000@tsexec=1790754100000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,4108,934201d01b68f9e701207047900900002c000000300000001000000030b5134d87b0fff7d9ff7d44114bec58c0b1114beb580593)@tssent=1790754110000@tsexec=1790754110000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5096,6f6666204641494c45442e0025733a204550535f7365745f6368616e6e656c5f656e61626c656428474e53532c20302920626566)@tssent=1790754120000@tsexec=1790754120000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3328,adb2f6e70025fff770bb1a990133013193421a917ff45eafa32400f085f9189b00931399179b33aa2046fff7bcb9594b5af80320)@tssent=1790754070000@tsexec=1790754070000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,1352,0adc322bbcd9199a43f6a3039a4218dcdff898347b44b6e7322b0cd8dff890347b44b0e7dff88c347b44ace7dff888347b441493)@tssent=1790754000000@tsexec=1790754000000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5096,6f6666204641494c45442e0025733a204550535f7365745f6368616e6e656c5f656e61626c656428474e53532c20302920626566)@tssent=1790754120000@tsexec=1790754120000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3172,06eb45031b9600261f93354637464ff030031e968df83032b9f80830adf831321f9b16983344adf833320df23522902350a900f0)@tssent=1790754050000@tsexec=1790754050000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5148,6f72652065786974202d3e2025640020474e535320706f77657220756e746f756368656420284e4f5f4550535f4354524c292e00)@tssent=1790754130000@tsexec=1790754130000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5564,4443535f6765745f7261775f636f617273655f73756e5f73656e736f725f315f746f5f362829202d3e2025643b20617373756d69)@tssent=1790754140000@tsexec=1790754140000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5096,6f6666204641494c45442e0025733a204550535f7365745f6368616e6e656c5f656e61626c656428474e53532c20302920626566)@tssent=1790754120000@tsexec=1790754120000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5096,6f6666204641494c45442e0025733a204550535f7365745f6368616e6e656c5f656e61626c656428474e53532c20302920626566)@tssent=1790754120000@tsexec=1790754120000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3172,06eb45031b9600261f93354637464ff030031e968df83032b9f80830adf831321f9b16983344adf833320df23522902350a900f0)@tssent=1790754050000@tsexec=1790754050000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5564,4443535f6765745f7261775f636f617273655f73756e5f73656e736f725f315f746f5f362829202d3e2025643b20617373756d69)@tssent=1790754140000@tsexec=1790754140000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5096,6f6666204641494c45442e0025733a204550535f7365745f6368616e6e656c5f656e61626c656428474e53532c20302920626566)@tssent=1790754120000@tsexec=1790754120000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5616,6e672065636c697073650025733a20455053207175657279206661696c65642c20627574205242463d42454e434820736f207374)@tssent=1790754150000@tsexec=1790754150000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,1404,a9e7dff884347b4414930124a3e7dff87c3400247b44f2e7dff8743401967b440093dff870340f227b4404214ff4805000f078fe)@tssent=1790754010000@tsexec=1790754010000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,4108,934201d01b68f9e701207047900900002c000000300000001000000030b5134d87b0fff7d9ff7d44114bec58c0b1114beb580593)@tssent=1790754110000@tsexec=1790754110000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757240000@tsexec=1790757240000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,4056,4b1c9bb23b2a08bf1946e8e70c4b0d4a7b449a5892f8281009b9002070470a49595809780029f8d008495b589b6a2c32002bf2d0)@tssent=1790754100000@tsexec=1790754100000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757270000@tsexec=1790757270000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757300000@tsexec=1790757300000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3276,bfb2169850a900f0c5fa159779e7b9f808300133a9f8083095218ca800f0cafa38b10137bfb2159a0136b3b29a42bad8e7e70135)@tssent=1790754060000@tsexec=1790754060000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3016,00f06afb0025002340f2ee221a990978022940f09680a84a5af802104ff4a47202fb03118ca800f0f7fa00f05dfbcde9ca0100f0)@tssent=1790754020000@tsexec=1790754020000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3380,1368013b13601c9b012b65d1554a18217a4450a800f07efa119b8ca8002b66d0514a009443467a44282100f073fa129b002b5fd0)@tssent=1790754080000@tsexec=1790754080000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,1404,a9e7dff884347b4414930124a3e7dff87c3400247b44f2e7dff8743401967b440093dff870340f227b4404214ff4805000f078fe)@tssent=1790754010000@tsexec=1790754010000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3068,59fb1d9a40f24c439a42b8bf1a46101841ebe271cde9cc018ca800f0fbfa002800f08780a4247ae032b202ebc202169800231201)@tssent=1790754030000@tsexec=1790754030000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5616,6e672065636c697073650025733a20455053207175657279206661696c65642c20627574205242463d42454e434820736f207374)@tssent=1790754150000@tsexec=1790754150000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757330000@tsexec=1790757330000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5148,6f72652065786974202d3e2025640020474e535320706f77657220756e746f756368656420284e4f5f4550535f4354524c292e00)@tssent=1790754130000@tsexec=1790754130000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5616,6e672065636c697073650025733a20455053207175657279206661696c65642c20627574205242463d42454e434820736f207374)@tssent=1790754150000@tsexec=1790754150000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,4004,130c4ff03f0c45181c46914209d3002323700846f0bd013104f8016b013589b2f3e72e783b2e02d0e71abc45f3dc00232370425c)@tssent=1790754090000@tsexec=1790754090000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3328,adb2f6e70025fff770bb1a990133013193421a917ff45eafa32400f085f9189b00931399179b33aa2046fff7bcb9594b5af80320)@tssent=1790754070000@tsexec=1790754070000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3120,50a900f0f5fa002810da924b01977b440093914b0f227b4404214ff4805000f027fb169850a900f003fbb7e705eb850505eb8505)@tssent=1790754040000@tsexec=1790754040000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757360000@tsexec=1790757360000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3172,06eb45031b9600261f93354637464ff030031e968df83032b9f80830adf831321f9b16983344adf833320df23522902350a900f0)@tssent=1790754050000@tsexec=1790754050000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757390000@tsexec=1790757390000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3276,bfb2169850a900f0c5fa159779e7b9f808300133a9f8083095218ca800f0cafa38b10137bfb2159a0136b3b29a42bad8e7e70135)@tssent=1790754060000@tsexec=1790754060000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,4004,130c4ff03f0c45181c46914209d3002323700846f0bd013104f8016b013589b2f3e72e783b2e02d0e71abc45f3dc00232370425c)@tssent=1790754090000@tsexec=1790754090000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5564,4443535f6765745f7261775f636f617273655f73756e5f73656e736f725f315f746f5f362829202d3e2025643b20617373756d69)@tssent=1790754140000@tsexec=1790754140000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3120,50a900f0f5fa002810da924b01977b440093914b0f227b4404214ff4805000f027fb169850a900f003fbb7e705eb850505eb8505)@tssent=1790754040000@tsexec=1790754040000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,1352,0adc322bbcd9199a43f6a3039a4218dcdff898347b44b6e7322b0cd8dff890347b44b0e7dff88c347b44ace7dff888347b441493)@tssent=1790754000000@tsexec=1790754000000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757420000@tsexec=1790757420000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5564,4443535f6765745f7261775f636f617273655f73756e5f73656e736f725f315f746f5f362829202d3e2025643b20617373756d69)@tssent=1790754140000@tsexec=1790754140000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757450000@tsexec=1790757450000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757480000@tsexec=1790757480000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3380,1368013b13601c9b012b65d1554a18217a4450a800f07efa119b8ca8002b66d0514a009443467a44282100f073fa129b002b5fd0)@tssent=1790754080000@tsexec=1790754080000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757510000@tsexec=1790757510000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,4004,130c4ff03f0c45181c46914209d3002323700846f0bd013104f8016b013589b2f3e72e783b2e02d0e71abc45f3dc00232370425c)@tssent=1790754090000@tsexec=1790754090000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3016,00f06afb0025002340f2ee221a990978022940f09680a84a5af802104ff4a47202fb03118ca800f0f7fa00f05dfbcde9ca0100f0)@tssent=1790754020000@tsexec=1790754020000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3380,1368013b13601c9b012b65d1554a18217a4450a800f07efa119b8ca8002b66d0514a009443467a44282100f073fa129b002b5fd0)@tssent=1790754080000@tsexec=1790754080000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3120,50a900f0f5fa002810da924b01977b440093914b0f227b4404214ff4805000f027fb169850a900f003fbb7e705eb850505eb8505)@tssent=1790754040000@tsexec=1790754040000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3068,59fb1d9a40f24c439a42b8bf1a46101841ebe271cde9cc018ca800f0fbfa002800f08780a4247ae032b202ebc202169800231201)@tssent=1790754030000@tsexec=1790754030000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,4108,934201d01b68f9e701207047900900002c000000300000001000000030b5134d87b0fff7d9ff7d44114bec58c0b1114beb580593)@tssent=1790754110000@tsexec=1790754110000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5616,6e672065636c697073650025733a20455053207175657279206661696c65642c20627574205242463d42454e434820736f207374)@tssent=1790754150000@tsexec=1790754150000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,1352,0adc322bbcd9199a43f6a3039a4218dcdff898347b44b6e7322b0cd8dff890347b44b0e7dff88c347b44ace7dff888347b441493)@tssent=1790754000000@tsexec=1790754000000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757540000@tsexec=1790757540000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3276,bfb2169850a900f0c5fa159779e7b9f808300133a9f8083095218ca800f0cafa38b10137bfb2159a0136b3b29a42bad8e7e70135)@tssent=1790754060000@tsexec=1790754060000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757570000@tsexec=1790757570000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5564,4443535f6765745f7261775f636f617273655f73756e5f73656e736f725f315f746f5f362829202d3e2025643b20617373756d69)@tssent=1790754140000@tsexec=1790754140000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757600000@tsexec=1790757600000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3380,1368013b13601c9b012b65d1554a18217a4450a800f07efa119b8ca8002b66d0514a009443467a44282100f073fa129b002b5fd0)@tssent=1790754080000@tsexec=1790754080000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757630000@tsexec=1790757630000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757660000@tsexec=1790757660000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757690000@tsexec=1790757690000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3276,bfb2169850a900f0c5fa159779e7b9f808300133a9f8083095218ca800f0cafa38b10137bfb2159a0136b3b29a42bad8e7e70135)@tssent=1790754060000@tsexec=1790754060000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757720000@tsexec=1790757720000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,4108,934201d01b68f9e701207047900900002c000000300000001000000030b5134d87b0fff7d9ff7d44114bec58c0b1114beb580593)@tssent=1790754110000@tsexec=1790754110000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757750000@tsexec=1790757750000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757780000@tsexec=1790757780000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3172,06eb45031b9600261f93354637464ff030031e968df83032b9f80830adf831321f9b16983344adf833320df23522902350a900f0)@tssent=1790754050000@tsexec=1790754050000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,4108,934201d01b68f9e701207047900900002c000000300000001000000030b5134d87b0fff7d9ff7d44114bec58c0b1114beb580593)@tssent=1790754110000@tsexec=1790754110000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,4004,130c4ff03f0c45181c46914209d3002323700846f0bd013104f8016b013589b2f3e72e783b2e02d0e71abc45f3dc00232370425c)@tssent=1790754090000@tsexec=1790754090000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757810000@tsexec=1790757810000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757840000@tsexec=1790757840000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757870000@tsexec=1790757870000!
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757900000@tsexec=1790757900000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757930000@tsexec=1790757930000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3068,59fb1d9a40f24c439a42b8bf1a46101841ebe271cde9cc018ca800f0fbfa002800f08780a4247ae032b202ebc202169800231201)@tssent=1790754030000@tsexec=1790754030000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757960000@tsexec=1790757960000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790757990000@tsexec=1790757990000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,1352,0adc322bbcd9199a43f6a3039a4218dcdff898347b44b6e7322b0cd8dff890347b44b0e7dff88c347b44ace7dff888347b441493)@tssent=1790754000000@tsexec=1790754000000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5148,6f72652065786974202d3e2025640020474e535320706f77657220756e746f756368656420284e4f5f4550535f4354524c292e00)@tssent=1790754130000@tsexec=1790754130000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5148,6f72652065786974202d3e2025640020474e535320706f77657220756e746f756368656420284e4f5f4550535f4354524c292e00)@tssent=1790754130000@tsexec=1790754130000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,4108,934201d01b68f9e701207047900900002c000000300000001000000030b5134d87b0fff7d9ff7d44114bec58c0b1114beb580593)@tssent=1790754110000@tsexec=1790754110000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790758020000@tsexec=1790758020000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790758050000@tsexec=1790758050000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3328,adb2f6e70025fff770bb1a990133013193421a917ff45eafa32400f085f9189b00931399179b33aa2046fff7bcb9594b5af80320)@tssent=1790754070000@tsexec=1790754070000!
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3328,adb2f6e70025fff770bb1a990133013193421a917ff45eafa32400f085f9189b00931399179b33aa2046fff7bcb9594b5af80320)@tssent=1790754070000@tsexec=1790754070000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3016,00f06afb0025002340f2ee221a990978022940f09680a84a5af802104ff4a47202fb03118ca800f0f7fa00f05dfbcde9ca0100f0)@tssent=1790754020000@tsexec=1790754020000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,1404,a9e7dff884347b4414930124a3e7dff87c3400247b44f2e7dff8743401967b440093dff870340f227b4404214ff4805000f078fe)@tssent=1790754010000@tsexec=1790754010000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790758080000@tsexec=1790758080000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,1404,a9e7dff884347b4414930124a3e7dff87c3400247b44f2e7dff8743401967b440093dff870340f227b4404214ff4805000f078fe)@tssent=1790754010000@tsexec=1790754010000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,4056,4b1c9bb23b2a08bf1946e8e70c4b0d4a7b449a5892f8281009b9002070470a49595809780029f8d008495b589b6a2c32002bf2d0)@tssent=1790754100000@tsexec=1790754100000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5096,6f6666204641494c45442e0025733a204550535f7365745f6368616e6e656c5f656e61626c656428474e53532c20302920626566)@tssent=1790754120000@tsexec=1790754120000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790758110000@tsexec=1790758110000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790758140000@tsexec=1790758140000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3016,00f06afb0025002340f2ee221a990978022940f09680a84a5af802104ff4a47202fb03118ca800f0f7fa00f05dfbcde9ca0100f0)@tssent=1790754020000@tsexec=1790754020000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790758170000@tsexec=1790758170000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5148,6f72652065786974202d3e2025640020474e535320706f77657220756e746f756368656420284e4f5f4550535f4354524c292e00)@tssent=1790754130000@tsexec=1790754130000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,4056,4b1c9bb23b2a08bf1946e8e70c4b0d4a7b449a5892f8281009b9002070470a49595809780029f8d008495b589b6a2c32002bf2d0)@tssent=1790754100000@tsexec=1790754100000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3016,00f06afb0025002340f2ee221a990978022940f09680a84a5af802104ff4a47202fb03118ca800f0f7fa00f05dfbcde9ca0100f0)@tssent=1790754020000@tsexec=1790754020000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3120,50a900f0f5fa002810da924b01977b440093914b0f227b4404214ff4805000f027fb169850a900f003fbb7e705eb850505eb8505)@tssent=1790754040000@tsexec=1790754040000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,5616,6e672065636c697073650025733a20455053207175657279206661696c65642c20627574205242463d42454e434820736f207374)@tssent=1790754150000@tsexec=1790754150000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790758200000@tsexec=1790758200000!
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790758230000@tsexec=1790758230000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,1404,a9e7dff884347b4414930124a3e7dff87c3400247b44f2e7dff8743401967b440093dff870340f227b4404214ff4805000f078fe)@tssent=1790754010000@tsexec=1790754010000!
+CTS1+fs_write_file_hex(blobs/gnss_bestxyzb_ring_v2.blob,3068,59fb1d9a40f24c439a42b8bf1a46101841ebe271cde9cc018ca800f0fbfa002800f08780a4247ae032b202ebc202169800231201)@tssent=1790754030000@tsexec=1790754030000!
+CTS1+exec_blob_from_fs(blobs/get_file_map_v1.blob,0,blobs/gnss_bestxyzb_ring_v2.blob)@tssent=1790758260000@tsexec=1790758260000!
+

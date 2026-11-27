@@ -1,0 +1,201 @@
+# +----------+--------------+--------------------+------------------+----------+-----------------------------------------------------------------------------------------------------+------------+--------+--------+---------------------------------------------+
+# | Mode     | tssent (UTC) | tsexec Start (UTC) | tsexec End (UTC) | Interval | Telecommand                                                                                         | resp_fname | Repeat | Random | TCMD Notes                                  |
+# | ---      | ---          | ---                | ---              | ---      | ---                                                                                                 | ---        | ---    | ---    | ---                                         |
+# | str      | str          | str                | str              | str      | str                                                                                                 | str        | str    | str    | str                                         |
+# +===============================================================================================================================================================================================================================================================+
+# | Single   | past         | 0                  |                  |          | config_set_int_var(TCMD_require_unique_tssent,1)                                                    |            | 5      | 5      | Prevent double execution of commands        |
+# | Single   | 0            | 0                  |                  |          | SSO+sync_sat_time_to_ground()                                                                       |            | 1      | 3      | Update satellite time                       |
+# | Single   | 05:47:00     | 05:47:00           |                  |          | obc_set_stm32_sysclk_to_hse()                                                                       |            | 1      | 3      | Switch OBC clock to the higher accuracy HSE |
+# | Single   | 05:47:10     | 05:47:10           |                  |          | set_eps_time_based_on_obc_time()                                                                    |            | 1      | 3      | Update EPS time                             |
+# | Single   | 05:47:20     | 05:47:20           |                  |          | adcs_synchronize_unix_time()                                                                        |            | 1      | 5      |                                             |
+# | Single   | 05:47:30     | 05:47:30           |                  |          | exec_blob_from_fs(blobs/extended_beacon_v4.blob,0,9000)                                             |            | 1      | 5      | Re-enable extended beacon                   |
+# | Single   | 05:47:40     | 05:47:40           |                  |          | config_set_int_var(STM32_system_reset_interval_sec,2592000)                                         |            | 1      | 5      | Set to 30 days max uptime                   |
+# | Single   | 05:47:50     | 05:47:50           |                  |          | adcs_set_run_mode(1)                                                                                |            | 1      | 5      | ADCS run mode 1                             |
+# | Single   | 05:48:00     | 05:48:00           |                  |          | adcs_set_power_control(1,1,0,0,0,1,1,1,0,0)                                                         |            | 1      | 5      | Enable                                      |
+# |          |              |                    |                  |          |                                                                                                     |            |        |        | - CubeControl signal power                  |
+# |          |              |                    |                  |          |                                                                                                     |            |        |        | - CubeControl motor power                   |
+# |          |              |                    |                  |          |                                                                                                     |            |        |        | - CubeWheel 1 power                         |
+# |          |              |                    |                  |          |                                                                                                     |            |        |        | - CubeWheel 2 power                         |
+# |          |              |                    |                  |          |                                                                                                     |            |        |        | - CubeWheel 3 power                         |
+# | Single   | 05:48:10     | 05:48:10           |                  |          | adcs_set_estimation_params(0.0002,0.000000001,10,0.0001,0.0001,0.001,0.0000001,0,0,0,0,0,0,0,2,0,0) |            | 1      | 5      | Set estimation parameters                   |
+# |          |              |                    |                  |          |                                                                                                     |            |        |        | - Use sun sensor = 0 (false)                |
+# |          |              |                    |                  |          |                                                                                                     |            |        |        | - Use nadir sensor = 0 (false)              |
+# |          |              |                    |                  |          |                                                                                                     |            |        |        | - Use CSS = 0 (false)                       |
+# |          |              |                    |                  |          |                                                                                                     |            |        |        | - Use star tracker = 0 (false)              |
+# |          |              |                    |                  |          |                                                                                                     |            |        |        | - All others = default noise covariances    |
+# | Single   | 05:48:20     | 05:48:20           |                  |          | adcs_attitude_estimation_mode(5)                                                                    |            | 1      | 5      | Estimation mode 5 (Full State EKF)          |
+# | Single   | 05:48:30     | 05:48:30           |                  |          | adcs_generic_command(104,00 62 00 40 00 00 00 18 00 00 0A 00 00)                                    |            | 1      | 5      | Log every 10 s for 2 hours total:           |
+# |          |              |                    |                  |          |                                                                                                     |            |        |        | - Raw Rate Sensor                           |
+# |          |              |                    |                  |          |                                                                                                     |            |        |        | - Rate Sensor Rates                         |
+# |          |              |                    |                  |          |                                                                                                     |            |        |        | - Fine Estimated Angular Rates              |
+# |          |              |                    |                  |          |                                                                                                     |            |        |        | - Estimated Angular Rates                   |
+# |          |              |                    |                  |          |                                                                                                     |            |        |        | - Wheel Speed                               |
+# |          |              |                    |                  |          |                                                                                                     |            |        |        | - Magnetic Field Vector                     |
+# | Single   | 05:48:40     | 05:48:40           |                  |          | adcs_attitude_control_mode(2,0)                                                                     |            | 1      | 5      | Control mode 2 (Y-Thomson) for 30 min       |
+# | Single   | 06:19:00     | 06:19:00           |                  |          | adcs_attitude_control_mode(4,0)                                                                     |            | 1      | 5      | Control mode 4 (Y-Momentum)                 |
+# | Single   | 07:11:18     | 07:11:18           |                  |          | camera_setup()                                                                                      |            | 1      | 3      | Set up camera                               |
+# | Single   | 07:11:48     | 07:11:48           |                  |          | camera_capture(camera/2026-09-17_071148Z.img,n)                                                     |            | 1      | 3      | Take picture in night mode                  |
+# | Single   | 07:11:58     | 07:11:58           |                  |          | mpi_enable_active_mode(mpi_data/2026-09-17_071158Z.mpi)                                             |            | 1      | 3      | Enable MPI                                  |
+# | Single   | 07:12:58     | 07:12:58           |                  |          | mpi_disable_active_mode()                                                                           |            | 1      | 3      | Disable MPI                                 |
+# | Single   | 07:13:03     | 07:13:03           |                  |          | mpi_enable_active_mode(mpi_data/2026-09-17_071303Z.mpi)                                             |            | 1      | 3      | Enable MPI                                  |
+# | Single   | 07:14:03     | 07:14:03           |                  |          | mpi_disable_active_mode()                                                                           |            | 1      | 3      | Disable MPI                                 |
+# | Single   | 07:14:08     | 07:14:08           |                  |          | mpi_enable_active_mode(mpi_data/2026-09-17_071408Z.mpi)                                             |            | 1      | 3      | Enable MPI                                  |
+# | Single   | 07:14:40     | 07:14:40           |                  |          | mpi_disable_active_mode()                                                                           |            | 1      | 3      | Disable MPI                                 |
+# | Single   | 07:49:00     | 07:49:00           |                  |          | adcs_set_sd_log_config(1, ,0,0)                                                                     |            | 1      | 5      | Stop logging after 2 hours                  |
+# | Interval | 08:22:26     | 08:22:26           | 08:38:10         | 2 min    | exec_blob_from_fs(blobs/bulk_downlink_start_v2.blob,0,camera/2026-09-17_071148Z.img;0;0)            |            |        |        | Downlink picture                            |
+# | Interval | 14:41:47     | 14:41:47           | 14:52:08         | 3 min    | exec_blob_from_fs(blobs/adcs_get_latest_sd_file_v1.blob,0,0)                                        |            |        |        | Downlink ADCS logs                          |
+# | Interval | 15:07:37     | 15:07:37           | 15:32:52         | 3 min    | exec_blob_from_fs(blobs/adcs_get_latest_sd_file_v1.blob,0,0)                                        |            |        |        | Downlink ADCS logs                          |
+# | Interval | 16:09:27     | 16:09:27           | 16:28:59         | 3 min    | exec_blob_from_fs(blobs/adcs_get_latest_sd_file_v1.blob,0,0)                                        |            |        |        | Downlink ADCS logs                          |
+# +----------+--------------+--------------------+------------------+----------+-----------------------------------------------------------------------------------------------------+------------+--------+--------+---------------------------------------------+
+
+
+
+CTS1+config_set_int_var(STM32_system_reset_interval_sec,2592000)@tssent=1789624060000@tsexec=1789624060000!
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+CTS1+mpi_disable_active_mode()@tssent=1789629280000@tsexec=1789629280000!
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+CTS1+adcs_synchronize_unix_time()@tssent=1789624040000@tsexec=1789624040000!
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+CTS1+adcs_synchronize_unix_time()@tssent=1789624040000@tsexec=1789624040000!
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+SSO+sync_sat_time_to_ground()@tssent=0@tsexec=0!
+CTS1+obc_set_stm32_sysclk_to_hse()@tssent=1789624020000@tsexec=1789624020000!
+SSO+sync_sat_time_to_ground()@tssent=0@tsexec=0!
+CTS1+config_set_int_var(STM32_system_reset_interval_sec,2592000)@tssent=1789624060000@tsexec=1789624060000!
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+CTS1+obc_set_stm32_sysclk_to_hse()@tssent=1789624020000@tsexec=1789624020000!
+CTS1+set_eps_time_based_on_obc_time()@tssent=1789624030000@tsexec=1789624030000!
+CTS1+mpi_disable_active_mode()@tssent=1789629243000@tsexec=1789629243000!
+CTS1+config_set_int_var(STM32_system_reset_interval_sec,2592000)@tssent=1789624060000@tsexec=1789624060000!
+CTS1+adcs_set_power_control(1,1,0,0,0,1,1,1,0,0)@tssent=1789624080000@tsexec=1789624080000!
+CTS1+adcs_synchronize_unix_time()@tssent=1789624040000@tsexec=1789624040000!
+CTS1+adcs_set_power_control(1,1,0,0,0,1,1,1,0,0)@tssent=1789624080000@tsexec=1789624080000!
+CTS1+exec_blob_from_fs(blobs/extended_beacon_v4.blob,0,9000)@tssent=1789624050000@tsexec=1789624050000!
+CTS1+adcs_attitude_estimation_mode(5)@tssent=1789624100000@tsexec=1789624100000!
+CTS1+adcs_set_sd_log_config(1, ,0,0)@tssent=1789631340000@tsexec=1789631340000!
+CTS1+exec_blob_from_fs(blobs/extended_beacon_v4.blob,0,9000)@tssent=1789624050000@tsexec=1789624050000!
+CTS1+config_set_int_var(STM32_system_reset_interval_sec,2592000)@tssent=1789624060000@tsexec=1789624060000!
+CTS1+adcs_set_run_mode(1)@tssent=1789624070000@tsexec=1789624070000!
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+CTS1+obc_set_stm32_sysclk_to_hse()@tssent=1789624020000@tsexec=1789624020000!
+CTS1+mpi_disable_active_mode()@tssent=1789629280000@tsexec=1789629280000!
+CTS1+exec_blob_from_fs(blobs/extended_beacon_v4.blob,0,9000)@tssent=1789624050000@tsexec=1789624050000!
+CTS1+adcs_set_power_control(1,1,0,0,0,1,1,1,0,0)@tssent=1789624080000@tsexec=1789624080000!
+CTS1+adcs_set_estimation_params(0.0002,0.000000001,10,0.0001,0.0001,0.001,0.0000001,0,0,0,0,0,0,0,2,0,0)@tssent=1789624090000@tsexec=1789624090000!
+CTS1+adcs_attitude_estimation_mode(5)@tssent=1789624100000@tsexec=1789624100000!
+CTS1+config_set_int_var(STM32_system_reset_interval_sec,2592000)@tssent=1789624060000@tsexec=1789624060000!
+CTS1+adcs_attitude_control_mode(4,0)@tssent=1789625940000@tsexec=1789625940000!
+CTS1+adcs_generic_command(104,00 62 00 40 00 00 00 18 00 00 0A 00 00)@tssent=1789624110000@tsexec=1789624110000!
+CTS1+adcs_attitude_control_mode(2,0)@tssent=1789624120000@tsexec=1789624120000!
+CTS1+adcs_attitude_control_mode(2,0)@tssent=1789624120000@tsexec=1789624120000!
+CTS1+adcs_attitude_control_mode(4,0)@tssent=1789625940000@tsexec=1789625940000!
+CTS1+camera_setup()@tssent=1789629078000@tsexec=1789629078000!
+CTS1+camera_setup()@tssent=1789629078000@tsexec=1789629078000!
+CTS1+mpi_enable_active_mode(mpi_data/2026-09-17_071158Z.mpi)@tssent=1789629118000@tsexec=1789629118000!
+CTS1+set_eps_time_based_on_obc_time()@tssent=1789624030000@tsexec=1789624030000!
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+CTS1+adcs_attitude_estimation_mode(5)@tssent=1789624100000@tsexec=1789624100000!
+CTS1+mpi_enable_active_mode(mpi_data/2026-09-17_071303Z.mpi)@tssent=1789629183000@tsexec=1789629183000!
+CTS1+camera_capture(camera/2026-09-17_071148Z.img,n)@tssent=1789629108000@tsexec=1789629108000!
+CTS1+adcs_attitude_control_mode(2,0)@tssent=1789624120000@tsexec=1789624120000!
+CTS1+exec_blob_from_fs(blobs/extended_beacon_v4.blob,0,9000)@tssent=1789624050000@tsexec=1789624050000!
+SSO+sync_sat_time_to_ground()@tssent=0@tsexec=0!
+CTS1+mpi_enable_active_mode(mpi_data/2026-09-17_071158Z.mpi)@tssent=1789629118000@tsexec=1789629118000!
+CTS1+mpi_enable_active_mode(mpi_data/2026-09-17_071408Z.mpi)@tssent=1789629248000@tsexec=1789629248000!
+CTS1+mpi_disable_active_mode()@tssent=1789629178000@tsexec=1789629178000!
+CTS1+camera_capture(camera/2026-09-17_071148Z.img,n)@tssent=1789629108000@tsexec=1789629108000!
+CTS1+mpi_disable_active_mode()@tssent=1789629243000@tsexec=1789629243000!
+CTS1+adcs_attitude_control_mode(4,0)@tssent=1789625940000@tsexec=1789625940000!
+CTS1+config_set_int_var(TCMD_require_unique_tssent,1)@tssent=0@tsexec=0!
+CTS1+adcs_attitude_control_mode(2,0)@tssent=1789624120000@tsexec=1789624120000!
+CTS1+mpi_enable_active_mode(mpi_data/2026-09-17_071303Z.mpi)@tssent=1789629183000@tsexec=1789629183000!
+CTS1+mpi_disable_active_mode()@tssent=1789629243000@tsexec=1789629243000!
+CTS1+adcs_set_power_control(1,1,0,0,0,1,1,1,0,0)@tssent=1789624080000@tsexec=1789624080000!
+CTS1+mpi_enable_active_mode(mpi_data/2026-09-17_071408Z.mpi)@tssent=1789629248000@tsexec=1789629248000!
+CTS1+mpi_disable_active_mode()@tssent=1789629280000@tsexec=1789629280000!
+CTS1+obc_set_stm32_sysclk_to_hse()@tssent=1789624020000@tsexec=1789624020000!
+CTS1+adcs_set_sd_log_config(1, ,0,0)@tssent=1789631340000@tsexec=1789631340000!
+CTS1+adcs_set_sd_log_config(1, ,0,0)@tssent=1789631340000@tsexec=1789631340000!
+CTS1+exec_blob_from_fs(blobs/bulk_downlink_start_v2.blob,0,camera/2026-09-17_071148Z.img;0;0)@tssent=1789633346000@tsexec=1789633346000!
+CTS1+adcs_attitude_control_mode(4,0)@tssent=1789625940000@tsexec=1789625940000!
+CTS1+exec_blob_from_fs(blobs/bulk_downlink_start_v2.blob,0,camera/2026-09-17_071148Z.img;0;0)@tssent=1789633466000@tsexec=1789633466000!
+CTS1+adcs_attitude_control_mode(2,0)@tssent=1789624120000@tsexec=1789624120000!
+CTS1+mpi_enable_active_mode(mpi_data/2026-09-17_071303Z.mpi)@tssent=1789629183000@tsexec=1789629183000!
+CTS1+adcs_set_estimation_params(0.0002,0.000000001,10,0.0001,0.0001,0.001,0.0000001,0,0,0,0,0,0,0,2,0,0)@tssent=1789624090000@tsexec=1789624090000!
+CTS1+exec_blob_from_fs(blobs/bulk_downlink_start_v2.blob,0,camera/2026-09-17_071148Z.img;0;0)@tssent=1789633586000@tsexec=1789633586000!
+CTS1+exec_blob_from_fs(blobs/bulk_downlink_start_v2.blob,0,camera/2026-09-17_071148Z.img;0;0)@tssent=1789633706000@tsexec=1789633706000!
+CTS1+adcs_set_run_mode(1)@tssent=1789624070000@tsexec=1789624070000!
+CTS1+adcs_attitude_estimation_mode(5)@tssent=1789624100000@tsexec=1789624100000!
+CTS1+exec_blob_from_fs(blobs/bulk_downlink_start_v2.blob,0,camera/2026-09-17_071148Z.img;0;0)@tssent=1789633826000@tsexec=1789633826000!
+CTS1+adcs_synchronize_unix_time()@tssent=1789624040000@tsexec=1789624040000!
+CTS1+exec_blob_from_fs(blobs/bulk_downlink_start_v2.blob,0,camera/2026-09-17_071148Z.img;0;0)@tssent=1789633946000@tsexec=1789633946000!
+CTS1+mpi_disable_active_mode()@tssent=1789629178000@tsexec=1789629178000!
+CTS1+adcs_generic_command(104,00 62 00 40 00 00 00 18 00 00 0A 00 00)@tssent=1789624110000@tsexec=1789624110000!
+CTS1+set_eps_time_based_on_obc_time()@tssent=1789624030000@tsexec=1789624030000!
+CTS1+adcs_set_run_mode(1)@tssent=1789624070000@tsexec=1789624070000!
+CTS1+exec_blob_from_fs(blobs/bulk_downlink_start_v2.blob,0,camera/2026-09-17_071148Z.img;0;0)@tssent=1789634066000@tsexec=1789634066000!
+CTS1+adcs_set_estimation_params(0.0002,0.000000001,10,0.0001,0.0001,0.001,0.0000001,0,0,0,0,0,0,0,2,0,0)@tssent=1789624090000@tsexec=1789624090000!
+CTS1+adcs_generic_command(104,00 62 00 40 00 00 00 18 00 00 0A 00 00)@tssent=1789624110000@tsexec=1789624110000!
+CTS1+mpi_enable_active_mode(mpi_data/2026-09-17_071303Z.mpi)@tssent=1789629183000@tsexec=1789629183000!
+CTS1+exec_blob_from_fs(blobs/bulk_downlink_start_v2.blob,0,camera/2026-09-17_071148Z.img;0;0)@tssent=1789634186000@tsexec=1789634186000!
+CTS1+exec_blob_from_fs(blobs/adcs_get_latest_sd_file_v1.blob,0,0)@tssent=1789656107000@tsexec=1789656107000!
+CTS1+exec_blob_from_fs(blobs/adcs_get_latest_sd_file_v1.blob,0,0)@tssent=1789656287000@tsexec=1789656287000!
+CTS1+mpi_enable_active_mode(mpi_data/2026-09-17_071408Z.mpi)@tssent=1789629248000@tsexec=1789629248000!
+CTS1+mpi_enable_active_mode(mpi_data/2026-09-17_071408Z.mpi)@tssent=1789629248000@tsexec=1789629248000!
+CTS1+camera_capture(camera/2026-09-17_071148Z.img,n)@tssent=1789629108000@tsexec=1789629108000!
+CTS1+exec_blob_from_fs(blobs/adcs_get_latest_sd_file_v1.blob,0,0)@tssent=1789656467000@tsexec=1789656467000!
+CTS1+config_set_int_var(STM32_system_reset_interval_sec,2592000)@tssent=1789624060000@tsexec=1789624060000!
+CTS1+exec_blob_from_fs(blobs/adcs_get_latest_sd_file_v1.blob,0,0)@tssent=1789656647000@tsexec=1789656647000!
+CTS1+exec_blob_from_fs(blobs/adcs_get_latest_sd_file_v1.blob,0,0)@tssent=1789657657000@tsexec=1789657657000!
+CTS1+exec_blob_from_fs(blobs/adcs_get_latest_sd_file_v1.blob,0,0)@tssent=1789657837000@tsexec=1789657837000!
+CTS1+mpi_disable_active_mode()@tssent=1789629178000@tsexec=1789629178000!
+CTS1+exec_blob_from_fs(blobs/adcs_get_latest_sd_file_v1.blob,0,0)@tssent=1789658017000@tsexec=1789658017000!
+CTS1+adcs_set_power_control(1,1,0,0,0,1,1,1,0,0)@tssent=1789624080000@tsexec=1789624080000!
+CTS1+exec_blob_from_fs(blobs/extended_beacon_v4.blob,0,9000)@tssent=1789624050000@tsexec=1789624050000!
+CTS1+exec_blob_from_fs(blobs/adcs_get_latest_sd_file_v1.blob,0,0)@tssent=1789658197000@tsexec=1789658197000!
+CTS1+camera_capture(camera/2026-09-17_071148Z.img,n)@tssent=1789629108000@tsexec=1789629108000!
+CTS1+exec_blob_from_fs(blobs/adcs_get_latest_sd_file_v1.blob,0,0)@tssent=1789658377000@tsexec=1789658377000!
+CTS1+adcs_generic_command(104,00 62 00 40 00 00 00 18 00 00 0A 00 00)@tssent=1789624110000@tsexec=1789624110000!
+CTS1+exec_blob_from_fs(blobs/adcs_get_latest_sd_file_v1.blob,0,0)@tssent=1789658557000@tsexec=1789658557000!
+CTS1+adcs_set_estimation_params(0.0002,0.000000001,10,0.0001,0.0001,0.001,0.0000001,0,0,0,0,0,0,0,2,0,0)@tssent=1789624090000@tsexec=1789624090000!
+CTS1+exec_blob_from_fs(blobs/adcs_get_latest_sd_file_v1.blob,0,0)@tssent=1789658737000@tsexec=1789658737000!
+CTS1+adcs_set_estimation_params(0.0002,0.000000001,10,0.0001,0.0001,0.001,0.0000001,0,0,0,0,0,0,0,2,0,0)@tssent=1789624090000@tsexec=1789624090000!
+CTS1+adcs_synchronize_unix_time()@tssent=1789624040000@tsexec=1789624040000!
+CTS1+exec_blob_from_fs(blobs/adcs_get_latest_sd_file_v1.blob,0,0)@tssent=1789658917000@tsexec=1789658917000!
+CTS1+adcs_synchronize_unix_time()@tssent=1789624040000@tsexec=1789624040000!
+CTS1+adcs_set_run_mode(1)@tssent=1789624070000@tsexec=1789624070000!
+CTS1+exec_blob_from_fs(blobs/adcs_get_latest_sd_file_v1.blob,0,0)@tssent=1789659097000@tsexec=1789659097000!
+CTS1+adcs_attitude_estimation_mode(5)@tssent=1789624100000@tsexec=1789624100000!
+CTS1+exec_blob_from_fs(blobs/adcs_get_latest_sd_file_v1.blob,0,0)@tssent=1789661367000@tsexec=1789661367000!
+CTS1+camera_setup()@tssent=1789629078000@tsexec=1789629078000!
+CTS1+adcs_set_estimation_params(0.0002,0.000000001,10,0.0001,0.0001,0.001,0.0000001,0,0,0,0,0,0,0,2,0,0)@tssent=1789624090000@tsexec=1789624090000!
+CTS1+adcs_generic_command(104,00 62 00 40 00 00 00 18 00 00 0A 00 00)@tssent=1789624110000@tsexec=1789624110000!
+CTS1+exec_blob_from_fs(blobs/adcs_get_latest_sd_file_v1.blob,0,0)@tssent=1789661547000@tsexec=1789661547000!
+SSO+sync_sat_time_to_ground()@tssent=0@tsexec=0!
+CTS1+camera_setup()@tssent=1789629078000@tsexec=1789629078000!
+CTS1+adcs_attitude_control_mode(4,0)@tssent=1789625940000@tsexec=1789625940000!
+CTS1+mpi_disable_active_mode()@tssent=1789629280000@tsexec=1789629280000!
+CTS1+adcs_set_run_mode(1)@tssent=1789624070000@tsexec=1789624070000!
+CTS1+adcs_set_run_mode(1)@tssent=1789624070000@tsexec=1789624070000!
+CTS1+exec_blob_from_fs(blobs/adcs_get_latest_sd_file_v1.blob,0,0)@tssent=1789661727000@tsexec=1789661727000!
+CTS1+adcs_set_power_control(1,1,0,0,0,1,1,1,0,0)@tssent=1789624080000@tsexec=1789624080000!
+CTS1+exec_blob_from_fs(blobs/adcs_get_latest_sd_file_v1.blob,0,0)@tssent=1789661907000@tsexec=1789661907000!
+CTS1+exec_blob_from_fs(blobs/extended_beacon_v4.blob,0,9000)@tssent=1789624050000@tsexec=1789624050000!
+CTS1+exec_blob_from_fs(blobs/adcs_get_latest_sd_file_v1.blob,0,0)@tssent=1789662087000@tsexec=1789662087000!
+CTS1+adcs_attitude_control_mode(2,0)@tssent=1789624120000@tsexec=1789624120000!
+CTS1+set_eps_time_based_on_obc_time()@tssent=1789624030000@tsexec=1789624030000!
+CTS1+mpi_disable_active_mode()@tssent=1789629178000@tsexec=1789629178000!
+CTS1+adcs_generic_command(104,00 62 00 40 00 00 00 18 00 00 0A 00 00)@tssent=1789624110000@tsexec=1789624110000!
+CTS1+adcs_attitude_control_mode(4,0)@tssent=1789625940000@tsexec=1789625940000!
+CTS1+mpi_enable_active_mode(mpi_data/2026-09-17_071158Z.mpi)@tssent=1789629118000@tsexec=1789629118000!
+CTS1+exec_blob_from_fs(blobs/adcs_get_latest_sd_file_v1.blob,0,0)@tssent=1789662267000@tsexec=1789662267000!
+CTS1+adcs_attitude_estimation_mode(5)@tssent=1789624100000@tsexec=1789624100000!
+CTS1+adcs_set_sd_log_config(1, ,0,0)@tssent=1789631340000@tsexec=1789631340000!
+CTS1+mpi_enable_active_mode(mpi_data/2026-09-17_071158Z.mpi)@tssent=1789629118000@tsexec=1789629118000!
+CTS1+adcs_set_sd_log_config(1, ,0,0)@tssent=1789631340000@tsexec=1789631340000!
+CTS1+adcs_set_sd_log_config(1, ,0,0)@tssent=1789631340000@tsexec=1789631340000!
+CTS1+exec_blob_from_fs(blobs/adcs_get_latest_sd_file_v1.blob,0,0)@tssent=1789662447000@tsexec=1789662447000!
+CTS1+mpi_disable_active_mode()@tssent=1789629243000@tsexec=1789629243000!
+

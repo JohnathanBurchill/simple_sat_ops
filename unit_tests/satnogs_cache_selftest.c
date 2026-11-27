@@ -23,6 +23,9 @@
 
 #include "tap.h"
 
+// tap_bail reports but carries on; these tests cannot.
+#define BAIL(...) do { tap_bail(__VA_ARGS__); exit(1); } while (0)
+
 #include "satnogs_cache.h"
 
 #include <stdio.h>
@@ -117,14 +120,14 @@ static void test_archive(const char *dir)
              "garbage\n",
              (long)now - 10, (long)now - 3599, (long)now - 20, (long)now - 5,
              (long)now - 3601);
-    if (write_file(path, stats) != 0) tap_bail("cannot write %s", path);
+    if (write_file(path, stats) != 0) BAIL("cannot write %s", path);
     tap_okf(satnogs_api_listings_last_hour(dir, now) == 5,
             "listings in the last hour: 3 + 2, not audio or older");
 
     unsetenv("SATNOGS_API_TOKEN");
     tap_okf(satnogs_api_ceiling(dir) == 60, "no token: 60 an hour");
     snprintf(path, sizeof path, "%s/.api_token", dir);
-    if (write_file(path, "token\n") != 0) tap_bail("cannot write %s", path);
+    if (write_file(path, "token\n") != 0) BAIL("cannot write %s", path);
     tap_okf(satnogs_api_ceiling(dir) == 240, "a token file: 240 an hour");
 
     snprintf(path, sizeof path, "%s/.hourcache", dir);
@@ -136,14 +139,14 @@ static void test_archive(const char *dir)
     tap_okf(strcmp(d.hour, "2026-10-05T23") == 0, "the hour is named from its start");
     tap_okf(d.listed == 0 && d.n_obs == -1, "no cache file: never listed");
     snprintf(path, sizeof path, "%s/.hourcache/69015/2026-10-05T23.tsv", dir);
-    if (write_file(path, "a\nb\nc\n") != 0) tap_bail("cannot write %s", path);
+    if (write_file(path, "a\nb\nc\n") != 0) BAIL("cannot write %s", path);
     satnogs_slice_load(&d, dir, 69015, T_2300);
     tap_okf(d.listed > 0 && d.n_obs == 3, "a three-line cache: listed, three observations");
 
     // The lister: a stand-in that prints its arguments and exits 3
     snprintf(path, sizeof path, "%s/lister.sh", dir);
     if (write_file(path, "#!/bin/sh\necho \"start\"\necho \"got $1 $2 $3\"\nexit 3\n") != 0)
-        tap_bail("cannot write %s", path);
+        BAIL("cannot write %s", path);
     chmod(path, 0755);
     satnogs_job_t j = {0};
     char err[256] = "";
@@ -170,7 +173,7 @@ int main(void)
     const char *tmp = getenv("TMPDIR");
     char dir[512];
     snprintf(dir, sizeof dir, "%s/satnogs_cache_selftest_XXXXXX", tmp && *tmp ? tmp : "/tmp");
-    if (mkdtemp(dir) == NULL) tap_bail("mkdtemp failed");
+    if (mkdtemp(dir) == NULL) BAIL("mkdtemp failed");
     test_archive(dir);
 
     char cmd[1100];

@@ -1,0 +1,2 @@
+# Real agendas kept byte for byte (one has Windows line endings).
+unit_tests/fixtures/agendas/* -text

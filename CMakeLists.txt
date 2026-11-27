@@ -71,6 +71,7 @@ include_directories(
     ${CMAKE_SOURCE_DIR}/src/cli
     ${CMAKE_SOURCE_DIR}/src/ui
     ${CMAKE_SOURCE_DIR}/src/control
+    ${CMAKE_SOURCE_DIR}/src/plan
     ${CMAKE_BINARY_DIR}/generated
     ${CMAKE_SOURCE_DIR}/sgp4sdp4
 )
@@ -871,6 +872,32 @@ add_executable(satnogs_cache_selftest
                unit_tests/satnogs_cache_selftest.c src/ipc/satnogs_cache.c)
 target_include_directories(satnogs_cache_selftest PRIVATE ${UNIT_TESTS_INCLUDE})
 list(APPEND SSO_TARGETS satnogs_cache_selftest)
+
+# The mission planner's model, plan file and agenda layout (src/plan).
+# Pure C; the checks add the telecommand linter.
+set(PLAN_CORE_SOURCES
+    src/plan/plan.c src/plan/plan_kinds.c src/plan/plan_kinds_ops.c
+    src/plan/plan_io.c src/plan/plan_export.c)
+
+# The agenda layout against three agendas the team flew and their
+# template CSV: tables printed back byte for byte, bodies expanded to the
+# same lines in the team tool's order, the CSV and plan-file round trips.
+add_executable(plan_export_selftest unit_tests/plan_export_selftest.c ${PLAN_CORE_SOURCES})
+target_include_directories(plan_export_selftest PRIVATE ${UNIT_TESTS_INCLUDE})
+target_compile_definitions(plan_export_selftest PRIVATE
+    FIXTURE_DIR="${CMAKE_SOURCE_DIR}/unit_tests/fixtures")
+target_link_libraries(plan_export_selftest PRIVATE m)
+list(APPEND SSO_TARGETS plan_export_selftest)
+
+# The activity builders against what the team flew: the whole 2026-09-17
+# agenda rebuilt from activities, the 2026-10-28 MPI pitch scan and the
+# 2026-10-10 GNSS firehose as sent_tcmd recorded them; the value parsers.
+add_executable(plan_selftest unit_tests/plan_selftest.c ${PLAN_CORE_SOURCES})
+target_include_directories(plan_selftest PRIVATE ${UNIT_TESTS_INCLUDE})
+target_compile_definitions(plan_selftest PRIVATE
+    FIXTURE_DIR="${CMAKE_SOURCE_DIR}/unit_tests/fixtures")
+target_link_libraries(plan_selftest PRIVATE m)
+list(APPEND SSO_TARGETS plan_selftest)
 
 # FIR decimator selftest. Audits constructor validation, accessors,
 # DC unity gain, passband transparency, anti-alias rejection (> 30 dB
