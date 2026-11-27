@@ -89,9 +89,10 @@ int orbit_ctx_set_elements(orbit_ctx_t *c, const char *name, const char *l1, con
 #ifdef WITH_SQLITE3
 // The elements in the packet database's tle table for `catalog` whose
 // epoch is nearest jd_target; `src` describes where they came from.
-// Returns 0, or -1 with a message on stderr.
+// Returns 0, or -1 with the reason in err (one line, no newline).
 int orbit_ctx_tle_from_db(orbit_ctx_t *c, const char *db_path, int catalog,
-                          double jd_target, char *src, size_t src_n);
+                          double jd_target, char *src, size_t src_n,
+                          char *err, size_t err_n);
 #endif
 
 // Ready the loaded elements for propagation (select_ephemeris, which

@@ -93,7 +93,8 @@ static void test_sept17(void)
     p.aos_ms = T("2026-09-17T05:30:00Z");
     p.los_ms = T("2026-09-17T05:40:00Z");
     add(&p, "preamble", (const char *const[]) {
-        "at", "2026-09-17T05:47:00Z", "uhf_logging", "0", NULL });
+        "at", "2026-09-17T05:47:00Z", "uhf_logging", "0",
+        "ext_beacon_blob", "blobs/extended_beacon_v4.blob", "ext_beacon_args", "9000", NULL });
     add(&p, "adcs", (const char *const[]) {
         "at", "2026-09-17T05:47:50Z", "run_mode", "enabled", "power", "wheels",
         "est_params", "0.0002,0.000000001,10,0.0001,0.0001,0.001,0.0000001,0,0,0,0,0,0,0,2,0,0",
@@ -247,7 +248,7 @@ static void test_firehose(void)
     plan_set(&p.act[0], "ring_stop_by", "delete_blobs", err, sizeof err);
     plan_build_rows(&p, &rows, err, sizeof err);
     tap_okf(rows.n == 9 && strcmp(rows.v[0].cmd, "CTS1+agenda_delete_by_name(exec_blob_from_fs)") == 0
-            && strcmp(rows.v[1].cmd, "CTS1+exec_blob_from_fs(blobs/extended_beacon_v4.blob,0,9000)") == 0
+            && strcmp(rows.v[1].cmd, "CTS1+exec_blob_from_fs(blobs/extended_beacon_v5.blob,0,9000;5)") == 0
             && rows.v[1].exec_ms == rows.v[0].exec_ms + 10000,
             "delete_blobs: delete, then the beacon re-armed 10 s later");
     plan_rows_free(&rows);

@@ -299,9 +299,13 @@ int main(int argc, char **argv)
         snprintf(tle_src, sizeof tle_src, "%s", a.tle_path);
     } else {
 #ifdef WITH_SQLITE3
+        char err[700];
         if (orbit_ctx_tle_from_db(&c, sso_packet_db_path(), FRONTIERSAT_CATALOG,
-                                  0.5 * (jd0 + jd1), tle_src, sizeof tle_src) != 0)
+                                  0.5 * (jd0 + jd1), tle_src, sizeof tle_src,
+                                  err, sizeof err) != 0) {
+            fprintf(stderr, "%s\n", err);
             return 1;
+        }
 #else
         fprintf(stderr, "region_crossings: built without SQLite, so give a TLE file\n");
         return 1;

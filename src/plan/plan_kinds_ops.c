@@ -79,11 +79,11 @@ static const plan_field_t BEACON_FIELDS[] = {
       "message: the beacon's friendly text; stop_blobs: agenda_delete_by_name(exec_blob_from_fs), "
       "which stops EVERY self-rescheduling blob (beacon and GNSS ring alike)" },
     { "at", "At", F_TIME, "los+60s", 0, -1, NULL, "" },
-    { "blob", "Blob", F_TEXT, "blobs/extended_beacon_v4.blob", 0, -1, NULL, "" },
+    { "blob", "Blob", F_TEXT, "blobs/extended_beacon_v5.blob", 0, -1, NULL, "" },
     { "interval_ms", "Interval ms", F_INT, "9000", 1000, 3600000, NULL,
       "extended beacon or basic beacon period" },
-    { "extra_args", "Extra blob args", F_TEXT, "", 0, -1, NULL,
-      "appended after the interval with ';' (e.g. 5)" },
+    { "extra_args", "Extra blob args", F_TEXT, "5", 0, -1, NULL,
+      "appended after the interval with ';' (v5: stored beacons sent per run)" },
     { "message", "Message", F_TEXT, "Hello from CalgaryToSpace FrontierSat", 0, -1, NULL,
       "at most 41 characters" },
     { "repeat", "Repeat", F_INT, "1", 1, 100, NULL, "" },
@@ -261,23 +261,19 @@ const plan_kind_t PLAN_KIND_ADCS = {
 
 // ---- MPI run ----------------------------------------------------------------
 
-static const char *const MPI_TARGETS[] = { "time", "aurora", "cusp", "steve", "umbra", "box", NULL };
+static const char *const MPI_TARGETS[] = { "time", "aurora", "cusp", "steve", "umbra", NULL };
 static const char *const HEMIS[] = { "N", "S", "any", NULL };
 static const char *const DARK[] = { "any", "umbra", NULL };
 static const char *const POINTING[] = { "hold", "fixed", "pitch_scan", NULL };
 
 static const plan_field_t MPI_FIELDS[] = {
     { "target", "Target", F_ENUM, "time", 0, -1, MPI_TARGETS,
-      "where to run: a time you give, an auroral/cusp/STEVE crossing, the next umbra, or a "
-      "lat/lon box. Snap (t) fills start and stop from the orbit" },
+      "where to run: a time you give, an auroral, cusp or STEVE crossing, or an umbra. Snap (t) "
+      "fills start and stop from the orbit (region_crossings' quasi-dipole bands)" },
     { "hemi", "Hemisphere", F_ENUM, "N", 0, -1, HEMIS, "" },
     { "dark", "Darkness", F_ENUM, "any", 0, -1, DARK, "umbra: only crossings in the Earth's shadow" },
     { "nth", "Which crossing", F_INT, "1", 1, 50, NULL, "1 = the first after the uplink pass" },
     { "margin", "Margin", F_DUR, "30s", 0, 3600, NULL, "added before and after the crossing" },
-    { "qdlat", "QD latitude band", F_TEXT, "", 0, -1, NULL,
-      "lo,hi in degrees (empty: the region's usual band)" },
-    { "mlt", "MLT window", F_TEXT, "", 0, -1, NULL, "lo,hi in hours (empty: the region's)" },
-    { "box", "Lat/lon box", F_TEXT, "", 0, -1, NULL, "lat0,lat1,lon0,lon1 for target box" },
     { "start", "Start", F_TIME, "los+30m", 0, -1, NULL, "first MPI enable" },
     { "stop", "Stop", F_TIME, "los+35m", 0, -1, NULL, "last MPI disable" },
     { "snapped", "Snapped to", F_TEXT, "", 0, -1, NULL,
@@ -289,7 +285,7 @@ static const plan_field_t MPI_FIELDS[] = {
     { "power_lead", "Power-on lead", F_DUR, "9m", 0, 7200, NULL,
       "switch the MPI on this long before the start (0: assume it is on)" },
     { "power_off", "Power off after", F_BOOL, "1", 0, -1, NULL, "" },
-    { "no_temp_cutout", "Disable 60 C cut-out", F_BOOL, "0", 0, -1, NULL,
+    { "no_temp_cutout", "No 60 C cut-out", F_BOOL, "0", 0, -1, NULL,
       "config_set_int_var(MPI_max_temperature_shutoff_celcius,0), as the team has done "
       "before runs; it turns the firmware's over-temperature stop off" },
     { "mpi_cmd_hex", "MPI command", F_TEXT, "", 0, -1, NULL,
@@ -482,7 +478,7 @@ static const plan_field_t GNSS_FIELDS[] = {
       "agenda_delete_by_name(exec_blob_from_fs), which also stops the extended beacon, "
       "then re-arms the beacon" },
     { "beacon_rearm", "Beacon re-arm", F_TEXT,
-      "exec_blob_from_fs(blobs/extended_beacon_v4.blob,0,9000)", 0, -1, NULL,
+      "exec_blob_from_fs(blobs/extended_beacon_v5.blob,0,9000;5)", 0, -1, NULL,
       "sent after delete_blobs" },
     { "boot_wait", "Receiver boot wait", F_DUR, "60s", 0, 600, NULL,
       "from power-on to the first log request; OEM7 log requests do not survive a power cycle" },

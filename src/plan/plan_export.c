@@ -449,9 +449,9 @@ static int add_raw(plan_t *p, const raw_row_t *r, int have_tssent, long long anc
         return -1;
     }
     if (strncmp(cmd, "CTS1+", 5) == 0 || strncmp(cmd, "SSO+", 4) == 0)
-        snprintf(v, sizeof v, "%s", cmd);
+        snprintf(v, sizeof v, "%.*s", (int) sizeof v - 1, cmd);
     else
-        snprintf(v, sizeof v, "CTS1+%s", cmd);
+        snprintf(v, sizeof v, "CTS1+%.*s", (int) sizeof v - 6, cmd);
     size_t n = strlen(v);
     while (n > 0 && (v[n - 1] == '!' || isspace((unsigned char) v[n - 1]))) v[--n] = '\0';
     SET("cmd", v);
@@ -676,7 +676,7 @@ int plan_import_csv(plan_t *p, const char *text, char *err, size_t errn)
             } else if (strcasecmp(f[0], "End UTC") == 0 && n > 1) {
                 parse_sheet_time(f[1], &end);
             } else if (strcasecmp(f[0], "Notes") == 0 && n > 1 && p->title[0] == '\0') {
-                snprintf(p->title, sizeof p->title, "%s", f[1]);
+                snprintf(p->title, sizeof p->title, "%.*s", (int) sizeof p->title - 1, f[1]);
             } else if (strcmp(f[0], "Mode") == 0) {
                 for (int i = 0; i < n; ++i) map[i] = col_of(f[i]);
                 have_header = 1;
@@ -693,7 +693,7 @@ int plan_import_csv(plan_t *p, const char *text, char *err, size_t errn)
         raw_row_t r;
         memset(&r, 0, sizeof r);
         for (int i = 0; i < n; ++i)
-            if (map[i] >= 0) snprintf(r.cell[map[i]], CELL_MAX, "%s", f[i]);
+            if (map[i] >= 0) snprintf(r.cell[map[i]], CELL_MAX, "%.*s", CELL_MAX - 1, f[i]);
         if (add_raw(p, &r, 0, start, rec, err, errn) != 0) return -1;
         rows++;
     }
@@ -706,4 +706,21 @@ int plan_import_csv(plan_t *p, const char *text, char *err, size_t errn)
         p->los_ms = end;
     }
     return rows;
+}
+
+int plan_text_puts(plan_text_t *t, const char *s)
+{
+    return text_puts(t, s);
+}
+
+int plan_text_printf(plan_text_t *t, const char *fmt, ...)
+{
+    char buf[4096];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    if (n < 0) return -1;
+    if ((size_t) n >= sizeof buf) n = (int) sizeof buf - 1;
+    return text_add(t, buf, (size_t) n);
 }

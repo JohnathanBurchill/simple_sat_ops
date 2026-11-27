@@ -189,6 +189,10 @@ static void test_line_rules(void)
             "' #' inside the arguments is an error");
     tap_okf(one("CTS1+gnss_send_cmd_ascii(log bestxyzb once)", "arg-chars") == 0,
             "a plain receiver command passes");
+    tap_okf(one("CTS1+exec_blob_from_fs(blobs/bulk_downlink_start_v2.blob,0,mpi_data/{DATE}.mpi;0;0)",
+                "template-left") == 1, "a {DATE} left in a downlink's file: an error");
+    tap_okf(one("CTS1+exec_blob_from_fs(blobs/bulk_downlink_start_v2.blob,0,mpi_data/2026-11-28.mpi;0;0)",
+                "template-left") == 0, "a real file name passes");
 
     // Response file names
     plan_t p;

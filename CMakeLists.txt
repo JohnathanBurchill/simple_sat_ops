@@ -120,6 +120,8 @@ configure_file(${CMAKE_SOURCE_DIR}/cmake/sso_version.h.in
 # over the sso_ipc socket (see src/ipc/sso_*.c).
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(NCURSES ncurses)
+# The wide-character build, for mission_planner's box and block glyphs
+pkg_check_modules(NCURSESW ncursesw)
 pkg_check_modules(OPENSSL libcrypto)
 pkg_check_modules(SQLITE3 sqlite3)
 pkg_check_modules(RAYLIB raylib)
@@ -966,6 +968,24 @@ if (OPENSSL_FOUND AND SQLITE3_FOUND)
     target_link_packet_db(packet_db_selftest)
     target_link_sso_core(packet_db_selftest)
     list(APPEND SSO_TARGETS packet_db_selftest)
+
+    # The mission planner's status digest against a database written by
+    # packet_db.c and SatNOGS caches laid out as the lister writes them:
+    # the 24-hour edge, bad beacons kept out, a reboot, the newest beacon
+    # per source, observations counted once across hour and day caches.
+    if (SQLITE3_FOUND)
+        add_executable(plan_status_selftest unit_tests/plan_status_selftest.c
+                       src/plan/plan_status.c ${PLAN_CORE_SOURCES} ${PLAN_CHECK_SOURCES}
+                       src/beacon/beacon_cts1.c src/beacon/beacon_series.c src/orbit/bestxyz.c
+                       src/ipc/satnogs_cache.c)
+        target_include_directories(plan_status_selftest PRIVATE
+            ${UNIT_TESTS_INCLUDE} ${OPENSSL_INCLUDE_DIRS})
+        target_link_directories(plan_status_selftest PRIVATE ${OPENSSL_LIBRARY_DIRS})
+        target_link_libraries(plan_status_selftest PRIVATE ${OPENSSL_LIBRARIES} m Threads::Threads)
+        target_link_packet_db(plan_status_selftest)
+        target_link_sso_core(plan_status_selftest)
+        list(APPEND SSO_TARGETS plan_status_selftest)
+    endif()
 endif()
 
 # viewer_cache selftest: the cache file mpi_viewer and
@@ -1454,6 +1474,33 @@ if (SGP4SDP4_LIB)
         target_link_libraries(region_crossings PRIVATE ${SQLITE3_LIBRARIES})
     endif()
     list(APPEND SSO_TARGETS region_crossings)
+
+    # The mission planner: plans of activities expanded into agendas in the
+    # team's layout and checked before export, the orbit (passes, sunlight,
+    # region crossings) and the spacecraft's recent status beside them.
+    # Curses with wide characters for its box and block glyphs.
+    if (NCURSESW_FOUND)
+        add_executable(mission_planner utils/mission_planner.c
+                       utils/mission_planner_data.c utils/mission_planner_tui.c
+                       ${PLAN_CORE_SOURCES} ${PLAN_CHECK_SOURCES} src/plan/plan_status.c
+                       src/orbit/regions.c src/orbit/magcoords.c src/orbit/prediction.c
+                       src/orbit/oem.c src/orbit/tle_csv.c src/orbit/bestxyz.c
+                       src/ipc/sso_paths.c src/ipc/satnogs_cache.c
+                       src/beacon/beacon_cts1.c src/beacon/beacon_series.c
+                       src/ui/ui_textfield.c)
+        target_include_directories(mission_planner PRIVATE ${NCURSESW_INCLUDE_DIRS})
+        target_compile_options(mission_planner PRIVATE ${NCURSESW_CFLAGS_OTHER})
+        target_link_directories(mission_planner PRIVATE ${NCURSESW_LIBRARY_DIRS})
+        target_link_libraries(mission_planner PRIVATE ${NCURSESW_LIBRARIES}
+                              ${SGP4SDP4_LIB} Threads::Threads m)
+        if (SQLITE3_FOUND)
+            target_compile_definitions(mission_planner PRIVATE WITH_SQLITE3)
+            target_include_directories(mission_planner PRIVATE ${SQLITE3_INCLUDE_DIRS})
+            target_link_directories(mission_planner PRIVATE ${SQLITE3_LIBRARY_DIRS})
+            target_link_libraries(mission_planner PRIVATE ${SQLITE3_LIBRARIES})
+        endif()
+        list(APPEND SSO_TARGETS mission_planner)
+    endif()
 
     # The region and shadow search (src/orbit/regions.c) against the
     # crossings region_crossings printed before the search moved out of it,
