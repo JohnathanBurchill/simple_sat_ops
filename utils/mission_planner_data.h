@@ -30,6 +30,7 @@
 
 #include "plan.h"
 #include "plan_check.h"
+#include "plan_export.h"
 #include "plan_sim.h"
 #include "plan_status.h"
 #include "regions.h"
@@ -114,6 +115,9 @@ typedef struct {
 
     // The TrueType font for the review picture ("": the first one found)
     char font[1024];
+
+    // What mp_open found worth saying about the file it read
+    char open_note[256];
 } mp_app_t;
 
 void mp_init(mp_app_t *a);
@@ -155,11 +159,26 @@ int mp_is_uplink(const mp_app_t *a, const mp_pass_t *p);
 // The next pass at or after t whose peak is at least min_el, or NULL.
 const mp_pass_t *mp_next_pass(const mp_app_t *a, long long t, double min_el);
 
-// Write the agenda (named after the uplink AOS in local time) and the team
-// CSV beside it into dir; an existing agenda is kept unless force. path
-// gets the agenda's path. Returns 0, or -1 with err set.
-int mp_export(mp_app_t *a, const char *dir, int force, char *path, size_t pn,
-              char *err, size_t errn);
+// Why an agenda's commands must be held (written behind '#! ' so none is
+// sent), into why, and which reason: the plan does not build, the checks
+// report errors (unless allow_errors), or a brick-risk command (unless
+// allow_dangers). MP_HOLD_NONE and an empty why when they may be sent.
+enum { MP_HOLD_NONE, MP_HOLD_BUILD, MP_HOLD_ERRORS, MP_HOLD_DANGERS };
+int mp_hold_reason(const mp_app_t *a, int allow_errors, int allow_dangers, char *why, size_t n);
+
+// The agenda file as it is saved (see plan_io.h): the plan in '#:' lines,
+// the team's table and the commands, held when hold is a reason.
+int mp_agenda_text(const mp_app_t *a, const char *hold, plan_text_t *out);
+
+// Save the agenda to path and, when nothing is held, the team CSV beside
+// it (an older CSV there is removed when the commands are held). Returns
+// 0, or -1 with err set.
+int mp_write_agenda(mp_app_t *a, const char *path, const char *hold, char *err, size_t errn);
+
+// Read the plan from an agenda (or an older .plan file) and take path as
+// the plan's file. note says when the agenda's commands are not the ones
+// its plan writes. Returns 0, or -1 with err set.
+int mp_open(mp_app_t *a, const char *path, char *err, size_t errn, char *note, size_t nn);
 
 // The plan as a picture to post for review (see plan_summary.h), drawn
 // into path with a->font or the first monospace font found. Where it goes

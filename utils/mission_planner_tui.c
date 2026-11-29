@@ -11,7 +11,8 @@
                   block north, lower half south), and what the agenda has
                   each subsystem doing -- over the list of activities and
                   the selected one's fields and rows
-      3 Agenda    the lines that will be exported, coloured by finding
+      3 Agenda    the table and commands the saved agenda will hold,
+                  coloured by finding
       4 Findings  everything the checks found, Enter to go to it
 
     It draws with box and block characters, so it is built against the
@@ -50,6 +51,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
@@ -503,7 +505,7 @@ static void draw_bottom(ui_t *u)
         "j/k scroll  PgUp/PgDn page  g/G ends",
         "j/k select  Enter go to it",
     };
-    static const char GLOBAL[] = "w save plan  x export agenda  p picture  ? help  q quit";
+    static const char GLOBAL[] = "w save agenda  p picture  ? help  q quit";
     fill(LINES - 1, 0, COLS, A(u, C_BAR));
     if (u->msg[0]) {
         int kind = u->msg_attr == C_OK ? C_BAR_OK : u->msg_attr == C_WARN ? C_BAR_WARN
@@ -1274,13 +1276,14 @@ static void help_screen(ui_t *u)
         "Durations: 30s, 2m, 1h30m.  {DATE} and {TIME} in file names are the UTC start.",
         "",
         "On every tab:",
-        "w save the plan: the .plan file you open again and change",
-        "x export the agenda: the file simple_sat_ops sends, and the team CSV beside it",
+        "w save the agenda: the file simple_sat_ops sends, with the plan in its #: lines to",
+        "       open again and change, and the team CSV beside it. While the checks report",
+        "       an error its commands are held (written behind #!) and no CSV is written",
         "p the plan as a picture (the team's sheet and the findings) to post for approval:",
         "       written beside the agendas and put on the clipboard where there is one",
         "i import an agenda or team CSV    r re-read the packet database and SatNOGS    q quit",
         "",
-        "Severity: ☠ danger (brick risk)  ✖ error (blocks export)  ▲ warning  • note",
+        "Severity: ☠ danger (brick risk)  ✖ error (holds the commands)  ▲ warning  • note",
     };
     int n = (int)(sizeof LINES_ / sizeof LINES_[0]);
     draw_all(u);
@@ -1560,43 +1563,70 @@ static void snap(ui_t *u)
     say(u, C_OK, "snapped to %s", plan_get(x, "snapped"));
 }
 
+// Save the agenda, with the plan in its '#:' lines: back to the file the
+// plan came from, unless the uplink pass now names the agenda differently;
+// then, and for a new plan, ask where, offering the usual name.
 static int save(ui_t *u)
 {
     mp_app_t *a = u->a;
-    char path[1024];
-    if (a->plan_path[0]) {
+    recompute(u);
+    if (a->plan.aos_ms == 0) {
+        say(u, C_ERR, "choose the uplink pass first (u): the agenda is named after it");
+        return -1;
+    }
+    char name[64], path[1024];
+    plan_agenda_filename(a->plan.aos_ms, name, sizeof name);
+    const char *slash = strrchr(a->plan_path, '/');
+    const char *base = slash ? slash + 1 : a->plan_path;
+    const char *dot = strrchr(a->plan_path, '.');
+    int older = dot && strcmp(dot, ".plan") == 0;
+    if (a->plan_path[0] && !older && strcmp(base, name) == 0) {
         snprintf(path, sizeof path, "%s", a->plan_path);
     } else {
-        // A folder per pass, as the pass folders are kept: Plans/yyyymmdd/hhmmL/,
-        // the uplink AOS in local time, the clock the agenda is named by
-        char name[64] = "plan", sub[48] = "";
-        if (a->plan.aos_ms) {
-            plan_agenda_filename(a->plan.aos_ms, name, sizeof name);
-            char *e = strstr(name, "_agenda.txt");
-            if (e) *e = '\0';
-            char day[16], hm[16];
-            t_local(a->plan.aos_ms, day, sizeof day, "%Y%m%d");
-            t_local(a->plan.aos_ms, hm, sizeof hm, "%H%ML");
-            snprintf(sub, sizeof sub, "/%s/%s", day, hm);
-        }
-        snprintf(path, sizeof path, "%s/Plans%s/%s.plan", sso_operations_dir(), sub, name);
-        if (!prompt(u, "Save the plan as", path, sizeof path, NULL)) return -1;
+        if (a->plan_path[0] && !older)
+            snprintf(path, sizeof path, "%.*s%s", (int)(base - a->plan_path), a->plan_path, name);
+        else
+            snprintf(path, sizeof path, "%s/Agendas/%s", sso_operations_dir(), name);
+        if (!prompt(u, "Save the agenda as", path, sizeof path, NULL)) return -1;
+        struct stat st;
+        if (strcmp(path, a->plan_path) != 0 && stat(path, &st) == 0
+            && !confirm(u, "That agenda exists. Overwrite it?"))
+            return -1;
         char dir[1024];
         snprintf(dir, sizeof dir, "%s", path);
-        char *slash = strrchr(dir, '/');
-        if (slash) {
-            *slash = '\0';
+        char *end = strrchr(dir, '/');
+        if (end) {
+            *end = '\0';
             sso_mkdir_p(dir);
         }
     }
+    char hold[320];
+    int why = mp_hold_reason(a, 0, 0, hold, sizeof hold);
+    if (why == MP_HOLD_DANGERS) {
+        char word[32] = "";
+        if (prompt(u, "A brick-risk command: type DANGER to leave it ready to send (otherwise the "
+                   "commands are held)", word, sizeof word, NULL)
+            && strcmp(word, "DANGER") == 0)
+            why = mp_hold_reason(a, 0, 1, hold, sizeof hold);
+    }
     char err[512];
-    if (plan_save(&a->plan, path, err, sizeof err) != 0) {
+    if (mp_write_agenda(a, path, hold, err, sizeof err) != 0) {
         say(u, C_ERR, "%s", err);
         return -1;
     }
     snprintf(a->plan_path, sizeof a->plan_path, "%s", path);
     a->dirty = 0;
-    say(u, C_OK, "saved %s", path);
+    if (why != MP_HOLD_NONE) {
+        say(u, C_WARN, "saved %s with its commands held, and no CSV. %s (tab 4)", path, hold);
+        return 0;
+    }
+    int warns = 0, dangers = 0;
+    FILE *devnull = fopen("/dev/null", "w");
+    int errors = tcmd_lint_file(path, devnull, &warns, &dangers);
+    if (devnull) fclose(devnull);
+    say(u, errors || dangers ? C_ERR : C_OK,
+        "saved %s (+ .csv); simple_sat_ops' startup lint: %d error(s), %d danger(s), %d warning(s)",
+        path, errors, dangers, warns);
     return 0;
 }
 
@@ -1616,47 +1646,6 @@ static void post_picture(ui_t *u)
         say(u, C_OK, "the plan's picture is on the clipboard to paste, and in %s", path);
     else
         say(u, C_WARN, "wrote %s; %s", path, why);
-}
-
-static void export_agenda(ui_t *u)
-{
-    mp_app_t *a = u->a;
-    recompute(u);
-    int count[4];
-    plan_findings_count(&a->findings, count);
-    if (count[SEV_ERROR]) {
-        say(u, C_ERR, "not exported: %d error(s) (tab 4). From the command line, "
-            "--ignore-at-your-peril-all-tc-errors writes it anyway", count[SEV_ERROR]);
-        return;
-    }
-    if (count[SEV_DANGER]) {
-        char word[32] = "";
-        if (!prompt(u, "A brick-risk command: type DANGER to export it anyway", word, sizeof word, NULL)
-            || strcmp(word, "DANGER") != 0) {
-            say(u, C_WARN, "not exported");
-            return;
-        }
-    }
-    char dir[1024], path[1200], err[512];
-    snprintf(dir, sizeof dir, "%s/Agendas", sso_operations_dir());
-    if (mp_export(a, dir, 0, path, sizeof path, err, sizeof err) != 0) {
-        if (strstr(err, "exists") && confirm(u, "That agenda exists. Overwrite it?")) {
-            if (mp_export(a, dir, 1, path, sizeof path, err, sizeof err) != 0) {
-                say(u, C_ERR, "%s", err);
-                return;
-            }
-        } else {
-            say(u, C_ERR, "%s", err);
-            return;
-        }
-    }
-    int warns = 0, dangers = 0;
-    FILE *devnull = fopen("/dev/null", "w");
-    int errors = tcmd_lint_file(path, devnull, &warns, &dangers);
-    if (devnull) fclose(devnull);
-    say(u, errors || dangers ? C_ERR : C_OK,
-        "wrote %s (+ .csv); simple_sat_ops' startup lint: %d error(s), %d danger(s), %d warning(s)",
-        path, errors, dangers, warns);
 }
 
 static void import_file(ui_t *u)
@@ -1887,7 +1876,8 @@ int mp_tui_run(mp_app_t *a, int offline)
     start_orbit(&u);
     recompute(&u);
     centre_on(&u, (a->plan.aos_ms ? a->plan.aos_ms : now_ms()) + u.view_span / 2 - 3600000LL);
-    say(&u, 0, "%s", a->status.db_ok ? "" : a->status.db_err);
+    if (a->open_note[0]) say(&u, C_WARN, "%s", a->open_note);
+    else say(&u, 0, "%s", a->status.db_ok ? "" : a->status.db_err);
 
     int quit = 0;
     while (!quit) {
@@ -1935,7 +1925,6 @@ int mp_tui_run(mp_app_t *a, int offline)
             if (ch == '\t') { u.tab = (tab_t)((u.tab + 1) % TAB_N); continue; }
             if (ch == '?') { help_screen(&u); continue; }
             if (ch == 'w') { save(&u); continue; }
-            if (ch == 'x') { export_agenda(&u); continue; }
             if (ch == 'p') { post_picture(&u); continue; }
             if (ch == 'i') { import_file(&u); continue; }
             if (ch == 'r') {
