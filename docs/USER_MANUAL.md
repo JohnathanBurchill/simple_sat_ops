@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on the `planner` branch, commit
-`44903ba` (2026-11-27). This is a working draft.
+`38788e8` (2026-11-29). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -969,7 +969,7 @@ review it, or take apart what it recorded.
 | Tell apart two close catalog objects, or build a TLE from a downlinked fix | [`tle_compare`](#tle_compare) / [`tle_from_state`](#tle_from_state) |
 | Screen two satellites for a close approach (conjunction) | [`conjunction`](#conjunction) |
 | See when FrontierSat crosses the cusp, the nightside aurora or the STEVE zone | [`region_crossings`](#region_crossings) |
-| Plan a pass's agenda -- preamble, MPI over the aurora, GNSS, pictures, downlinks -- check it and export it, with the spacecraft's last 24 hours beside it | [`mission_planner`](#mission-planning-mission_planner) |
+| Plan a pass's agenda -- preamble, MPI over the aurora, GNSS, pictures, downlinks -- check it and save it, with the spacecraft's last 24 hours beside it | [`mission_planner`](#mission-planning-mission_planner) |
 | Sanity-check a command list before you send it | [`agenda_check`](#agenda-review-agenda_check) |
 | Plot a telemetry field over days or months | [`telemetry_browser`](#telemetry_browser) |
 | Pull frames out of a recorded capture offline | [Offline analysis tools](#offline-analysis-tools) |
@@ -1767,26 +1767,28 @@ telecommand -- and turns them into the `--tc-file` `simple_sat_ops`
 uplinks, in the same layout the team's spreadsheet tool
 (`cts1_spreadsheet_to_agenda.py`) writes: the plan's rows as a `#`
 table at the top, then each command with its Repeat copies in schedule
-order and its Random copies scattered through the file. Beside the
-plan it shows the orbit (passes over the station, sunlight and shadow,
+order and its Random copies scattered through the file. The agenda is
+also where the plan is kept: its first lines are the plan as `#:`
+comments, which `simple_sat_ops` skips, and opening the agenda in the
+planner reads the plan back from them. Beside the plan it shows the orbit (passes over the station, sunlight and shadow,
 the magnetic regions) and the spacecraft as last heard, and before it
 writes anything it checks the agenda well beyond the structural lint.
 
 ```text
-mission_planner [plan] [--tle=<file>] [--db=<path>] [--archive=<dir>] [--offline]
-mission_planner <plan> --check | --print | --export [--out=<dir>] [--force]
-mission_planner <plan> --summary=<file.png> [--font=<file.ttf>]
-mission_planner --import=<agenda.txt|sheet.csv> [--out=<plan>]
+mission_planner [agenda] [--tle=<file>] [--db=<path>] [--archive=<dir>] [--offline]
+mission_planner <agenda> --check | --print | --export [--out=<dir>] [--force]
+mission_planner <agenda> --summary=<file.png> [--font=<file.ttf>]
+mission_planner --import=<agenda.txt|sheet.csv> [--out=<agenda.txt>]
 mission_planner --status [--offline]
 ```
 
 | Flag | Effect |
 |------|--------|
-| `[plan]` | The `.plan` file to open (a new plan starts with a preamble). |
+| `[agenda]` | The agenda to open: the plan is read from its `#:` lines (a file that does not exist yet starts a new plan with a preamble). An older `.plan` file opens too. |
 | `--check` | List what the checks find; exit 4 on an error or danger. |
-| `--print` | Print the agenda to standard output. |
-| `--export` | Write the agenda and the team CSV (`--out=<dir>`, default `Operations/Agendas` under the data root). Refuses on an error unless `--ignore-at-your-peril-all-tc-errors`, and on a brick-risk command unless `--ignore-at-your-peril-dangerous-tcmds`, the same two gates as `simple_sat_ops`. Keeps an existing agenda of the same name unless `--force`. |
-| `--import=<file>` | Read an agenda's `#` table, or a team spreadsheet CSV, into a plan (`--out=<plan>`, default standard output). Each row becomes a Telecommand activity. |
+| `--print` | Print the agenda to standard output, as `--export` would write it. |
+| `--export` | Write the agenda again from its plan, back to its own file, with the team CSV beside it; `--out=<dir>` writes it into that folder under its usual name instead (an existing one is kept unless `--force`), and an older `.plan` file gets its agenda beside it. On an error the commands are held (written behind `#! `, so none is sent), no CSV is written and the exit status is 4; `--ignore-at-your-peril-all-tc-errors` leaves them ready to send. A brick-risk command is held the same way unless `--ignore-at-your-peril-dangerous-tcmds`. These are the same two gates as `simple_sat_ops`. |
+| `--import=<file>` | Read an agenda's `#` table, or a team spreadsheet CSV, into a plan and write it as an agenda (`--out=<agenda.txt>`, default standard output), held if the checks find an error. Each row becomes a Telecommand activity. |
 | `--status` | Print when the spacecraft was last heard, its latest beacon and its last 24 hours. |
 | `--tle=<file>` | The TLE to plan with (default: the packet database's FrontierSat TLE nearest the plan's window). |
 | `--db=`, `--archive=` | The packet database and SatNOGS archive (defaults: `$SSO_PACKET_DB`, then the data root's). |
@@ -1875,15 +1877,27 @@ is under [Activities](#activities).
      tssent on, the satellite runs only one copy.
    - In the top bar, check that the queue count leaves room in the 750
      slots, and that the time to send is shorter than the pass.
-9. **Save the plan.** Press `w`, on any tab.
-   - This saves the plan itself: the `.plan` file you open again to
-     change it. It is not what goes to the satellite; that is the agenda
-     in step 11.
-   - The first save asks for a file name and offers
-     `Operations/Plans/20261127/2325L/2026-11-27-T2325L.plan` under the
-     data root: a folder per pass, named by the uplink AOS's local date
-     and time.
-     Press Enter to accept it. Later saves go to the same file.
+9. **Save the agenda.** Press `w`, on any tab.
+   - It writes the agenda, the file `simple_sat_ops` sends:
+     `Operations/Agendas/2026-11-27-T2325L_agenda.txt` under the data
+     root, named by the uplink AOS in local time. The first save asks
+     for the name and offers that one; press Enter to accept it. Later
+     saves go to the same file, unless you have chosen another uplink
+     pass, when it asks again with the new name.
+   - The plan is kept in the same file, as `#:` comment lines at the
+     top. To change the plan later, open the agenda in the planner.
+   - The team CSV goes beside it, to import into the team's sheet (see
+     [The files](#the-files)).
+   - It then runs the lint that `simple_sat_ops` runs at startup, and
+     reports the result on the bottom line.
+   - While the checks report an error, the agenda is still saved, but
+     its commands are held: each is written behind `#! `, so
+     `simple_sat_ops` sends none of them, and no CSV is written. A
+     brick-risk command asks you to type `DANGER` to leave it ready to
+     send; anything else holds the commands.
+   - For a second look, `agenda_check <agenda.txt>` prints every line
+     with readable times. Its `DUP>` lines are the Random copies, and
+     are expected.
 10. **Post the plan for approval.** Press `p`.
     - The planner draws the plan as the team's sheet, with what the
       checks found under it, and saves it as
@@ -1893,19 +1907,8 @@ is under [Activities](#activities).
       the picture is on it too, ready to paste into the team's Discord.
       Over SSH there is no clipboard, so copy the file instead.
     - Wait for another operator to approve the plan before you fly it.
-      If you change the plan after that, post it again.
-11. **Export the agenda.** Press `x`, on any tab.
-    - It writes the agenda, the file `simple_sat_ops` sends:
-      `Operations/Agendas/2026-11-27-T2325L_agenda.txt`, with the team
-      CSV beside it.
-    - It then runs the lint that `simple_sat_ops` runs at startup, and
-      reports the result on the bottom line.
-    - An error stops the export. A brick-risk command asks you to type
-      `DANGER` first.
-    - For a second look, `agenda_check <agenda.txt>` prints every line
-      with readable times. Its `DUP>` lines are the Random copies, and
-      are expected.
-12. **Fly the pass.** This is the operator's part; see
+      If you change the plan after that, save it and post it again.
+11. **Fly the pass.** This is the operator's part; see
     [the `A` modal](#auto-telecommand-modal-a).
     - Before the pass, start `simple_sat_ops --control --tc-file
       <agenda.txt>`. Start it fresh for each pass, because the clock-sync
@@ -1914,7 +1917,7 @@ is under [Activities](#activities).
       tick the TX gates, and start the run.
     - The run sends the lines in order. The satellite queues each one
       and runs it at its own time.
-13. **Bring the recording down on a later pass.**
+12. **Bring the recording down on a later pass.**
     - The file is the one named in the enable row, here
       `mpi_data/2026-11-28_061351Z.mpi`.
     - Add a **File downlink** activity with that file to a later pass's
@@ -2025,7 +2028,7 @@ activity it is about.
 ![The Findings tab](figures/mission_planner/findings.png)
 
 The bottom line shows the current tab's keys at the left and, at the
-right, the keys that work on every tab: `w`, `x`, `p`, `?` and `q`. A
+right, the keys that work on every tab: `w`, `p`, `?` and `q`. A
 narrow terminal drops the tab's keys first; `?` lists them all.
 
 | Key | Action |
@@ -2041,7 +2044,7 @@ narrow terminal drops the tab's keys first; `?` lists them all.
 | `+` / `-` | Zoom (1 h to 48 h) |
 | `n` / `g` | Centre on now / on the selected activity |
 | PgUp / PgDn | Scroll the selected activity's pane: its commands, then its fields |
-| `w` / `x` / `i` | Save the plan (the `.plan` file you change later) / export the agenda that `simple_sat_ops` sends, and the team CSV / import an agenda or CSV. All three work on every tab. |
+| `w` / `i` | Save the agenda that `simple_sat_ops` sends, with the plan in its `#:` lines and the team CSV beside it (its commands held while the checks report an error) / import an agenda or CSV. Both work on every tab. |
 | `p` | Draw the plan as the team's sheet with the findings, to post for approval: a PNG beside the agendas, also put on the clipboard where there is one |
 | `r` | Re-read the packet database and list SatNOGS again |
 | `?` / `q` | Help / quit (asks if the plan is unsaved) |
@@ -2094,7 +2097,7 @@ checks flag it when a newer TLE moves that crossing by more than 30 s.
 ### What the checks catch
 
 The structural lint `simple_sat_ops` runs at startup runs on every
-line. On top of it, as errors (which block export) unless noted:
+line. On top of it, as errors (which hold the agenda's commands back) unless noted:
 
 - a line over the 215 characters the radio frame carries -- the `A`
   modal skips such a line;
@@ -2132,42 +2135,65 @@ what the spacecraft will do; read every warning before you fly it.
 
 ### The files
 
-A plan is a plain-text `.plan` file, one `key value` per line with
-`[kind]` opening each activity, so it can be read and diffed:
+The plan is kept in its agenda, `YYYY-MM-DD-THHMML_agenda.txt` (the
+uplink AOS in Edmonton time, as the team names them -- the host's
+time-zone database decides the offset, and recent releases keep Alberta
+on UTC-6 all year from 1 November 2026). Its first lines are the plan
+as `#:` comments, one `key value` per line with `[kind]` opening each
+activity, so it can be read and diffed; `simple_sat_ops` skips them
+like any other comment. The team's table and the commands follow,
+written from those lines:
 
 ```text
-format 1
-title Aurora N MPI
-uplink_aos 2026-11-28T05:24:30Z
-uplink_los 2026-11-28T05:33:13Z
-tssent_policy team
-seed 7
-
-[mpi_run]
-target aurora
-hemi N
-start 2026-11-28T06:59:30Z
-length 30s
-snapped aurora N 2026-11-28T06:59:30Z 2026-11-28T07:02:08Z
-pointing pitch_scan
-pitch_scan -30:15,30:15
+# mission_planner plan: the '#:' lines. Open this agenda in mission_planner
+# to change the plan; it writes the table and the commands from them.
+#: format 1
+#: title Aurora N MPI
+#: uplink_aos 2026-11-28T05:24:30Z
+#: uplink_los 2026-11-28T05:33:13Z
+#: tssent_policy team
+#: seed 7
+#:
+#: [mpi_run]
+#: target aurora
+#: hemi N
+#: start 2026-11-28T06:59:30Z
+#: length 30s
+#: snapped aurora N 2026-11-28T06:59:30Z 2026-11-28T07:02:08Z
+#: pointing pitch_scan
+#: pitch_scan -30:15,30:15
+...
 ```
 
-A plan file need only give the keys it changes. An `[mpi_run]` that
-gives a `stop` but no `length` records until its stop, so plans saved
-before runs had a length still mean what they did.
+The plan need only give the keys it changes. An `[mpi_run]` that gives
+a `stop` but no `length` records until its stop, so plans saved before
+runs had a length still mean what they did. Plans saved before they
+moved into the agenda, `.plan` files of the same lines without the
+`#:`, still open; saving one writes its agenda.
 
-Export writes `YYYY-MM-DD-THHMML_agenda.txt` (the uplink AOS in
-Edmonton time, as the team names them -- the host's time-zone database
-decides the offset, and recent releases keep Alberta on UTC-6 all year
-from 1 November 2026) and the team CSV beside it, then runs
-`simple_sat_ops`' startup lint on what it wrote. `@tssent` counts up
-from the uplink AOS, a second per Single row and per Interval entry, as
-the team's tool does (`tssent_policy exec` makes it equal each
-`@tsexec` instead); the Random copies are placed by the plan's `seed`,
-so the same plan always writes the same file. Importing an agenda reads
-its table, so an agenda written by the team's tool, by hand or by this
-one opens as a plan; the three flown agendas in
+The commands are written from the plan each time it is saved, so edit
+the plan, not the commands: opening an agenda whose commands are not
+the ones its plan writes says so, and the next save replaces them.
+While the checks report an error the commands are held, each behind
+`#! ` under a note at the top saying why, so `simple_sat_ops` sends
+none of them.
+
+Saving also writes the team CSV beside the agenda (`..._agenda.csv`),
+in the layout of the team's template: the Start UTC, End UTC and Notes
+rows, then a row per command with the sheet's nine columns. To put it
+in the team's Google Sheet as a new tab, use File, Import, Upload,
+choose the CSV and set Import location to "Insert new sheet(s)". Untick
+"Convert text to numbers, dates, and formulas" so the times stay as
+written. No CSV is written while the commands are held, and an older
+one beside the agenda is removed.
+
+Saving then runs `simple_sat_ops`' startup lint on what it wrote.
+`@tssent` counts up from the uplink AOS, a second per Single row and
+per Interval entry, as the team's tool does (`tssent_policy exec` makes
+it equal each `@tsexec` instead); the Random copies are placed by the
+plan's `seed`, so the same plan always writes the same file. Importing
+an agenda without a plan in it reads its table, so an agenda written by
+the team's tool or by hand becomes a plan; the three flown agendas in
 `unit_tests/fixtures/agendas` print back byte for byte.
 
 ### SatNOGS listings
@@ -5517,8 +5543,7 @@ values are not disturbed).
 | `/<satname>/TLEs/` (e.g. `/FrontierSat/TLEs/`, `$TLES`) | Dated TLE files, conventionally `<date>/tle-<date>.tle`, populated daily by `fetch_tle.sh` (see [First-run setup](#first-run-setup)). `simple_sat_ops --control` with no `<satellite_id>`, and `next_in_queue <satellite_name>`, both load the newest dated `*.tle` found here (searched recursively). Note: an explicit `--tle <path>` is **not** resolved under this directory - it is taken relative to the working directory (a CSV TLE is auto-converted to a temp `.tle`). |
 | `/FrontierSat/Operations/<yyyymmdd>/<HHMMLT>/` | Per-pass folder. Holds the pass's WAV, IQ, decoded frames, TLE snapshot, doppler / lo_offset / burst sidecars, and the end-of-pass spectrogram and waterfall PNG. |
 | `/FrontierSat/Operations/current` | Symlink the operator UI keeps pointing at the most recent pass folder. |
-| `/FrontierSat/Operations/Agendas/` | Agendas (`YYYY-MM-DD-THHMML_agenda.txt`) and the team CSVs beside them; where `mission_planner` exports. |
-| `/FrontierSat/Operations/Plans/yyyymmdd/hhmmL/` | `mission_planner` plans (`.plan`), a folder per uplink pass by its AOS in local time, offered as the place to save a new one. |
+| `/FrontierSat/Operations/Agendas/` | Agendas (`YYYY-MM-DD-THHMML_agenda.txt`) and the team CSVs beside them; where `mission_planner` offers to save a new plan, which it keeps in the agenda's `#:` lines. |
 | `/FrontierSat/captures/` | One-off `b210_rx_capture` outputs. |
 | `/FrontierSat/Testing/` | Bench captures and analysis. |
 | `~/.local/state/simple_sat_ops/active.tle` | Default TLE file (the `--tle` default). |
