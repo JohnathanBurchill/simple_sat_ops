@@ -15,7 +15,7 @@
 #include "ui.h"
 #include "version.h"
 
-// One line under each module in the palette
+// One line under each kind of activity in the right-click menu
 static const char *const KIND_BLURB[] = {
     "Clock sync, logging, beacon: every uplink starts here",
     "The extended beacon on or off, its message",
@@ -342,73 +342,6 @@ static void top_bar(State *state)
 
 // ---- left panel ---------------------------------------------------------------------------
 
-static void add_at_default(State *state, int kind)
-{
-    // Its default times, unmoved: model_add_activity places its first
-    // time where the kind's default puts it
-    char err[200] = "";
-    plan_t *p = &state->model.plan;
-    long long t = 0;
-    const plan_kind_t *k = PLAN_KINDS[kind];
-    for (int i = 0; i < k->n_fields; i++) {
-        if (k->fields[i].type != F_TIME) continue;
-        if (plan_time_ms(p, k->fields[i].def, &t, err, sizeof err) != 0) t = 0;
-        break;
-    }
-    int i = model_add_activity(state, kind, t, err, sizeof err);
-    if (i < 0) {
-        ui_toast(state, COL_ERROR, "%s", err);
-        return;
-    }
-    ui_select(state, i, -1);
-    ui_toast(state, kind_color(kind), "Added %s at its usual time; drag it where it belongs", k->title);
-}
-
-static void palette(State *state)
-{
-    Ui *u = &state->ui;
-    section(state, "MODULES", "drag onto the timeline");
-    for (int k = 0; k < PLAN_KIND_COUNT; k++) {
-        Clay_ElementId id = CLAY_IDI("kind", k);
-        int hov = hovered(state, id, CURSOR_GRAB);
-        Clay_Color kc = kind_color(k);
-        CLAY(id, { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .padding = { 8, 10, 6, 6 }, .childGap = 10, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } },
-                   .backgroundColor = hov ? COL_CARD_HI : COL_CARD, .cornerRadius = CLAY_CORNER_RADIUS(8),
-                   .border = { .color = hov ? col_alpha(kc, 0.7f) : COL_BORDER, .width = CLAY_BORDER_OUTSIDE(1) } }) {
-            CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIXED(42), SZ_FIXED(26) }, .childAlignment = { .x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_CENTER } },
-                           .backgroundColor = col_alpha(kc, 0.16f), .cornerRadius = CLAY_CORNER_RADIUS(6), .border = { .color = col_alpha(kc, 0.55f), .width = CLAY_BORDER_OUTSIDE(1) } }) {
-                text(state, kind_short(k), FONT_SANS_BOLD, FS_TINY, kc);
-            }
-            CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 1 }, .clip = { .horizontal = true } }) {
-                text(state, PLAN_KINDS[k]->title, FONT_SANS_SEMI, FS_LABEL, COL_TEXT);
-                text(state, KIND_BLURB[k], FONT_SANS, FS_TINY, COL_MUTED);
-            }
-        }
-        if (clicked(state, id)) {
-            u->palette_press_kind = k;
-            u->palette_press_x = state->in.x;
-            u->palette_press_y = state->in.y;
-        }
-    }
-    // A press on a card: a drag carries it to the timeline, a click adds it
-    if (u->palette_press_kind >= 0) {
-        float dx = state->in.x - u->palette_press_x, dy = state->in.y - u->palette_press_y;
-        if (dx * dx + dy * dy > DRAG_THRESHOLD_PX * DRAG_THRESHOLD_PX) {
-            // Dragged; if it was let go already, drop it now
-            timeline_begin_palette_drag(state, u->palette_press_kind);
-            if (!state->in.down) {
-                timeline_drop_palette(state, state->in.x, state->in.y);
-                state->tl.drag = DRAG_NONE;
-            }
-            u->palette_press_kind = -1;
-        } else if (!state->in.down) {
-            add_at_default(state, u->palette_press_kind);
-            u->palette_press_kind = -1;
-        }
-    }
-    if (state->tl.drag == DRAG_PALETTE) state->ui.cursor = CURSOR_GRABBING;
-}
-
 static void pass_list(State *state)
 {
     Orbit *o = &state->orbit;
@@ -469,8 +402,6 @@ static void left_panel(State *state)
 {
     CLAY(CLAY_ID("left"), { .layout = { .sizing = { SZ_FIXED(state->ui.left_w), SZ_GROW }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .padding = { 10, 10, 10, 10 }, .childGap = 6 },
                             .backgroundColor = COL_PANEL, .cornerRadius = CLAY_CORNER_RADIUS(RADIUS), .border = { .color = COL_BORDER, .width = CLAY_BORDER_OUTSIDE(1) } }) {
-        palette(state);
-        CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIXED(4) } } }) {}
         pass_list(state);
     }
 }
@@ -494,7 +425,7 @@ static void timeline_panel(State *state)
         CLAY(CLAY_ID("tlhead"), { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .padding = { 14, 10, 10, 2 }, .childGap = 12, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } } }) {
             CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM } }) {
                 text(state, m->plan.title[0] ? m->plan.title : "Untitled plan", FONT_SANS_BOLD, FS_TITLE, COL_TEXT);
-                text_wrap(state, "Scroll to zoom \xC2\xB7 drag to pan \xC2\xB7 drag a block to move it \xC2\xB7 select an MPI run, then click a crossing to snap it", FONT_SANS, FS_TINY, COL_FAINT);
+                text_wrap(state, "Right-click to add an activity there \xC2\xB7 scroll to zoom \xC2\xB7 drag to pan \xC2\xB7 drag a block to move it \xC2\xB7 select an MPI run, then click a crossing to snap it", FONT_SANS, FS_TINY, COL_FAINT);
             }
             // The elements' age lives here when the top bar has no room
             if (state->screen.css_w < 1380 && state->orbit.loaded == 1) {
@@ -933,7 +864,7 @@ static void inspector_plan(State *state)
     kv(state, "Random seed", s);
     divider();
     section(state, "HOW TO", NULL);
-    text_wrap(state, "Drag a module from the left onto the timeline, or click it to add it at its usual time. Click a block to edit it; drag it to move it. Select an MPI run and click an auroral crossing or the umbra to snap it there. Save agenda downloads the agenda simple_sat_ops sends, with the plan kept in its #: lines: Open it again to change the plan. While the checks report an error its commands are held. Team CSV is the sheet to import into the team's Google Sheet as a new tab, and Preview draws the picture to post for approval.", FONT_SANS, FS_LABEL, COL_MUTED);
+    text_wrap(state, "Right-click the timeline to add an activity at that time; an MPI run added on an auroral crossing or the umbra snaps to it. Click a block to edit it; drag it to move it. Select an MPI run and click an auroral crossing or the umbra to snap it there. Save agenda downloads the agenda simple_sat_ops sends, with the plan kept in its #: lines: Open it again to change the plan. While the checks report an error its commands are held. Team CSV is the sheet to import into the team's Google Sheet as a new tab, and Preview draws the picture to post for approval.", FONT_SANS, FS_LABEL, COL_MUTED);
 }
 
 static void right_panel(State *state)
@@ -989,8 +920,7 @@ static void preview_body(State *state, float w)
 static void help_body(State *state)
 {
     static const char *const rows[][2] = {
-        { "Drag a module", "onto the timeline to add it at that time" },
-        { "Click a module", "to add it at its usual time after the uplink" },
+        { "Right-click the timeline", "add an activity at that time (control-click or a two-finger click on a Mac); an MPI run added on a crossing or the umbra snaps to it" },
         { "Click a block", "to edit its fields on the right; drag it to move it" },
         { "MPI run + crossing", "select the run, then click an auroral crossing or the umbra" },
         { "Double-click a pass", "to make it the uplink pass" },
@@ -1056,6 +986,55 @@ static void modal(State *state)
     }
 }
 
+// The right-click menu: every kind of activity, to add at the time the
+// timeline was right-clicked at
+static void add_menu(State *state)
+{
+    Ui *u = &state->ui;
+    if (!u->menu_open) return;
+    float sw = state->screen.css_w, sh = state->screen.css_h;
+    float h = 12 + 44 + (float) PLAN_KIND_COUNT * (ADD_MENU_ROW_H + 2);
+    // Beside the pointer, kept on the page
+    float x = u->menu_x + 6, y = u->menu_y + 6;
+    if (x + ADD_MENU_W > sw - 8) x = u->menu_x - ADD_MENU_W - 6;
+    if (x < 8) x = 8;
+    if (y + h > sh - 8) y = sh - 8 - h;
+    if (y < 8) y = 8;
+    int snaps = u->menu_hit == HIT_XING || u->menu_hit == HIT_SHADOW;
+    CLAY(CLAY_ID("addmenu"), { .layout = { .sizing = { SZ_FIXED(ADD_MENU_W), SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .padding = { 6, 6, 6, 6 }, .childGap = 2 },
+                               .backgroundColor = { 15, 23, 42, 250 }, .cornerRadius = CLAY_CORNER_RADIUS(10),
+                               .border = { .color = COL_BORDER_HI, .width = CLAY_BORDER_OUTSIDE(1) },
+                               .floating = { .attachTo = CLAY_ATTACH_TO_ROOT, .offset = { x, y }, .zIndex = 90, .pointerCaptureMode = CLAY_POINTER_CAPTURE_MODE_CAPTURE } }) {
+        CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIXED(44) }, .padding = { 8, 8, 4, 4 }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 2 } }) {
+            char l[40], z[32], head[64];
+            fmt_local(u->menu_t, "%a %H:%M:%S L", l, sizeof l);
+            fmt_utc(u->menu_t, "%H:%M:%SZ", z, sizeof z);
+            snprintf(head, sizeof head, "Add at %s", l);
+            text(state, head, FONT_SANS_BOLD, FS_LABEL, COL_TEXT);
+            text(state, z, FONT_MONO, FS_TINY, COL_MUTED);
+        }
+        for (int k = 0; k < PLAN_KIND_COUNT; k++) {
+            Clay_ElementId id = CLAY_IDI("addk", k);
+            int hov = hovered(state, id, CURSOR_POINTER);
+            Clay_Color kc = kind_color(k);
+            int mpi = strcmp(PLAN_KINDS[k]->name, "mpi_run") == 0;
+            CLAY(id, { .layout = { .sizing = { SZ_GROW, SZ_FIXED(ADD_MENU_ROW_H) }, .padding = { 6, 8, 0, 0 }, .childGap = 10, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } },
+                       .backgroundColor = hov ? COL_CARD_HI : COL_NONE, .cornerRadius = CLAY_CORNER_RADIUS(7) }) {
+                CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIXED(42), SZ_FIXED(24) }, .childAlignment = { .x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_CENTER } },
+                               .backgroundColor = col_alpha(kc, 0.16f), .cornerRadius = CLAY_CORNER_RADIUS(6), .border = { .color = col_alpha(kc, 0.55f), .width = CLAY_BORDER_OUTSIDE(1) } }) {
+                    text(state, kind_short(k), FONT_SANS_BOLD, FS_TINY, kc);
+                }
+                CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 1 }, .clip = { .horizontal = true } }) {
+                    text(state, PLAN_KINDS[k]->title, FONT_SANS_SEMI, FS_LABEL, COL_TEXT);
+                    if (mpi && snaps) text(state, u->menu_hit == HIT_XING ? "Snaps to this crossing" : "Snaps to this stretch of umbra", FONT_SANS_SEMI, FS_TINY, COL_K_MPI);
+                    else text(state, KIND_BLURB[k], FONT_SANS, FS_TINY, COL_MUTED);
+                }
+            }
+            if (clicked(state, id)) timeline_add_from_menu(state, k);
+        }
+    }
+}
+
 // ---- the page ---------------------------------------------------------------------------------
 
 void ui_init(State *state)
@@ -1065,7 +1044,6 @@ void ui_init(State *state)
     u->selected_pass = -1;
     u->enum_open_field = -1;
     u->field_err_index = -1;
-    u->palette_press_kind = -1;
     u->tab = TAB_AGENDA;
 }
 
@@ -1101,6 +1079,11 @@ Clay_RenderCommandArray ui_layout(State *state)
     float w = state->screen.css_w;
     state->ui.left_w = w * 0.19f < 224 ? 224 : w * 0.19f > LEFT_W ? LEFT_W : w * 0.19f;
     state->ui.right_w = w * 0.24f < 284 ? 284 : w * 0.24f > RIGHT_W ? RIGHT_W : w * 0.24f;
+    // A press outside the right-click menu closes it and does nothing else
+    if (state->ui.menu_open && state->in.pressed && !state->in.taken && !Clay_PointerOver(CLAY_ID("addmenu"))) {
+        state->in.taken = 1;
+        state->ui.menu_open = 0;
+    }
     Clay_BeginLayout();
     CLAY(CLAY_ID("root"), { .layout = { .sizing = { SZ_GROW, SZ_GROW }, .layoutDirection = CLAY_TOP_TO_BOTTOM } }) {
         top_bar(state);
@@ -1113,6 +1096,7 @@ Clay_RenderCommandArray ui_layout(State *state)
             right_panel(state);
         }
         modal(state);
+        add_menu(state);
     }
     // A press that nothing took ends any text editing
     if (state->in.pressed && !state->in.taken && state->edit.target != EDIT_NONE) ui_stop_edit(state, 1);
@@ -1201,7 +1185,8 @@ static void shortcut(State *state, int key, int shift)
     Ui *u = &state->ui;
     PlanModel *m = &state->model;
     if (key == KEYQ_ESCAPE) {
-        if (u->modal != MODAL_NONE) u->modal = MODAL_NONE;
+        if (u->menu_open) u->menu_open = 0;
+        else if (u->modal != MODAL_NONE) u->modal = MODAL_NONE;
         else ui_select(state, -1, -1);
         return;
     }
