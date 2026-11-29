@@ -629,14 +629,28 @@ static void field_row(State *state, int act, int i)
     const plan_field_t *f = &a->kind->fields[i];
     char v[PLAN_VAL_MAX];
     snprintf(v, sizeof v, "%s", a->val[i]);
-    Clay_ElementId rid = CLAY_IDI("frow", i);
-    int hov = Clay_PointerOver(rid);
-    int editing = state->edit.target == EDIT_FIELD && state->edit.field == i;
-    CLAY(rid, { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 4 } }) {
-        CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } } }) {
-            text(state, f->label, FONT_SANS_SEMI, FS_SMALL, COL_MUTED);
+    Ui *u = &state->ui;
+    // The help is a tooltip over the field's name, after the pointer has
+    // rested there a while, so nothing below it moves
+    Clay_ElementId lid = CLAY_IDI("flabel", i);
+    int on_label = Clay_PointerOver(lid);
+    if (on_label) u->tip_now = i;
+    int tip = on_label && u->tip_field == i && GetTime() - u->tip_since >= HELP_TIP_DELAY_S && f->help && f->help[0];
+    CLAY(CLAY_IDI("frow", i), { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 4 } }) {
+        CLAY(lid, { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } } }) {
+            text(state, f->label, FONT_SANS_SEMI, FS_SMALL, tip ? COL_TEXT : COL_MUTED);
             spacer();
             text(state, f->key, FONT_MONO, FS_TINY, COL_FAINT);
+            if (tip) {
+                CLAY(CLAY_IDI("ftip", i), { .layout = { .sizing = { SZ_FIXED(u->right_w - 36), SZ_FIT }, .padding = { 10, 10, 7, 8 } },
+                                            .backgroundColor = { 16, 24, 44, 250 }, .cornerRadius = CLAY_CORNER_RADIUS(8),
+                                            .border = { .color = COL_BORDER_HI, .width = CLAY_BORDER_OUTSIDE(1) },
+                                            .floating = { .attachTo = CLAY_ATTACH_TO_PARENT,
+                                                          .attachPoints = { .element = CLAY_ATTACH_POINT_LEFT_BOTTOM, .parent = CLAY_ATTACH_POINT_LEFT_TOP },
+                                                          .offset = { 0, -4 }, .zIndex = 80, .pointerCaptureMode = CLAY_POINTER_CAPTURE_MODE_PASSTHROUGH } }) {
+                    text_wrap(state, f->help, FONT_SANS, FS_SMALL, COL_TEXT);
+                }
+            }
         }
         if (f->type == F_BOOL) {
             int on = strcmp(v, "1") == 0 || strcmp(v, "yes") == 0 || strcmp(v, "true") == 0;
@@ -649,10 +663,9 @@ static void field_row(State *state, int act, int i)
             enum_control(state, act, i, f, v);
         } else {
             edit_box(state, CLAY_IDI("fedit", i), EDIT_FIELD, i, v, 1);
-            if (f->type == F_TIME && !editing) resolved_time(state, v);
+            if (f->type == F_TIME) resolved_time(state, v);
         }
         if (state->ui.field_err_index == i && state->ui.field_err[0]) text_wrap(state, state->ui.field_err, FONT_SANS_SEMI, FS_SMALL, COL_ERROR);
-        if ((hov || editing) && f->help && f->help[0]) text_wrap(state, f->help, FONT_SANS, FS_SMALL, COL_FAINT);
     }
 }
 
@@ -922,6 +935,7 @@ static void help_body(State *state)
     static const char *const rows[][2] = {
         { "Right-click the timeline", "add an activity at that time (control-click or a two-finger click on a Mac); an MPI run added on a crossing or the umbra snaps to it" },
         { "Click a block", "to edit its fields on the right; drag it to move it" },
+        { "Rest on a field's name", "for 2 s to see what the field means" },
         { "MPI run + crossing", "select the run, then click an auroral crossing or the umbra" },
         { "Double-click a pass", "to make it the uplink pass" },
         { "Scroll / pinch", "zoom about the pointer; sideways or shift-scroll pans" },
@@ -1044,6 +1058,7 @@ void ui_init(State *state)
     u->selected_pass = -1;
     u->enum_open_field = -1;
     u->field_err_index = -1;
+    u->tip_field = -1;
     u->tab = TAB_AGENDA;
 }
 
@@ -1075,6 +1090,7 @@ Clay_RenderCommandArray ui_layout(State *state)
 {
     state->ui.arena_used = 0;
     state->ui.cursor = CURSOR_DEFAULT;
+    state->ui.tip_now = -1;
     // The side panels give way on narrower windows
     float w = state->screen.css_w;
     state->ui.left_w = w * 0.19f < 224 ? 224 : w * 0.19f > LEFT_W ? LEFT_W : w * 0.19f;
@@ -1097,6 +1113,11 @@ Clay_RenderCommandArray ui_layout(State *state)
         }
         modal(state);
         add_menu(state);
+    }
+    // The field name under the pointer: a new one starts the wait for its help
+    if (state->ui.tip_now != state->ui.tip_field) {
+        state->ui.tip_field = state->ui.tip_now;
+        state->ui.tip_since = GetTime();
     }
     // A press that nothing took ends any text editing
     if (state->in.pressed && !state->in.taken && state->edit.target != EDIT_NONE) ui_stop_edit(state, 1);

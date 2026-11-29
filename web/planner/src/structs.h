@@ -197,6 +197,11 @@ typedef struct
     int enum_open_field;
     char field_err[256];
     int field_err_index;
+    // The field whose name the pointer rests on, and since when; the one
+    // it is on in the frame being laid out
+    int tip_field;
+    double tip_since;
+    int tip_now;
     Toast toasts[MAX_TOASTS];
     Candidate cand[MAX_CANDIDATES];
     int n_cand;
