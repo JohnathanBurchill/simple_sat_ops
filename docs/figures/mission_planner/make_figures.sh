@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Makes the mission_planner pictures in docs/USER_MANUAL.md. It runs the
-# planner on demo.plan in a private tmux server 112 columns by 44 rows,
+# planner on demo_agenda.txt in a private tmux server 112 columns by 44 rows,
 # captures each screen with its colours, and draws the callouts on it with
 # termshot.c (the spec under each `render` below says where each one goes).
 #
@@ -36,12 +36,12 @@ cleanup() {
 trap cleanup EXIT
 
 cc -std=c99 -O2 -Wall -Wextra -o "$work/termshot" "$here/termshot.c"
-cp "$here/demo.plan" "$work/demo.plan"
+cp "$here/demo_agenda.txt" "$work/demo_agenda.txt"
 mkdir -p "$work/root"
 
 tm -f /dev/null new-session -d -s "$session" -x 112 -y 44 \
     "env TERM=xterm-256color TZ=America/Edmonton FRONTIERSAT_ROOT='$work/root' \
-     '$build/mission_planner' '$work/demo.plan' --offline --db='$db' --archive='$archive'"
+     '$build/mission_planner' '$work/demo_agenda.txt' --offline --db='$db' --archive='$archive'"
 tm set -s escape-time 0
 
 # Keys, then a moment for the screen to settle
@@ -120,7 +120,7 @@ EOF
 
 render topbar plan << 'EOF'
 crop|0|0|1|111
-segment|demo.plan|numt|The plan file; ● while it has unsaved changes
+segment|demo_agenda.txt|numt|The agenda the plan is kept in; ● while it has unsaved changes
 segment|uplink|numt|The uplink pass: AOS to LOS in UTC, then AOS in local time
 segment|✖|numt|Errors (✖) and warnings (▲) in the plan, listed in the Findings tab
 segment|heard|numt|Time since anything was last heard from the satellite, here or on SatNOGS: green under 3 h, amber under 12 h, red beyond
@@ -200,7 +200,7 @@ EOF
 
 render agenda agenda << EOF
 crop|2|0|42|111
-span|$agenda_name|timed|numt|The file export will write, named for the uplink AOS in local time; its lines, and how many have an execution time
+span|$agenda_name|timed|numt|The agenda w saves, named for the uplink AOS in local time; its lines, and how many have an execution time
 box|3|2|41|6|numb|Line number; ✖ or ▲ marks a line with a finding
 box|3|8|41|23|numb|When it runs, UTC and local; arrival means as soon as it arrives
 box|3|25|41|110|numb|The line as sent: the command bright, its tags dim, Random copies all dim
