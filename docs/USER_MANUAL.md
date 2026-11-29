@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on the `planner` branch, commit
-`e1ac6d4` (2026-11-29). This is a working draft.
+`3f1629b` (2026-11-29). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -2232,9 +2232,10 @@ selected activity's fields.
   the menu. It is added at that time. An MPI run added on an auroral
   crossing or the umbra snaps to it, and the menu says so.
 - **Changing one.** Click its block to edit its fields, or drag the
-  block to move it. To aim an MPI run, select it and click a crossing.
-  Scrolling zooms about the pointer; a sideways swipe, or dragging the
-  background, pans. `?` lists every key.
+  block to move it. Rest the pointer on a field's name for 2 s to
+  see what the field means. To aim an MPI run, select it and click a
+  crossing. Scrolling zooms about the pointer; a sideways swipe, or
+  dragging the background, pans. `?` lists every key.
 - **Save agenda** downloads `YYYY-MM-DD-THHMML_agenda.txt`, the same
   file `w` saves in the terminal planner, with the plan in its `#:`
   lines. While the checks report an error its commands are held.
