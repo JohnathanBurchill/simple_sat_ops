@@ -79,6 +79,9 @@ static void read_input(State *state, const float *v)
     in->wheel_x = v[6] / WHEEL_NOTCH_PX;
     in->wheel_y = -v[7] / WHEEL_NOTCH_PX;
     in->ctrl = v[8] > 0.5f;
+    in->right_pressed = v[13] > 0.5f;
+    in->right_x = v[14];
+    in->right_y = v[15];
     in->shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
     in->taken = 0;
     in->time_s = GetTime();
@@ -163,7 +166,7 @@ static void draw_sky(State *state)
 static void frame(void *arg)
 {
     State *state = arg;
-    float v[13] = { 0 };
+    float v[INPUT_SLOTS] = { 0 };
     js_frame_input(v);
     sync_screen(state, v);
     read_input(state, v);
@@ -195,7 +198,7 @@ int main(void)
     snprintf(state->version, sizeof state->version, "%s", BUILD_VERSION);
     mkdir(OUT_DIR, 0777);
     mkdir("/in", 0777);
-    float v[13] = { 0 };
+    float v[INPUT_SLOTS] = { 0 };
     js_frame_input(v);
     float dpr = v[2] < 1.0f ? 1.0f : v[2] > 3.0f ? 3.0f : v[2];
     state->screen.dpr = dpr;

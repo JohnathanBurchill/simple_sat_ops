@@ -1,9 +1,9 @@
 # Web mission planner
 
-`mission_planner` in a browser: drag activities onto a week-long timeline
-of FrontierSat's passes over RAO, the Earth's shadow and the auroral
-regions; edit them; check the agenda; save it; download the team's sheet;
-and preview the picture to post for approval.
+`mission_planner` in a browser: right-click a week-long timeline of
+FrontierSat's passes over RAO, the Earth's shadow and the auroral regions
+to add activities there; edit them; check the agenda; save it; download
+the team's sheet; and preview the picture to post for approval.
 
 It is C99 compiled to WebAssembly with raylib for drawing and Clay for
 layout. The plan model, checks, agenda, approval picture and orbit code

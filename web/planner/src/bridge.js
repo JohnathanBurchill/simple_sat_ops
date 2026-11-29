@@ -21,15 +21,18 @@ addToLibrary({
     HEAPF32[f + 10] = S.releases;
     HEAPF32[f + 11] = S.px;
     HEAPF32[f + 12] = S.py;
+    HEAPF32[f + 13] = S.rpresses;
+    HEAPF32[f + 14] = S.rx;
+    HEAPF32[f + 15] = S.ry;
     S.dx = S.dy = 0;
     S.ctrl = 0;
-    S.presses = S.releases = 0;
+    S.presses = S.releases = S.rpresses = 0;
   },
 
   // The pointer, wheel, paste and file drops, gathered between frames
   $sso_input: function () {
     if (Module.__sso) return Module.__sso;
-    const S = { x: 0, y: 0, px: 0, py: 0, down: 0, dx: 0, dy: 0, ctrl: 0, presses: 0, releases: 0, paste: '', keys: [] };
+    const S = { x: 0, y: 0, px: 0, py: 0, down: 0, dx: 0, dy: 0, ctrl: 0, presses: 0, releases: 0, rpresses: 0, rx: 0, ry: 0, paste: '', keys: [] };
     Module.__sso = S;
     const canvas = Module.canvas;
     const at = (e) => {
@@ -40,7 +43,8 @@ addToLibrary({
     window.addEventListener('pointermove', at, { passive: true });
     canvas.addEventListener('pointerdown', (e) => {
       at(e);
-      if (e.button !== 0) return;
+      // A control-click is the Mac's right click: the menu, not a press
+      if (e.button !== 0 || e.ctrlKey) return;
       S.down = 1;
       S.presses++;
       S.px = S.x;
@@ -73,7 +77,14 @@ addToLibrary({
       if (!code && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) code = 1000 + e.key.charCodeAt(0);
       if (code && S.keys.length < 64) S.keys.push(code + (e.shiftKey ? 100000 : 0));
     }, true);
-    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    // A right click (two fingers on a trackpad, or control-click): where it was
+    canvas.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      at(e);
+      S.rpresses++;
+      S.rx = S.x;
+      S.ry = S.y;
+    });
     window.addEventListener('dragover', (e) => e.preventDefault());
     window.addEventListener('drop', (e) => {
       e.preventDefault();

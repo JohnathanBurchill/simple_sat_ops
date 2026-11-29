@@ -138,12 +138,6 @@ void timeline_fit_plan(State *state)
     timeline_goto(state, a - pad, b + pad);
 }
 
-void timeline_begin_palette_drag(State *state, int kind)
-{
-    state->tl.drag = DRAG_PALETTE;
-    state->tl.palette_kind = kind;
-}
-
 // ---- lanes and hit testing ---------------------------------------------------------
 
 static void layout_lanes(Timeline *tl)
@@ -351,24 +345,22 @@ static void click(State *state, HitKind hit, int index)
     }
 }
 
-void timeline_drop_palette(State *state, float x, float y)
+void timeline_add_from_menu(State *state, int kind)
 {
-    Timeline *tl = &state->tl;
-    int kind = tl->palette_kind;
-    if (!in_plot(tl, x, y)) return;
-    long long t = snap_to_grid(tl, (long long) x_to_t(tl, x));
+    Ui *u = &state->ui;
+    u->menu_open = 0;
     char err[200] = "";
-    int i = model_add_activity(state, kind, t, err, sizeof err);
+    int i = model_add_activity(state, kind, u->menu_t, err, sizeof err);
     if (i < 0) {
         ui_toast(state, COL_ERROR, "%s", err);
         return;
     }
     select_activity(state, i);
-    // An MPI run dropped on a crossing or the umbra goes straight to it
-    int index;
-    HitKind hit = hit_test(state, x, y, &index);
-    if (strcmp(PLAN_KINDS[kind]->name, "mpi_run") == 0 && (hit == HIT_XING || hit == HIT_SHADOW)) snap_selected(state, hit, index);
-    else ui_toast(state, kind_color(kind), "Added %s", PLAN_KINDS[kind]->title);
+    // An MPI run added on a crossing or the umbra goes straight to it
+    if (strcmp(PLAN_KINDS[kind]->name, "mpi_run") == 0 && (u->menu_hit == HIT_XING || u->menu_hit == HIT_SHADOW))
+        snap_selected(state, u->menu_hit, u->menu_index);
+    else
+        ui_toast(state, kind_color(kind), "Added %s", PLAN_KINDS[kind]->title);
 }
 
 void timeline_input(State *state)
@@ -388,12 +380,24 @@ void timeline_input(State *state)
     tl->hover_x = -1;
     if (modal) {
         tl->drag = DRAG_NONE;
+        state->ui.menu_open = 0;
         return;
     }
+    // A right click on the plot opens the menu of activities to add there
+    // (another one moves it); while it is open, the timeline is still
+    if (in->right_pressed && tl->drag == DRAG_NONE && in_plot(tl, in->right_x, in->right_y)) {
+        Ui *u = &state->ui;
+        u->menu_open = 1;
+        u->menu_x = in->right_x;
+        u->menu_y = in->right_y;
+        u->menu_t = snap_to_grid(tl, (long long) x_to_t(tl, in->right_x));
+        u->menu_hit = hit_test(state, in->right_x, in->right_y, &u->menu_index);
+    }
+    if (state->ui.menu_open) return;
     int inside = in_box(tl, in->x, in->y);
     if (inside || tl->drag != DRAG_NONE) {
         tl->hover = hit_test(state, in->x, in->y, &tl->hover_index);
-        if (in_plot(tl, in->x, in->y) || tl->drag == DRAG_PALETTE || tl->drag == DRAG_MOVE_ACT) tl->hover_x = in->x;
+        if (in_plot(tl, in->x, in->y) || tl->drag == DRAG_MOVE_ACT) tl->hover_x = in->x;
     }
     // Wheel: zoom about the pointer; sideways or with shift, pan. One
     // gesture does one or the other: it keeps the axis it began on until
@@ -492,8 +496,6 @@ void timeline_input(State *state)
             int index;
             HitKind hit = hit_test(state, tl->press_x, tl->press_y, &index);
             click(state, hit, index);
-        } else if (tl->drag == DRAG_PALETTE) {
-            timeline_drop_palette(state, in->x, in->y);
         } else if (tl->drag == DRAG_MOVE_ACT && tl->drag_delta_ms != 0) {
             char d[32];
             fmt_dur((double) tl->drag_delta_ms / 1000.0, d, sizeof d);
@@ -844,6 +846,8 @@ void timeline_draw(State *state, Clay_BoundingBox box)
     float tag = nx - 15 < x0 ? x0 : nx - 15;
     gfx_rrect(state, tag, box.y + OVERVIEW_H + AXIS_H - 14, 30, 13, 3, COL_NOW);
     gfx_text(state, FONT_SANS_BOLD, FS_TINY, tag + 3, box.y + OVERVIEW_H + AXIS_H - 14, COL_TEXT, "NOW", 3);
+    // Where the right-click menu will add
+    if (state->ui.menu_open) gfx_rect(state, t_to_x(tl, (double) state->ui.menu_t) - 0.75f, box.y + OVERVIEW_H + AXIS_H, 1.5f, bottom - box.y - OVERVIEW_H - AXIS_H, COL_ACCENT);
     gfx_clip_pop(state);
     if (state->orbit.loaded != 1) {
         const char *msg = state->orbit.loaded == 0 ? "Loading the latest TLE\xE2\x80\xA6" : state->orbit.err;
@@ -999,12 +1003,13 @@ void timeline_draw_overlay(State *state)
     Input *in = &state->in;
     if (!tl->inited || state->ui.modal != MODAL_NONE) return;
     float top = tl->box.y + OVERVIEW_H, bottom = tl->box.y + tl->lanes_bottom;
+    // The right-click menu shows its own time
+    if (state->ui.menu_open) return;
     // Crosshair and its time
     if (tl->hover_x >= plot_x0(tl) && tl->hover_x <= plot_x0(tl) + plot_w(tl) && tl->drag != DRAG_PAN) {
         double t = x_to_t(tl, tl->hover_x);
-        if (tl->drag == DRAG_PALETTE) t = (double) snap_to_grid(tl, (long long) t);
         float x = t_to_x(tl, t);
-        gfx_rect(state, x, top + AXIS_H, 1, bottom - top - AXIS_H, col_alpha(COL_TEXT, tl->drag == DRAG_PALETTE ? 0.7f : 0.22f));
+        gfx_rect(state, x, top + AXIS_H, 1, bottom - top - AXIS_H, col_alpha(COL_TEXT, 0.22f));
         char u[32], l[32], s[80];
         fmt_utc((long long) t, "%H:%M:%SZ", u, sizeof u);
         fmt_local((long long) t, "%H:%M:%S L", l, sizeof l);
@@ -1014,25 +1019,6 @@ void timeline_draw_overlay(State *state)
         if (bx < plot_x0(tl)) bx = plot_x0(tl);
         gfx_rrect(state, bx, top + 2, tw, 16, 4, COL_TEXT);
         gfx_text(state, FONT_MONO, FS_TINY, bx + 6, top + 4, COL_BG0, s, (int) strlen(s));
-    }
-    if (tl->drag == DRAG_PALETTE) {
-        int k = tl->palette_kind;
-        Clay_Color c = kind_color(k);
-        const char *title = PLAN_KINDS[k]->title;
-        float w = gfx_measure(state, FONT_SANS_SEMI, FS_LABEL, title, (int) strlen(title)) + 34;
-        float x = in->x - 12, y = in->y - 14;
-        gfx_rrect(state, x + 3, y + 5, w, 28, 8, (Clay_Color) { 0, 0, 0, 120 });
-        gfx_rrect(state, x, y, w, 28, 8, col_alpha(c, 0.95f));
-        gfx_circle(state, x + 13, y + 14, 4, COL_BG0);
-        gfx_text(state, FONT_SANS_SEMI, FS_LABEL, x + 23, y + 6, COL_BG0, title, (int) strlen(title));
-        if (!in_plot(tl, in->x, in->y)) {
-            const char *hint = "Drop on the timeline";
-            gfx_text(state, FONT_SANS, FS_TINY, x + 4, y + 32, COL_MUTED, hint, (int) strlen(hint));
-        } else if (strcmp(PLAN_KINDS[k]->name, "mpi_run") == 0 && (tl->hover == HIT_XING || tl->hover == HIT_SHADOW)) {
-            const char *hint = "Drop to snap the run to this crossing";
-            gfx_text(state, FONT_SANS_SEMI, FS_TINY, x + 4, y + 32, COL_K_MPI, hint, (int) strlen(hint));
-        }
-        return;
     }
     if (tl->drag == DRAG_MOVE_ACT && tl->drag_act >= 0 && tl->drag_act < state->model.plan.n_act && state->model.ext) {
         const Extent *e = &state->model.ext[tl->drag_act];

@@ -29,7 +29,9 @@ typedef struct
     // Pointer in CSS pixels
     float x, y;
     int down, pressed, released;
+    // A right click this frame, and where
     int right_pressed;
+    float right_x, right_y;
     float wheel_x, wheel_y;
     int shift, ctrl;
     // A widget took this frame's press; nothing else acts on it
@@ -144,7 +146,6 @@ typedef struct
     long long drag_delta_ms;
     // The activity's time fields when the drag began
     char drag_orig[PLAN_MAX_FIELDS][PLAN_VAL_MAX];
-    int palette_kind;
     int inited;
     // Where each activity's block was drawn last frame, for hit testing
     Rectangle *act_rect;
@@ -202,8 +203,13 @@ typedef struct
     Texture2D preview;
     int preview_ok;
     char preview_err[256];
-    int palette_press_kind;
-    float palette_press_x, palette_press_y;
+    // The right-click menu of activities to add: open, where, the time
+    // there, and the crossing or umbra under it (an MPI run snaps to it)
+    int menu_open;
+    float menu_x, menu_y;
+    long long menu_t;
+    HitKind menu_hit;
+    int menu_index;
     // The text views' line counts and longest lines, rebuilt with the model
     int agenda_lines, file_lines;
     int agenda_cols, file_cols;

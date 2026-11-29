@@ -13,9 +13,8 @@ void timeline_input(State *state);
 void timeline_draw(State *state, Clay_BoundingBox box);
 // Tooltip and drag ghosts, over everything else
 void timeline_draw_overlay(State *state);
-// A palette card is being dragged
-void timeline_begin_palette_drag(State *state, int kind);
-// Add the dragged module where it was let go, if that is on the timeline
-void timeline_drop_palette(State *state, float x, float y);
+// Add an activity of PLAN_KINDS[kind] at the time the right-click menu
+// was opened at; an MPI run opened on a crossing or the umbra snaps to it
+void timeline_add_from_menu(State *state, int kind);
 
 #endif // TIMELINE_H

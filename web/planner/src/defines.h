@@ -60,6 +60,11 @@
 #define AXIS_H 40
 #define OVERVIEW_H 26
 #define DRAG_THRESHOLD_PX 4.0f
+// Numbers the page hands over each frame (bridge.h, js_frame_input)
+#define INPUT_SLOTS 16
+// The right-click menu of activities: its width and each row's height
+#define ADD_MENU_W 300
+#define ADD_MENU_ROW_H 42
 
 // Clay sizing shorthands
 #define SZ_GROW CLAY_SIZING_GROW(0)

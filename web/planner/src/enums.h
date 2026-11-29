@@ -47,8 +47,7 @@ typedef enum
     DRAG_PRESS,
     DRAG_PAN,
     DRAG_MOVE_ACT,
-    DRAG_OVERVIEW,
-    DRAG_PALETTE
+    DRAG_OVERVIEW
 } DragMode;
 
 typedef enum
