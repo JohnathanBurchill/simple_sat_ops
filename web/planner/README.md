@@ -1,0 +1,43 @@
+# Web mission planner
+
+`mission_planner` in a browser: drag activities onto a week-long timeline
+of FrontierSat's passes over RAO, the Earth's shadow and the auroral
+regions; edit them; check the agenda; save it; download the team's sheet;
+and preview the picture to post for approval.
+
+It is C99 compiled to WebAssembly with raylib for drawing and Clay for
+layout. The plan model, checks, agenda, approval picture and orbit code
+are the same files `mission_planner` and `simple_sat_ops` build
+(`src/plan`, `src/proto`, `src/orbit`, `sgp4sdp4`), so the web planner
+and the terminal one agree. Everything runs in the page; the only thing
+it fetches is `tle/latest.tle`.
+
+## Run it on this machine
+
+```bash
+web/planner/build.sh    # needs emcc and raylib's source (RAYLIB_SRC, default ~/src/raylib/src)
+web/planner/serve.sh    # then open http://localhost:8080
+```
+
+`build.sh` puts the newest FrontierSat set from `~/FrontierSat/TLEs/` in
+`dist/tle/latest.tle`; `TLE_FILE=<file>` picks another.
+
+## The files
+
+Save agenda downloads `YYYY-MM-DD-THHMML_agenda.txt`, the file
+`simple_sat_ops` sends. The plan is kept in it, as `#:` comment lines at
+the top, so there is no separate plan file: Open (or dropping the agenda
+on the page) reads the plan back, in this page or in `mission_planner`.
+While the checks report an error, the commands are held: written behind
+`#! `, so none can be sent.
+
+Team CSV downloads the same plan as the team's sheet. To add it to the
+team's Google Sheet as a new tab: File, Import, Upload, then "Insert new
+sheet(s)", with "Convert text to numbers, dates, and formulas" unticked.
+There is no sheet while the commands are held.
+
+## Publishing
+
+`pages.yml` is a draft workflow that builds the page, fetches the day's
+TLE from CelesTrak and deploys both to GitHub Pages, once a day and on
+each change.

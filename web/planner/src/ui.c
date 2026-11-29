@@ -1,0 +1,1448 @@
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "raylib.h"
+
+#include "bridge.h"
+#include "gfx.h"
+#include "model.h"
+#include "orbit.h"
+#include "share.h"
+#include "timeline.h"
+#include "ui.h"
+#include "version.h"
+
+// One line under each module in the palette
+static const char *const KIND_BLURB[] = {
+    "Clock sync, logging, beacon: every uplink starts here",
+    "The extended beacon on or off, its message",
+    "Run mode, estimation, control, SD log",
+    "Record the MPI over a region or in the dark",
+    "The BESTXYZB ring, or a firehose session",
+    "Set the boom camera up and take a picture",
+    "Bulk downlink of a file, in requests",
+    "One telecommand, once or at intervals",
+};
+
+// ---- frame arena and text --------------------------------------------------------------
+
+static void *arena(State *state, int n)
+{
+    n = (n + 7) & ~7;
+    if (state->ui.arena_used + n > UI_ARENA_BYTES) return NULL;
+    void *p = state->ui.arena + state->ui.arena_used;
+    state->ui.arena_used += n;
+    return p;
+}
+
+static Clay_String str(State *state, const char *s)
+{
+    int n = (int) strlen(s);
+    char *p = arena(state, n + 1);
+    if (p == NULL) return CLAY_STRING("");
+    memcpy(p, s, (size_t) n + 1);
+    Clay_String r = { .isStaticallyAllocated = false, .length = n, .chars = p };
+    return r;
+}
+
+static Clay_String strf(State *state, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static Clay_String strf(State *state, const char *fmt, ...)
+{
+    char buf[2048];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    return str(state, buf);
+}
+
+static Clay_TextElementConfig *tc(int font, int size, Clay_Color c)
+{
+    return CLAY_TEXT_CONFIG({ .fontId = (uint16_t) font, .fontSize = (uint16_t) size, .textColor = c, .wrapMode = CLAY_TEXT_WRAP_NONE });
+}
+
+static Clay_TextElementConfig *tcw(int font, int size, Clay_Color c)
+{
+    return CLAY_TEXT_CONFIG({ .fontId = (uint16_t) font, .fontSize = (uint16_t) size, .textColor = c, .wrapMode = CLAY_TEXT_WRAP_WORDS, .lineHeight = (uint16_t) (size + 5) });
+}
+
+static void text(State *state, const char *s, int font, int size, Clay_Color c)
+{
+    CLAY_TEXT(str(state, s), tc(font, size, c));
+}
+
+static void text_wrap(State *state, const char *s, int font, int size, Clay_Color c)
+{
+    CLAY_TEXT(str(state, s), tcw(font, size, c));
+}
+
+static Custom *custom(State *state, CustomKind kind, int a, int b, float value, const char *s)
+{
+    Custom *c = arena(state, (int) sizeof(Custom));
+    if (c == NULL) return NULL;
+    memset(c, 0, sizeof *c);
+    c->kind = kind;
+    c->a = a;
+    c->b = b;
+    c->value = value;
+    if (s) c->text = str(state, s).chars;
+    return c;
+}
+
+void ui_toast(State *state, Clay_Color color, const char *fmt, ...)
+{
+    Ui *u = &state->ui;
+    // Shift the older ones up; the newest goes last
+    for (int i = 0; i < MAX_TOASTS - 1; i++) u->toasts[i] = u->toasts[i + 1];
+    Toast *t = &u->toasts[MAX_TOASTS - 1];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(t->msg, sizeof t->msg, fmt, ap);
+    va_end(ap);
+    t->color = color;
+    t->until_s = GetTime() + 3.2;
+}
+
+// ---- widgets ----------------------------------------------------------------------------
+
+static int clicked(State *state, Clay_ElementId id)
+{
+    if (!state->in.pressed || state->in.taken) return 0;
+    if (!Clay_PointerOver(id)) return 0;
+    state->in.taken = 1;
+    return 1;
+}
+
+static int hovered(State *state, Clay_ElementId id, Cursor cursor)
+{
+    int h = Clay_PointerOver(id);
+    if (h) state->ui.cursor = cursor;
+    return h;
+}
+
+static int button(State *state, Clay_ElementId id, const char *label, ButtonStyle style, int enabled)
+{
+    int hov = enabled && hovered(state, id, CURSOR_POINTER);
+    Clay_Color bg = COL_NONE, fg = COL_TEXT, border = COL_BORDER;
+    int h = style == BTN_SUBTLE ? 26 : 32;
+    switch (style) {
+        case BTN_PRIMARY:
+            bg = hov ? col_mix(COL_ACCENT, COL_TEXT, 0.25f) : COL_ACCENT;
+            fg = COL_ACCENT_INK;
+            border = bg;
+            break;
+        case BTN_DANGER:
+            bg = hov ? col_alpha(COL_DANGER, 0.25f) : col_alpha(COL_DANGER, 0.1f);
+            fg = COL_ERROR;
+            border = col_alpha(COL_DANGER, 0.5f);
+            break;
+        case BTN_SUBTLE:
+            bg = hov ? COL_CARD_HI : COL_CARD;
+            fg = COL_MUTED;
+            border = COL_BORDER;
+            break;
+        default:
+            bg = hov ? COL_CARD_HI : col_alpha(COL_CARD, 0.6f);
+            border = hov ? COL_BORDER_HI : COL_BORDER;
+            break;
+    }
+    if (!enabled) {
+        bg = col_alpha(bg, 0.4f);
+        fg = COL_FAINT;
+        border = col_alpha(border, 0.4f);
+    }
+    CLAY(id, { .layout = { .sizing = { SZ_FIT, SZ_FIXED(h) }, .padding = { 12, 12, 0, 0 }, .childAlignment = { .x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_CENTER } },
+               .backgroundColor = bg, .cornerRadius = CLAY_CORNER_RADIUS(7), .border = { .color = border, .width = CLAY_BORDER_OUTSIDE(1) } }) {
+        text(state, label, style == BTN_PRIMARY ? FONT_SANS_BOLD : FONT_SANS_SEMI, style == BTN_SUBTLE ? FS_SMALL : FS_LABEL, fg);
+    }
+    return enabled && clicked(state, id);
+}
+
+static void spacer(void)
+{
+    CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIXED(1) } } }) {}
+}
+
+static void divider(void)
+{
+    CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIXED(1) } }, .backgroundColor = COL_BORDER }) {}
+}
+
+static void section(State *state, const char *title, const char *hint)
+{
+    CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .childGap = 6, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }, .padding = { 2, 2, 4, 2 } } }) {
+        text(state, title, FONT_SANS_BOLD, FS_TINY, COL_FAINT);
+        spacer();
+        if (hint) text(state, hint, FONT_SANS, FS_TINY, COL_FAINT);
+    }
+}
+
+static int chip(State *state, Clay_ElementId id, Clay_Color dot, const char *label, int clickable)
+{
+    int hov = clickable && hovered(state, id, CURSOR_POINTER);
+    CLAY(id, { .layout = { .sizing = { SZ_FIT, SZ_FIXED(30) }, .padding = { 10, 12, 0, 0 }, .childGap = 7, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } },
+               .backgroundColor = hov ? COL_CARD_HI : COL_CARD, .cornerRadius = CLAY_CORNER_RADIUS(15), .border = { .color = col_alpha(dot, 0.45f), .width = CLAY_BORDER_OUTSIDE(1) } }) {
+        CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIXED(8), SZ_FIXED(8) } }, .backgroundColor = dot, .cornerRadius = CLAY_CORNER_RADIUS(4) }) {}
+        text(state, label, FONT_SANS_SEMI, FS_SMALL, COL_TEXT);
+    }
+    return clickable && clicked(state, id);
+}
+
+static void ui_start_edit(State *state, EditTarget target, int field, const char *value)
+{
+    if (state->edit.target != EDIT_NONE) ui_stop_edit(state, 1);
+    TextEdit *e = &state->edit;
+    snprintf(e->buf, sizeof e->buf, "%s", value);
+    e->len = (int) strlen(e->buf);
+    e->caret = e->len;
+    e->target = target;
+    e->field = field;
+    e->blink_t = GetTime();
+    state->ui.field_err[0] = '\0';
+    state->ui.field_err_index = -1;
+}
+
+void ui_stop_edit(State *state, int commit)
+{
+    TextEdit *e = &state->edit;
+    if (e->target == EDIT_NONE) return;
+    EditTarget target = e->target;
+    e->target = EDIT_NONE;
+    if (!commit) return;
+    char err[256] = "";
+    switch (target) {
+        case EDIT_FIELD: {
+            int act = state->ui.selected_act;
+            if (act < 0 || act >= state->model.plan.n_act) break;
+            const plan_activity_t *a = &state->model.plan.act[act];
+            if (strcmp(a->val[e->field], e->buf) == 0) break;
+            if (model_set_field(state, act, e->field, e->buf, err, sizeof err) != 0) {
+                snprintf(state->ui.field_err, sizeof state->ui.field_err, "%s", err);
+                state->ui.field_err_index = e->field;
+            }
+            break;
+        }
+        case EDIT_TITLE:
+            snprintf(state->model.plan.title, sizeof state->model.plan.title, "%s", e->buf);
+            state->model.dirty = 1;
+            break;
+        default:
+            break;
+    }
+}
+
+void ui_select(State *state, int act, int pass)
+{
+    ui_stop_edit(state, 1);
+    state->ui.selected_act = act;
+    state->ui.selected_pass = pass;
+    state->ui.enum_open_field = -1;
+    state->ui.field_err[0] = '\0';
+    state->ui.field_err_index = -1;
+}
+
+static void edit_box(State *state, Clay_ElementId id, EditTarget target, int field, const char *value, int mono)
+{
+    TextEdit *e = &state->edit;
+    int editing = e->target == target && (target != EDIT_FIELD || e->field == field);
+    int hov = hovered(state, id, CURSOR_TEXT);
+    Custom *c = custom(state, CUSTOM_EDITBOX, editing, 0, (float) mono, editing ? e->buf : value);
+    Clay_Color border = editing ? COL_ACCENT : hov ? COL_BORDER_HI : COL_BORDER;
+    CLAY(id, { .layout = { .sizing = { SZ_GROW, SZ_FIXED(30) } }, .backgroundColor = editing ? COL_BG0 : hov ? COL_CARD_HI : COL_CARD,
+               .cornerRadius = CLAY_CORNER_RADIUS(6), .border = { .color = border, .width = CLAY_BORDER_OUTSIDE(1) }, .custom = { .customData = c } }) {}
+    if (clicked(state, id) && !editing) ui_start_edit(state, target, field, value);
+}
+
+static int toggle(State *state, Clay_ElementId id, int on)
+{
+    hovered(state, id, CURSOR_POINTER);
+    Custom *c = custom(state, CUSTOM_TOGGLE, on, 0, 0, NULL);
+    CLAY(id, { .layout = { .sizing = { SZ_FIXED(40), SZ_FIXED(22) } }, .custom = { .customData = c } }) {}
+    return clicked(state, id);
+}
+
+// ---- top bar ----------------------------------------------------------------------------
+
+static void top_bar(State *state)
+{
+    PlanModel *m = &state->model;
+    Orbit *o = &state->orbit;
+    CLAY(CLAY_ID("top"), { .layout = { .sizing = { SZ_GROW, SZ_FIXED(TOPBAR_H) }, .padding = { 16, GAP, 0, 0 }, .childGap = 10, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } } }) {
+        CLAY(CLAY_ID("logo"), { .layout = { .sizing = { SZ_FIXED(34), SZ_FIXED(34) } }, .custom = { .customData = custom(state, CUSTOM_LOGO, 0, 0, 0, NULL) } }) {}
+        // What fits shows: the narrower the window, the less of the bar
+        float w = state->screen.css_w;
+        CLAY(CLAY_ID("brand"), { .layout = { .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 0 } }) {
+            text(state, w >= 1180 ? "FrontierSat Mission Planner" : "FrontierSat", FONT_SANS_BOLD, FS_BIG, COL_TEXT);
+            text(state, w >= 1500 ? "CTS-SAT-1  \xC2\xB7  plans for the RAO ground station" : "CTS-SAT-1 planner", FONT_SANS, FS_SMALL, COL_MUTED);
+        }
+        spacer();
+        // The elements, and how old they are
+        if (w < 1380) {
+            // In the timeline's header instead
+        } else if (o->loaded == 1) {
+            double age_d = (double) (now_ms() - o->epoch_ms) / 86400000.0;
+            Clay_Color c = age_d < 2 ? COL_OK : age_d < 5 ? COL_WARN : COL_ERROR;
+            char e[32], s[96];
+            fmt_utc(o->epoch_ms, "%d %b %H:%MZ", e, sizeof e);
+            snprintf(s, sizeof s, "TLE %s  \xC2\xB7  %.1f d old", e, age_d);
+            chip(state, CLAY_ID("tlechip"), c, s, 0);
+        } else {
+            chip(state, CLAY_ID("tlechip"), o->loaded == 0 ? COL_FAINT : COL_ERROR, o->loaded == 0 ? "Loading TLE\xE2\x80\xA6" : "No TLE", 0);
+        }
+        if (m->plan.aos_ms) {
+            char t[48], s[128], d[32];
+            fmt_local(m->plan.aos_ms, "%a %d %b %H:%M L", t, sizeof t);
+            fmt_dur((double) (m->plan.los_ms - m->plan.aos_ms) / 1000.0, d, sizeof d);
+            int pi = orbit_pass_at(state, m->plan.aos_ms);
+            if (pi >= 0 && w >= 1500) snprintf(s, sizeof s, "Uplink %s  \xC2\xB7  %.0f\xC2\xB0  \xC2\xB7  %s", t, o->passes[pi].max_el, d);
+            else if (pi >= 0) snprintf(s, sizeof s, "Uplink %s  \xC2\xB7  %.0f\xC2\xB0", t, o->passes[pi].max_el);
+            else snprintf(s, sizeof s, "Uplink %s", t);
+            if (chip(state, CLAY_ID("upchip"), COL_UPLINK, s, 1)) timeline_goto(state, (double) m->plan.aos_ms - 20 * 60000.0, (double) m->plan.los_ms + 60 * 60000.0);
+        } else {
+            chip(state, CLAY_ID("upchip"), COL_FAINT, "No uplink pass", 0);
+        }
+        if (w >= 1260) {
+            char s[96];
+            int bad = m->count[SEV_ERROR] + m->count[SEV_DANGER];
+            Clay_Color c = m->count[SEV_DANGER] ? COL_DANGER : bad ? COL_ERROR : m->count[SEV_WARN] ? COL_WARN : COL_OK;
+            if (bad) snprintf(s, sizeof s, "%d error%s  \xC2\xB7  %d warning%s", bad, bad == 1 ? "" : "s", m->count[SEV_WARN], m->count[SEV_WARN] == 1 ? "" : "s");
+            else if (m->count[SEV_WARN]) snprintf(s, sizeof s, "No errors  \xC2\xB7  %d warning%s", m->count[SEV_WARN], m->count[SEV_WARN] == 1 ? "" : "s");
+            else snprintf(s, sizeof s, "All checks pass");
+            if (chip(state, CLAY_ID("checkchip"), c, s, 1)) state->ui.tab = TAB_FINDINGS;
+        }
+        if (w >= 1640) CLAY(CLAY_ID("clock"), { .layout = { .layoutDirection = CLAY_TOP_TO_BOTTOM, .padding = { 8, 8, 0, 0 }, .childAlignment = { .x = CLAY_ALIGN_X_RIGHT } } }) {
+            char l[32], u[32];
+            long long t = now_ms();
+            fmt_local(t, "%H:%M:%S L", l, sizeof l);
+            fmt_utc(t, "%H:%M:%SZ", u, sizeof u);
+            text(state, l, FONT_MONO, FS_LABEL, COL_TEXT);
+            text(state, u, FONT_MONO, FS_TINY, COL_MUTED);
+        }
+        if (button(state, CLAY_ID("bnew"), "New", BTN_GHOST, 1)) {
+            if (m->plan.n_act > 1 && GetTime() > state->ui.new_armed_until) {
+                state->ui.new_armed_until = GetTime() + 3.0;
+                ui_toast(state, COL_WARN, "Click New again to drop this plan and start another");
+            } else {
+                ui_select(state, -1, -1);
+                model_new_plan(state);
+                state->ui.new_armed_until = 0;
+                ui_toast(state, COL_OK, "Started a new plan");
+            }
+        }
+        if (button(state, CLAY_ID("bopen"), "Open\xE2\x80\xA6", BTN_GHOST, 1)) js_pick_file();
+        if (button(state, CLAY_ID("bcsv"), w >= 1380 ? "Team CSV" : "CSV", BTN_GHOST, m->plan.aos_ms != 0)) share_download_csv(state);
+        if (button(state, CLAY_ID("bprev"), "Preview", BTN_GHOST, m->plan.aos_ms != 0)) ui_open_preview(state);
+        if (button(state, CLAY_ID("bsave"), w >= 1380 ? "Save agenda" : "Save", BTN_PRIMARY, m->plan.aos_ms != 0)) share_download_agenda(state);
+        if (button(state, CLAY_ID("bhelp"), "?", BTN_GHOST, 1)) state->ui.modal = MODAL_HELP;
+    }
+}
+
+// ---- left panel ---------------------------------------------------------------------------
+
+static void add_at_default(State *state, int kind)
+{
+    // Its default times, unmoved: model_add_activity places its first
+    // time where the kind's default puts it
+    char err[200] = "";
+    plan_t *p = &state->model.plan;
+    long long t = 0;
+    const plan_kind_t *k = PLAN_KINDS[kind];
+    for (int i = 0; i < k->n_fields; i++) {
+        if (k->fields[i].type != F_TIME) continue;
+        if (plan_time_ms(p, k->fields[i].def, &t, err, sizeof err) != 0) t = 0;
+        break;
+    }
+    int i = model_add_activity(state, kind, t, err, sizeof err);
+    if (i < 0) {
+        ui_toast(state, COL_ERROR, "%s", err);
+        return;
+    }
+    ui_select(state, i, -1);
+    ui_toast(state, kind_color(kind), "Added %s at its usual time; drag it where it belongs", k->title);
+}
+
+static void palette(State *state)
+{
+    Ui *u = &state->ui;
+    section(state, "MODULES", "drag onto the timeline");
+    for (int k = 0; k < PLAN_KIND_COUNT; k++) {
+        Clay_ElementId id = CLAY_IDI("kind", k);
+        int hov = hovered(state, id, CURSOR_GRAB);
+        Clay_Color kc = kind_color(k);
+        CLAY(id, { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .padding = { 8, 10, 6, 6 }, .childGap = 10, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } },
+                   .backgroundColor = hov ? COL_CARD_HI : COL_CARD, .cornerRadius = CLAY_CORNER_RADIUS(8),
+                   .border = { .color = hov ? col_alpha(kc, 0.7f) : COL_BORDER, .width = CLAY_BORDER_OUTSIDE(1) } }) {
+            CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIXED(42), SZ_FIXED(26) }, .childAlignment = { .x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_CENTER } },
+                           .backgroundColor = col_alpha(kc, 0.16f), .cornerRadius = CLAY_CORNER_RADIUS(6), .border = { .color = col_alpha(kc, 0.55f), .width = CLAY_BORDER_OUTSIDE(1) } }) {
+                text(state, kind_short(k), FONT_SANS_BOLD, FS_TINY, kc);
+            }
+            CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 1 }, .clip = { .horizontal = true } }) {
+                text(state, PLAN_KINDS[k]->title, FONT_SANS_SEMI, FS_LABEL, COL_TEXT);
+                text(state, KIND_BLURB[k], FONT_SANS, FS_TINY, COL_MUTED);
+            }
+        }
+        if (clicked(state, id)) {
+            u->palette_press_kind = k;
+            u->palette_press_x = state->in.x;
+            u->palette_press_y = state->in.y;
+        }
+    }
+    // A press on a card: a drag carries it to the timeline, a click adds it
+    if (u->palette_press_kind >= 0) {
+        float dx = state->in.x - u->palette_press_x, dy = state->in.y - u->palette_press_y;
+        if (dx * dx + dy * dy > DRAG_THRESHOLD_PX * DRAG_THRESHOLD_PX) {
+            // Dragged; if it was let go already, drop it now
+            timeline_begin_palette_drag(state, u->palette_press_kind);
+            if (!state->in.down) {
+                timeline_drop_palette(state, state->in.x, state->in.y);
+                state->tl.drag = DRAG_NONE;
+            }
+            u->palette_press_kind = -1;
+        } else if (!state->in.down) {
+            add_at_default(state, u->palette_press_kind);
+            u->palette_press_kind = -1;
+        }
+    }
+    if (state->tl.drag == DRAG_PALETTE) state->ui.cursor = CURSOR_GRABBING;
+}
+
+static void pass_list(State *state)
+{
+    Orbit *o = &state->orbit;
+    PlanModel *m = &state->model;
+    section(state, "UPLINK PASSES", "double-click to choose");
+    CLAY(CLAY_ID("passes"), { .layout = { .sizing = { SZ_GROW, SZ_GROW }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 2 },
+                              .clip = { .vertical = true, .childOffset = Clay_GetScrollOffset() } }) {
+        long long now = now_ms();
+        int shown = 0;
+        for (int i = 0; i < o->n_passes && shown < 60; i++) {
+            const Pass *p = &o->passes[i];
+            if (p->los_ms < now || p->max_el < MIN_UPLINK_EL) continue;
+            shown++;
+            Clay_ElementId id = CLAY_IDI("pass", i);
+            int hov = hovered(state, id, CURSOR_POINTER);
+            int up = m->plan.aos_ms && p->aos_ms / 1000 * 1000 == m->plan.aos_ms;
+            int sel = state->ui.selected_pass == i;
+            Clay_Color bg = up ? col_alpha(COL_UPLINK, 0.12f) : sel ? COL_CARD_HI : hov ? COL_CARD : COL_NONE;
+            char day[32], hm[32], d[32], el[16];
+            fmt_local(p->aos_ms, "%a %d %b", day, sizeof day);
+            fmt_local(p->aos_ms, "%H:%M L", hm, sizeof hm);
+            fmt_dur((double) (p->los_ms - p->aos_ms) / 1000.0, d, sizeof d);
+            snprintf(el, sizeof el, "%.0f\xC2\xB0", p->max_el);
+            CLAY(id, { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .padding = { 8, 10, 5, 5 }, .childGap = 10, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } },
+                       .backgroundColor = bg, .cornerRadius = CLAY_CORNER_RADIUS(7),
+                       .border = { .color = up ? col_alpha(COL_UPLINK, 0.6f) : sel ? COL_BORDER_HI : COL_NONE, .width = CLAY_BORDER_OUTSIDE(1) } }) {
+                CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIXED(86), SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM } }) {
+                    text(state, day, FONT_SANS, FS_TINY, up ? COL_UPLINK : COL_MUTED);
+                    text(state, hm, FONT_SANS_SEMI, FS_BODY, COL_TEXT);
+                }
+                CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 4 } }) {
+                    text(state, d, FONT_SANS, FS_TINY, COL_MUTED);
+                    CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIXED(5) } }, .custom = { .customData = custom(state, CUSTOM_ELBAR, up, 0, (float) p->max_el, NULL) } }) {}
+                }
+                text(state, el, FONT_SANS_BOLD, FS_BODY, up ? COL_UPLINK : COL_TEXT);
+            }
+            if (clicked(state, id)) {
+                Timeline *tl = &state->tl;
+                int dbl = tl->last_click_hit == HIT_PASS && tl->last_click_index == i && GetTime() - tl->last_click_s < 0.35;
+                tl->last_click_hit = HIT_PASS;
+                tl->last_click_index = i;
+                tl->last_click_s = GetTime();
+                ui_select(state, -1, i);
+                if (dbl) {
+                    model_set_uplink(state, p);
+                    ui_toast(state, COL_UPLINK, "Uplink pass set: %s %s", day, hm);
+                }
+                double span = state->tl.goal_t1 - state->tl.goal_t0;
+                if (span > 12 * 3600000.0) span = 6 * 3600000.0;
+                timeline_goto(state, (double) p->peak_ms - span * 0.3, (double) p->peak_ms + span * 0.7);
+            }
+        }
+        if (shown == 0) text(state, o->loaded == 1 ? "No passes above 5\xC2\xB0 this week" : "Waiting for the TLE", FONT_SANS, FS_SMALL, COL_FAINT);
+    }
+}
+
+static void left_panel(State *state)
+{
+    CLAY(CLAY_ID("left"), { .layout = { .sizing = { SZ_FIXED(state->ui.left_w), SZ_GROW }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .padding = { 10, 10, 10, 10 }, .childGap = 6 },
+                            .backgroundColor = COL_PANEL, .cornerRadius = CLAY_CORNER_RADIUS(RADIUS), .border = { .color = COL_BORDER, .width = CLAY_BORDER_OUTSIDE(1) } }) {
+        palette(state);
+        CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIXED(4) } } }) {}
+        pass_list(state);
+    }
+}
+
+// ---- timeline panel -------------------------------------------------------------------------
+
+static void legend_dot(State *state, Clay_Color c, const char *label)
+{
+    CLAY_AUTO_ID({ .layout = { .childGap = 5, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } } }) {
+        CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIXED(10), SZ_FIXED(10) } }, .backgroundColor = c, .cornerRadius = CLAY_CORNER_RADIUS(3) }) {}
+        text(state, label, FONT_SANS, FS_TINY, COL_MUTED);
+    }
+}
+
+static void timeline_panel(State *state)
+{
+    PlanModel *m = &state->model;
+    CLAY(CLAY_ID("tlpanel"), { .layout = { .sizing = { SZ_GROW, SZ_GROW }, .layoutDirection = CLAY_TOP_TO_BOTTOM },
+                               .backgroundColor = COL_PANEL, .cornerRadius = CLAY_CORNER_RADIUS(RADIUS), .border = { .color = COL_BORDER, .width = CLAY_BORDER_OUTSIDE(1) } }) {
+        float cw = state->screen.css_w - state->ui.left_w - state->ui.right_w - 4 * GAP;
+        CLAY(CLAY_ID("tlhead"), { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .padding = { 14, 10, 10, 2 }, .childGap = 12, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } } }) {
+            CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM } }) {
+                text(state, m->plan.title[0] ? m->plan.title : "Untitled plan", FONT_SANS_BOLD, FS_TITLE, COL_TEXT);
+                text_wrap(state, "Scroll to zoom \xC2\xB7 drag to pan \xC2\xB7 drag a block to move it \xC2\xB7 select an MPI run, then click a crossing to snap it", FONT_SANS, FS_TINY, COL_FAINT);
+            }
+            // The elements' age lives here when the top bar has no room
+            if (state->screen.css_w < 1380 && state->orbit.loaded == 1) {
+                double age_d = (double) (now_ms() - state->orbit.epoch_ms) / 86400000.0;
+                char s[48];
+                snprintf(s, sizeof s, "TLE %.1f d old", age_d);
+                chip(state, CLAY_ID("tlechip2"), age_d < 2 ? COL_OK : age_d < 5 ? COL_WARN : COL_ERROR, s, 0);
+            }
+            if (cw >= 900) {
+                legend_dot(state, COL_CUSP, "cusp");
+                legend_dot(state, COL_AURORA, "aurora");
+                legend_dot(state, COL_STEVE, "STEVE");
+                legend_dot(state, COL_UMBRA, "umbra");
+                legend_dot(state, COL_UPLINK, "uplink");
+            }
+            if (button(state, CLAY_ID("zfit"), "Fit plan", BTN_SUBTLE, 1)) timeline_fit_plan(state);
+            if (button(state, CLAY_ID("znow"), "Now", BTN_SUBTLE, 1)) {
+                double span = state->tl.goal_t1 - state->tl.goal_t0;
+                double t = (double) now_ms();
+                timeline_goto(state, t - span * 0.2, t + span * 0.8);
+            }
+            if (button(state, CLAY_ID("zweek"), "Week", BTN_SUBTLE, state->orbit.loaded == 1)) timeline_goto(state, (double) state->orbit.t0_ms, (double) state->orbit.t1_ms);
+        }
+        CLAY(CLAY_ID("timeline"), { .layout = { .sizing = { SZ_GROW, SZ_GROW } }, .custom = { .customData = custom(state, CUSTOM_TIMELINE, 0, 0, 0, NULL) } }) {}
+    }
+    Timeline *tl = &state->tl;
+    if (tl->hover == HIT_ACT) state->ui.cursor = CURSOR_GRAB;
+    if (tl->drag == DRAG_MOVE_ACT || tl->drag == DRAG_PAN || tl->drag == DRAG_OVERVIEW) state->ui.cursor = CURSOR_GRABBING;
+    else if (tl->hover == HIT_PASS || tl->hover == HIT_FINDING) state->ui.cursor = CURSOR_POINTER;
+    else if ((tl->hover == HIT_XING || tl->hover == HIT_SHADOW) && state->ui.selected_act >= 0 && state->ui.selected_act < m->plan.n_act
+             && strcmp(m->plan.act[state->ui.selected_act].kind->name, "mpi_run") == 0)
+        state->ui.cursor = CURSOR_POINTER;
+}
+
+// ---- bottom panel -------------------------------------------------------------------------
+
+static void findings_list(State *state)
+{
+    PlanModel *m = &state->model;
+    if (m->findings.n == 0) {
+        text(state, "Nothing to report: the agenda passes every check.", FONT_SANS, FS_BODY, COL_OK);
+        return;
+    }
+    for (int i = 0; i < m->findings.n; i++) {
+        const plan_finding_t *f = &m->findings.v[i];
+        Clay_Color c = f->sev >= SEV_DANGER ? COL_DANGER : f->sev >= SEV_ERROR ? COL_ERROR : f->sev >= SEV_WARN ? COL_WARN : COL_INFO;
+        Clay_ElementId id = CLAY_IDI("find", i);
+        int hov = hovered(state, id, CURSOR_POINTER);
+        CLAY(id, { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .padding = { 8, 8, 5, 5 }, .childGap = 10 }, .backgroundColor = hov ? COL_CARD : COL_NONE, .cornerRadius = CLAY_CORNER_RADIUS(6) }) {
+            CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIXED(64), SZ_FIXED(20) }, .childAlignment = { .x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_CENTER } },
+                           .backgroundColor = col_alpha(c, 0.15f), .cornerRadius = CLAY_CORNER_RADIUS(5), .border = { .color = col_alpha(c, 0.5f), .width = CLAY_BORDER_OUTSIDE(1) } }) {
+                text(state, plan_sev_label(f->sev), FONT_SANS_BOLD, FS_TINY, c);
+            }
+            CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 2 } }) {
+                char head[160] = "";
+                int k = snprintf(head, sizeof head, "%s", f->code);
+                if (f->act >= 0 && f->act < m->plan.n_act) k += snprintf(head + k, sizeof head - (size_t) k, "  \xC2\xB7  %s #%d", m->plan.act[f->act].kind->title, f->act + 1);
+                if (f->t_ms) {
+                    char t[32];
+                    fmt_local(f->t_ms, "%a %H:%M:%S L", t, sizeof t);
+                    snprintf(head + k, sizeof head - (size_t) k, "  \xC2\xB7  %s", t);
+                }
+                text(state, head, FONT_MONO, FS_TINY, COL_MUTED);
+                text_wrap(state, f->msg, FONT_SANS, FS_LABEL, COL_TEXT);
+            }
+        }
+        if (clicked(state, id)) {
+            if (f->act >= 0 && f->act < m->plan.n_act) ui_select(state, f->act, -1);
+            if (f->t_ms) {
+                double span = state->tl.goal_t1 - state->tl.goal_t0;
+                if (span > 6 * 3600000.0) span = 2 * 3600000.0;
+                timeline_goto(state, (double) f->t_ms - span / 2, (double) f->t_ms + span / 2);
+            }
+        }
+    }
+}
+
+static void bottom_panel(State *state)
+{
+    PlanModel *m = &state->model;
+    Ui *u = &state->ui;
+    CLAY(CLAY_ID("bottom"), { .layout = { .sizing = { SZ_GROW, SZ_FIXED(BOTTOM_H) }, .layoutDirection = CLAY_TOP_TO_BOTTOM },
+                              .backgroundColor = COL_PANEL, .cornerRadius = CLAY_CORNER_RADIUS(RADIUS), .border = { .color = COL_BORDER, .width = CLAY_BORDER_OUTSIDE(1) } }) {
+        CLAY(CLAY_ID("tabs"), { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .padding = { 10, 10, 8, 6 }, .childGap = 4, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } } }) {
+            for (int t = 0; t < TAB_COUNT; t++) {
+                char label[64];
+                if (t == TAB_AGENDA) snprintf(label, sizeof label, "Agenda  %d", m->entries.n);
+                else if (t == TAB_FINDINGS) snprintf(label, sizeof label, "Findings  %d", m->findings.n);
+                else snprintf(label, sizeof label, m->hold[0] ? "Agenda file  \xC2\xB7  held" : "Agenda file");
+                Clay_ElementId id = CLAY_IDI("tab", t);
+                int on = u->tab == (BottomTab) t;
+                int hov = hovered(state, id, CURSOR_POINTER);
+                CLAY(id, { .layout = { .sizing = { SZ_FIT, SZ_FIXED(28) }, .padding = { 12, 12, 0, 0 }, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } },
+                           .backgroundColor = on ? COL_CARD_HI : hov ? COL_CARD : COL_NONE, .cornerRadius = CLAY_CORNER_RADIUS(7) }) {
+                    text(state, label, on ? FONT_SANS_BOLD : FONT_SANS_SEMI, FS_LABEL, on ? COL_TEXT : COL_MUTED);
+                }
+                if (clicked(state, id)) u->tab = (BottomTab) t;
+            }
+            spacer();
+            if (u->tab != TAB_FINDINGS) {
+                char nm[96];
+                snprintf(nm, sizeof nm, u->tab == TAB_AGENDA ? "table and commands" : "%s_agenda.txt", m->name);
+                text(state, nm, FONT_MONO, FS_TINY, COL_FAINT);
+                if (button(state, CLAY_ID("bcopy"), "Copy", BTN_SUBTLE, 1)) share_copy_text(state, u->tab == TAB_AGENDA ? 0 : 1);
+            }
+        }
+        divider();
+        CLAY(CLAY_ID("bview"), { .layout = { .sizing = { SZ_GROW, SZ_GROW }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .padding = { 8, 8, 6, 6 }, .childGap = 2 },
+                                 .clip = { .horizontal = true, .vertical = true, .childOffset = Clay_GetScrollOffset() } }) {
+            if (u->tab == TAB_FINDINGS) {
+                findings_list(state);
+            } else if (u->tab == TAB_AGENDA && m->build_err[0]) {
+                text_wrap(state, "The plan does not build, so there is no agenda yet:", FONT_SANS_SEMI, FS_BODY, COL_ERROR);
+                text_wrap(state, m->build_err, FONT_MONO, FS_SMALL, COL_TEXT);
+            } else {
+                int which = u->tab == TAB_AGENDA ? 0 : 1;
+                int lines = which == 0 ? u->agenda_lines : u->file_lines;
+                // As wide as its longest line, so the view scrolls sideways
+                int cols = which == 0 ? u->agenda_cols : u->file_cols;
+                float tw = TEXT_GUTTER_W + 24 + (float) cols * gfx_measure(state, FONT_MONO, FS_SMALL, "0", 1);
+                CLAY(CLAY_IDI("textview", which), { .layout = { .sizing = { CLAY_SIZING_GROW(tw), SZ_FIXED((float) (lines * TEXT_LINE_H + 8)) } },
+                                                     .custom = { .customData = custom(state, CUSTOM_TEXTVIEW, which, 0, 0, NULL) } }) {}
+            }
+        }
+    }
+}
+
+// ---- inspector ----------------------------------------------------------------------------
+
+static void resolved_time(State *state, const char *v)
+{
+    long long t;
+    char err[200];
+    if (plan_time_ms(&state->model.plan, v, &t, err, sizeof err) != 0) return;
+    char s[96];
+    if (t == 0) {
+        snprintf(s, sizeof s, "runs on arrival, during the uplink");
+    } else {
+        char l[40], u[32];
+        fmt_local(t, "%a %d %b %H:%M:%S L", l, sizeof l);
+        fmt_utc(t, "%H:%M:%SZ", u, sizeof u);
+        snprintf(s, sizeof s, "%s  \xC2\xB7  %s", l, u);
+    }
+    text(state, s, FONT_MONO, FS_TINY, COL_MUTED);
+}
+
+static void enum_control(State *state, int act, int i, const plan_field_t *f, const char *v)
+{
+    int n = 0;
+    while (f->names[n]) n++;
+    char err[200] = "";
+    if (n <= 4) {
+        CLAY(CLAY_IDI("fseg", i), { .layout = { .sizing = { SZ_GROW, SZ_FIXED(30) }, .padding = { 3, 3, 3, 3 }, .childGap = 3 }, .backgroundColor = COL_BG0, .cornerRadius = CLAY_CORNER_RADIUS(7),
+                                    .border = { .color = COL_BORDER, .width = CLAY_BORDER_OUTSIDE(1) } }) {
+            for (int k = 0; k < n; k++) {
+                Clay_ElementId id = CLAY_IDI("fopt", i * 32 + k);
+                int on = strcmp(v, f->names[k]) == 0;
+                int hov = hovered(state, id, CURSOR_POINTER);
+                CLAY(id, { .layout = { .sizing = { SZ_GROW, SZ_GROW }, .childAlignment = { .x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_CENTER } },
+                           .backgroundColor = on ? col_alpha(COL_ACCENT, 0.22f) : hov ? COL_CARD : COL_NONE, .cornerRadius = CLAY_CORNER_RADIUS(5),
+                           .border = { .color = on ? col_alpha(COL_ACCENT, 0.7f) : COL_NONE, .width = CLAY_BORDER_OUTSIDE(1) } }) {
+                    text(state, f->names[k], on ? FONT_SANS_BOLD : FONT_SANS_SEMI, FS_SMALL, on ? COL_TEXT : COL_MUTED);
+                }
+                if (clicked(state, id) && !on) model_set_field(state, act, i, f->names[k], err, sizeof err);
+            }
+        }
+        return;
+    }
+    Clay_ElementId id = CLAY_IDI("fdd", i);
+    int open = state->ui.enum_open_field == i;
+    int hov = hovered(state, id, CURSOR_POINTER);
+    CLAY(id, { .layout = { .sizing = { SZ_GROW, SZ_FIXED(30) }, .padding = { 10, 10, 0, 0 }, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } },
+               .backgroundColor = hov || open ? COL_CARD_HI : COL_CARD, .cornerRadius = CLAY_CORNER_RADIUS(6), .border = { .color = open ? COL_ACCENT : COL_BORDER, .width = CLAY_BORDER_OUTSIDE(1) } }) {
+        text(state, v, FONT_SANS_SEMI, FS_LABEL, COL_TEXT);
+        spacer();
+        text(state, open ? "close" : "change", FONT_SANS, FS_TINY, COL_FAINT);
+    }
+    if (clicked(state, id)) state->ui.enum_open_field = open ? -1 : i;
+    if (!open) return;
+    CLAY(CLAY_IDI("fddlist", i), { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .padding = { 3, 3, 3, 3 }, .childGap = 1 },
+                                   .backgroundColor = COL_BG0, .cornerRadius = CLAY_CORNER_RADIUS(7), .border = { .color = COL_BORDER_HI, .width = CLAY_BORDER_OUTSIDE(1) } }) {
+        for (int k = 0; k < n; k++) {
+            Clay_ElementId oid = CLAY_IDI("fddo", i * 32 + k);
+            int on = strcmp(v, f->names[k]) == 0;
+            int oh = hovered(state, oid, CURSOR_POINTER);
+            CLAY(oid, { .layout = { .sizing = { SZ_GROW, SZ_FIXED(26) }, .padding = { 8, 8, 0, 0 }, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } },
+                        .backgroundColor = on ? col_alpha(COL_ACCENT, 0.2f) : oh ? COL_CARD_HI : COL_NONE, .cornerRadius = CLAY_CORNER_RADIUS(5) }) {
+                text(state, f->names[k], on ? FONT_SANS_BOLD : FONT_SANS, FS_LABEL, on ? COL_TEXT : COL_MUTED);
+            }
+            if (clicked(state, oid)) {
+                model_set_field(state, act, i, f->names[k], err, sizeof err);
+                state->ui.enum_open_field = -1;
+            }
+        }
+    }
+}
+
+static void field_row(State *state, int act, int i)
+{
+    const plan_activity_t *a = &state->model.plan.act[act];
+    const plan_field_t *f = &a->kind->fields[i];
+    char v[PLAN_VAL_MAX];
+    snprintf(v, sizeof v, "%s", a->val[i]);
+    Clay_ElementId rid = CLAY_IDI("frow", i);
+    int hov = Clay_PointerOver(rid);
+    int editing = state->edit.target == EDIT_FIELD && state->edit.field == i;
+    CLAY(rid, { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 4 } }) {
+        CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } } }) {
+            text(state, f->label, FONT_SANS_SEMI, FS_SMALL, COL_MUTED);
+            spacer();
+            text(state, f->key, FONT_MONO, FS_TINY, COL_FAINT);
+        }
+        if (f->type == F_BOOL) {
+            int on = strcmp(v, "1") == 0 || strcmp(v, "yes") == 0 || strcmp(v, "true") == 0;
+            CLAY_AUTO_ID({ .layout = { .childGap = 8, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } } }) {
+                char err[200];
+                if (toggle(state, CLAY_IDI("fbool", i), on)) model_set_field(state, act, i, on ? "0" : "1", err, sizeof err);
+                text(state, on ? "on" : "off", FONT_SANS_SEMI, FS_SMALL, on ? COL_TEXT : COL_FAINT);
+            }
+        } else if (f->type == F_ENUM && f->names) {
+            enum_control(state, act, i, f, v);
+        } else {
+            edit_box(state, CLAY_IDI("fedit", i), EDIT_FIELD, i, v, 1);
+            if (f->type == F_TIME && !editing) resolved_time(state, v);
+        }
+        if (state->ui.field_err_index == i && state->ui.field_err[0]) text_wrap(state, state->ui.field_err, FONT_SANS_SEMI, FS_SMALL, COL_ERROR);
+        if ((hov || editing) && f->help && f->help[0]) text_wrap(state, f->help, FONT_SANS, FS_SMALL, COL_FAINT);
+    }
+}
+
+static void candidates(State *state, int act)
+{
+    Ui *u = &state->ui;
+    const plan_activity_t *a = &state->model.plan.act[act];
+    if (strcmp(plan_get(a, "target"), "time") == 0) {
+        section(state, "SNAP TO A CROSSING", NULL);
+        text_wrap(state, "Set Target to aurora, cusp, steve or umbra to list the windows after the uplink, or click a crossing on the timeline.", FONT_SANS, FS_SMALL, COL_FAINT);
+        return;
+    }
+    u->n_cand = orbit_candidates(state, a, u->cand, MAX_CANDIDATES);
+    section(state, "SNAP TO A CROSSING", state->orbit.scan_done ? NULL : "still scanning\xE2\x80\xA6");
+    if (u->n_cand == 0) text_wrap(state, "None in the week ahead for this target, hemisphere and darkness.", FONT_SANS, FS_SMALL, COL_FAINT);
+    for (int k = 0; k < u->n_cand; k++) {
+        const Candidate *c = &u->cand[k];
+        Clay_ElementId id = CLAY_IDI("cand", k);
+        int hov = hovered(state, id, CURSOR_POINTER);
+        static const Clay_Color rc[MAG_REGION_COUNT] = { COL_CUSP, COL_AURORA, COL_STEVE };
+        Clay_Color col = c->region < 0 ? COL_PENUMBRA : rc[c->region];
+        char what[64], when[48], d[32], extra[64];
+        if (c->region < 0) snprintf(what, sizeof what, "umbra");
+        else snprintf(what, sizeof what, "%s %c", state->orbit.regions[c->region].name, c->hemi > 0 ? 'N' : 'S');
+        fmt_local(c->t0, "%a %d %H:%M:%S L", when, sizeof when);
+        fmt_dur((double) (c->t1 - c->t0) / 1000.0, d, sizeof d);
+        if (c->region < 0) snprintf(extra, sizeof extra, "%s in the dark", d);
+        else snprintf(extra, sizeof extra, "%s  \xC2\xB7  MLT %.1f  \xC2\xB7  %.0f s dark", d, c->mlt, c->umbra_s);
+        CLAY(id, { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .padding = { 8, 8, 6, 6 }, .childGap = 8, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } },
+                   .backgroundColor = hov ? COL_CARD_HI : COL_CARD, .cornerRadius = CLAY_CORNER_RADIUS(7), .border = { .color = hov ? col_alpha(col, 0.7f) : COL_BORDER, .width = CLAY_BORDER_OUTSIDE(1) } }) {
+            CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIXED(4), SZ_FIXED(30) } }, .backgroundColor = col, .cornerRadius = CLAY_CORNER_RADIUS(2) }) {}
+            CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 1 } }) {
+                CLAY_AUTO_ID({ .layout = { .childGap = 8 } }) {
+                    text(state, what, FONT_SANS_BOLD, FS_LABEL, COL_TEXT);
+                    text(state, when, FONT_SANS, FS_LABEL, COL_TEXT);
+                }
+                text(state, extra, FONT_SANS, FS_TINY, COL_MUTED);
+            }
+        }
+        if (clicked(state, id)) {
+            char err[200] = "";
+            if (model_snap(state, act, c, err, sizeof err) == 0) {
+                ui_toast(state, COL_K_MPI, "Snapped to %s, %s", what, when);
+                timeline_goto(state, (double) c->t0 - 20 * 60000.0, (double) c->t1 + 20 * 60000.0);
+            } else {
+                ui_toast(state, COL_ERROR, "%s", err);
+            }
+        }
+    }
+}
+
+static void inspector_activity(State *state, int act)
+{
+    PlanModel *m = &state->model;
+    const plan_activity_t *a = &m->plan.act[act];
+    int kind = kind_index(a->kind);
+    Clay_Color kc = kind_color(kind);
+    CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .childGap = 10, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } } }) {
+        CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIXED(46), SZ_FIXED(30) }, .childAlignment = { .x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_CENTER } },
+                       .backgroundColor = col_alpha(kc, 0.18f), .cornerRadius = CLAY_CORNER_RADIUS(7), .border = { .color = col_alpha(kc, 0.6f), .width = CLAY_BORDER_OUTSIDE(1) } }) {
+            text(state, kind_short(kind), FONT_SANS_BOLD, FS_SMALL, kc);
+        }
+        CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM } }) {
+            text(state, a->kind->title, FONT_SANS_BOLD, FS_TITLE, COL_TEXT);
+            CLAY_TEXT(strf(state, "activity %d of %d", act + 1, m->plan.n_act), tc(FONT_SANS, FS_SMALL, COL_FAINT));
+        }
+    }
+    CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .childGap = 6 } }) {
+        if (button(state, CLAY_ID("azoom"), "Show", BTN_SUBTLE, m->ext && m->ext[act].valid)) {
+            double pad = (double) (m->ext[act].t1 - m->ext[act].t0) * 0.3 + 15 * 60000.0;
+            timeline_goto(state, (double) m->ext[act].t0 - pad, (double) m->ext[act].t1 + pad);
+        }
+        if (button(state, CLAY_ID("adup"), "Duplicate", BTN_SUBTLE, 1)) {
+            int i = model_duplicate_activity(state, act);
+            if (i >= 0) {
+                ui_select(state, i, -1);
+                ui_toast(state, kc, "Duplicated, 5 minutes later");
+            }
+        }
+        spacer();
+        if (button(state, CLAY_ID("adel"), "Delete", BTN_DANGER, 1)) {
+            const char *title = a->kind->title;
+            ui_stop_edit(state, 0);
+            model_delete_activity(state, act);
+            state->ui.selected_act = -1;
+            ui_toast(state, COL_MUTED, "Deleted the %s", title);
+            return;
+        }
+    }
+    text_wrap(state, a->kind->help, FONT_SANS, FS_LABEL, COL_MUTED);
+    divider();
+    for (int i = 0; i < a->kind->n_fields; i++) field_row(state, act, i);
+    if (strcmp(a->kind->name, "mpi_run") == 0) {
+        divider();
+        candidates(state, act);
+    }
+    int any = 0;
+    for (int i = 0; i < m->findings.n; i++) {
+        const plan_finding_t *f = &m->findings.v[i];
+        if (f->act != act) continue;
+        if (!any) {
+            divider();
+            section(state, "FINDINGS", NULL);
+            any = 1;
+        }
+        Clay_Color c = f->sev >= SEV_DANGER ? COL_DANGER : f->sev >= SEV_ERROR ? COL_ERROR : f->sev >= SEV_WARN ? COL_WARN : COL_INFO;
+        CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .padding = { 8, 8, 6, 6 }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 2 },
+                       .backgroundColor = col_alpha(c, 0.08f), .cornerRadius = CLAY_CORNER_RADIUS(6), .border = { .color = col_alpha(c, 0.4f), .width = { 3, 0, 0, 0, 0 } } }) {
+            CLAY_TEXT(strf(state, "%s  \xC2\xB7  %s", plan_sev_label(f->sev), f->code), tc(FONT_SANS_BOLD, FS_TINY, c));
+            text_wrap(state, f->msg, FONT_SANS, FS_LABEL, COL_TEXT);
+        }
+    }
+}
+
+static void kv(State *state, const char *k, const char *v)
+{
+    CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } } }) {
+        text(state, k, FONT_SANS, FS_LABEL, COL_MUTED);
+        spacer();
+        text(state, v, FONT_SANS_SEMI, FS_LABEL, COL_TEXT);
+    }
+}
+
+static void inspector_pass(State *state, int i)
+{
+    const Pass *p = &state->orbit.passes[i];
+    char a[48], b[48], u[32], d[32], el[16], pk[48];
+    section(state, "PASS OVER RAO", NULL);
+    fmt_local(p->aos_ms, "%A %d %B", a, sizeof a);
+    text(state, a, FONT_SANS_BOLD, FS_TITLE, COL_TEXT);
+    fmt_local(p->aos_ms, "%H:%M:%S L", a, sizeof a);
+    fmt_local(p->los_ms, "%H:%M:%S L", b, sizeof b);
+    fmt_local(p->peak_ms, "%H:%M:%S L", pk, sizeof pk);
+    fmt_dur((double) (p->los_ms - p->aos_ms) / 1000.0, d, sizeof d);
+    snprintf(el, sizeof el, "%.1f\xC2\xB0", p->max_el);
+    kv(state, "AOS", a);
+    fmt_utc(p->aos_ms, "%Y-%m-%dT%H:%M:%SZ", u, sizeof u);
+    kv(state, "", u);
+    kv(state, "Highest", pk);
+    kv(state, "LOS", b);
+    kv(state, "Above the horizon", d);
+    kv(state, "Maximum elevation", el);
+    int up = state->model.plan.aos_ms && p->aos_ms / 1000 * 1000 == state->model.plan.aos_ms;
+    if (up) {
+        text(state, "This is the plan's uplink pass.", FONT_SANS_SEMI, FS_LABEL, COL_UPLINK);
+    } else if (button(state, CLAY_ID("useup"), "Make this the uplink pass", BTN_PRIMARY, 1)) {
+        model_set_uplink(state, p);
+        ui_toast(state, COL_UPLINK, "Uplink pass set");
+    }
+    text_wrap(state, "Times relative to the uplink (aos+N, los+N) move with it; times written as UTC stay put.", FONT_SANS, FS_SMALL, COL_FAINT);
+}
+
+static void inspector_plan(State *state)
+{
+    PlanModel *m = &state->model;
+    section(state, "PLAN", NULL);
+    text(state, "Title", FONT_SANS_SEMI, FS_SMALL, COL_MUTED);
+    edit_box(state, CLAY_ID("ptitle"), EDIT_TITLE, 0, m->plan.title, 0);
+    if (m->plan.aos_ms) {
+        char a[48], u[40], d[32], s[96];
+        fmt_local(m->plan.aos_ms, "%a %d %b  %H:%M:%S L", a, sizeof a);
+        fmt_utc(m->plan.aos_ms, "%Y-%m-%dT%H:%M:%SZ", u, sizeof u);
+        fmt_dur((double) (m->plan.los_ms - m->plan.aos_ms) / 1000.0, d, sizeof d);
+        CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .padding = { 12, 12, 10, 10 }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 3 },
+                       .backgroundColor = col_alpha(COL_UPLINK, 0.08f), .cornerRadius = CLAY_CORNER_RADIUS(8), .border = { .color = col_alpha(COL_UPLINK, 0.45f), .width = CLAY_BORDER_OUTSIDE(1) } }) {
+            text(state, "UPLINK PASS", FONT_SANS_BOLD, FS_TINY, COL_UPLINK);
+            text(state, a, FONT_SANS_BOLD, FS_TITLE, COL_TEXT);
+            text(state, u, FONT_MONO, FS_SMALL, COL_MUTED);
+            int pi = orbit_pass_at(state, m->plan.aos_ms);
+            if (pi >= 0) snprintf(s, sizeof s, "max %.0f\xC2\xB0  \xC2\xB7  %s above the horizon", state->orbit.passes[pi].max_el, d);
+            else snprintf(s, sizeof s, "%s above the horizon", d);
+            text(state, s, FONT_SANS, FS_LABEL, COL_TEXT);
+            CLAY_TEXT(strf(state, "agenda %s_agenda.txt", m->name), tc(FONT_MONO, FS_TINY, COL_FAINT));
+        }
+    } else {
+        text_wrap(state, "No uplink pass yet: double-click one in the list or on the timeline.", FONT_SANS, FS_LABEL, COL_WARN);
+    }
+    text(state, "@tssent", FONT_SANS_SEMI, FS_SMALL, COL_MUTED);
+    CLAY(CLAY_ID("tss"), { .layout = { .sizing = { SZ_GROW, SZ_FIXED(30) }, .padding = { 3, 3, 3, 3 }, .childGap = 3 }, .backgroundColor = COL_BG0, .cornerRadius = CLAY_CORNER_RADIUS(7),
+                           .border = { .color = COL_BORDER, .width = CLAY_BORDER_OUTSIDE(1) } }) {
+        static const char *const names[2] = { "team counter", "equal to @tsexec" };
+        for (int k = 0; k < 2; k++) {
+            Clay_ElementId id = CLAY_IDI("tssopt", k);
+            int on = (int) m->plan.tss_policy == k;
+            int hov = hovered(state, id, CURSOR_POINTER);
+            CLAY(id, { .layout = { .sizing = { SZ_GROW, SZ_GROW }, .childAlignment = { .x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_CENTER } },
+                       .backgroundColor = on ? col_alpha(COL_ACCENT, 0.22f) : hov ? COL_CARD : COL_NONE, .cornerRadius = CLAY_CORNER_RADIUS(5) }) {
+                text(state, names[k], on ? FONT_SANS_BOLD : FONT_SANS_SEMI, FS_SMALL, on ? COL_TEXT : COL_MUTED);
+            }
+            if (clicked(state, id) && !on) {
+                m->plan.tss_policy = (plan_tss_policy_t) k;
+                m->dirty = 1;
+            }
+        }
+    }
+    text_wrap(state, "The team counter counts up from the uplink AOS, a second a line, as the team's spreadsheet tool does.", FONT_SANS, FS_SMALL, COL_FAINT);
+    divider();
+    section(state, "AGENDA", NULL);
+    char s[64];
+    snprintf(s, sizeof s, "%d", m->plan.n_act);
+    kv(state, "Activities", s);
+    snprintf(s, sizeof s, "%d", m->entries.n);
+    kv(state, "Agenda lines", s);
+    snprintf(s, sizeof s, "%d of %d slots", plan_queue_entries(&m->entries), PLAN_AGENDA_SLOTS);
+    kv(state, "Queued on board", s);
+    fmt_dur(plan_uplink_seconds(&m->entries, &m->cctx, NULL), s, sizeof s);
+    kv(state, "Uplink takes", s);
+    snprintf(s, sizeof s, "%llu", m->plan.seed);
+    kv(state, "Random seed", s);
+    divider();
+    section(state, "HOW TO", NULL);
+    text_wrap(state, "Drag a module from the left onto the timeline, or click it to add it at its usual time. Click a block to edit it; drag it to move it. Select an MPI run and click an auroral crossing or the umbra to snap it there. Save agenda downloads the agenda simple_sat_ops sends, with the plan kept in its #: lines: Open it again to change the plan. While the checks report an error its commands are held. Team CSV is the sheet to import into the team's Google Sheet as a new tab, and Preview draws the picture to post for approval.", FONT_SANS, FS_LABEL, COL_MUTED);
+}
+
+static void right_panel(State *state)
+{
+    CLAY(CLAY_ID("right"), { .layout = { .sizing = { SZ_FIXED(state->ui.right_w), SZ_GROW }, .layoutDirection = CLAY_TOP_TO_BOTTOM },
+                             .backgroundColor = COL_PANEL, .cornerRadius = CLAY_CORNER_RADIUS(RADIUS), .border = { .color = COL_BORDER, .width = CLAY_BORDER_OUTSIDE(1) } }) {
+        CLAY(CLAY_ID("insp"), { .layout = { .sizing = { SZ_GROW, SZ_GROW }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .padding = { 14, 14, 14, 14 }, .childGap = 10 },
+                                .clip = { .vertical = true, .childOffset = Clay_GetScrollOffset() } }) {
+            int act = state->ui.selected_act;
+            if (act >= 0 && act < state->model.plan.n_act) inspector_activity(state, act);
+            else if (state->ui.selected_pass >= 0 && state->ui.selected_pass < state->orbit.n_passes) inspector_pass(state, state->ui.selected_pass);
+            else inspector_plan(state);
+        }
+    }
+}
+
+// ---- modals ---------------------------------------------------------------------------------
+
+void ui_open_preview(State *state)
+{
+    Ui *u = &state->ui;
+    char path[96], err[256] = "";
+    snprintf(path, sizeof path, "%s/preview.png", OUT_DIR);
+    if (state->model.dirty) model_recompute(state);
+    if (share_summary_png(state, path, err, sizeof err) != 0) {
+        ui_toast(state, COL_ERROR, "The approval picture failed: %s", err);
+        return;
+    }
+    if (u->preview_ok) UnloadTexture(u->preview);
+    u->preview = LoadTexture(path);
+    u->preview_ok = u->preview.id != 0;
+    if (u->preview_ok) {
+        GenTextureMipmaps(&u->preview);
+        SetTextureFilter(u->preview, TEXTURE_FILTER_TRILINEAR);
+    }
+    u->modal = MODAL_PREVIEW;
+}
+
+static void preview_body(State *state, float w)
+{
+    Ui *u = &state->ui;
+    if (!u->preview_ok) {
+        text(state, "The picture could not be loaded.", FONT_SANS, FS_BODY, COL_ERROR);
+        return;
+    }
+    float iw = w - 40;
+    float ih = iw * (float) u->preview.height / (float) u->preview.width;
+    CLAY(CLAY_ID("pimgwrap"), { .layout = { .sizing = { SZ_GROW, SZ_GROW }, .padding = { 4, 4, 4, 4 } }, .clip = { .vertical = true, .childOffset = Clay_GetScrollOffset() } }) {
+        CLAY(CLAY_ID("pimg"), { .layout = { .sizing = { SZ_FIXED(iw), SZ_FIXED(ih) } }, .image = { .imageData = &u->preview }, .cornerRadius = CLAY_CORNER_RADIUS(6) }) {}
+    }
+}
+
+static void help_body(State *state)
+{
+    static const char *const rows[][2] = {
+        { "Drag a module", "onto the timeline to add it at that time" },
+        { "Click a module", "to add it at its usual time after the uplink" },
+        { "Click a block", "to edit its fields on the right; drag it to move it" },
+        { "MPI run + crossing", "select the run, then click an auroral crossing or the umbra" },
+        { "Double-click a pass", "to make it the uplink pass" },
+        { "Scroll / pinch", "zoom about the pointer; sideways or shift-scroll pans" },
+        { "Drag the background", "pan; drag in the week strip to jump" },
+        { "F  U  N  W", "fit the plan, the uplink, now, the whole week" },
+        { "Delete  D", "delete or duplicate the selected activity" },
+        { "Left  Right", "nudge the selected activity 10 s (shift: a minute)" },
+        { "Esc", "close, or clear the selection" },
+    };
+    for (int i = 0; i < (int) (sizeof rows / sizeof rows[0]); i++) {
+        CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .childGap = 12 } }) {
+            CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIXED(170), SZ_FIT } } }) {
+                text(state, rows[i][0], FONT_SANS_BOLD, FS_LABEL, COL_TEXT);
+            }
+            text_wrap(state, rows[i][1], FONT_SANS, FS_LABEL, COL_MUTED);
+        }
+    }
+    divider();
+    text_wrap(state, "Everything runs in this page: the orbit (SGP4), the auroral regions (IGRF-14 quasi-dipole), the checks and the agenda are the same C code as mission_planner and simple_sat_ops, compiled to WebAssembly. The only thing it fetches is the latest TLE.",
+              FONT_SANS, FS_SMALL, COL_FAINT);
+    CLAY_TEXT(strf(state, "Build %s", BUILD_VERSION), tc(FONT_MONO, FS_TINY, COL_FAINT));
+}
+
+static void modal(State *state)
+{
+    Ui *u = &state->ui;
+    if (u->modal == MODAL_NONE) return;
+    float sw = state->screen.css_w, sh = state->screen.css_h;
+    float w = u->modal == MODAL_PREVIEW ? sw - 120 : 560;
+    if (w > 1280) w = 1280;
+    if (w > sw - 24) w = sw - 24;
+    float h = u->modal == MODAL_PREVIEW ? sh - 100 : 0;
+    const char *title = u->modal == MODAL_PREVIEW ? "Approval picture" : "How the planner works";
+    const char *sub = u->modal == MODAL_PREVIEW ? "To post for approval: the agenda as the team's sheet, with what the checks found"
+                                                : "Mouse, trackpad and keys";
+    Clay_ElementId card = CLAY_ID("mcard");
+    CLAY(CLAY_ID("scrim"), { .layout = { .sizing = { SZ_FIXED(sw), SZ_FIXED(sh) }, .childAlignment = { .x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_CENTER } },
+                             .backgroundColor = { 2, 5, 12, 170 },
+                             .floating = { .attachTo = CLAY_ATTACH_TO_ROOT, .zIndex = 100, .pointerCaptureMode = CLAY_POINTER_CAPTURE_MODE_CAPTURE } }) {
+        CLAY(card, { .layout = { .sizing = { SZ_FIXED(w), h > 0 ? SZ_FIXED(h) : SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .padding = { 20, 20, 16, 18 }, .childGap = 12 },
+                     .backgroundColor = { 15, 23, 42, 255 }, .cornerRadius = CLAY_CORNER_RADIUS(14), .border = { .color = COL_BORDER_HI, .width = CLAY_BORDER_OUTSIDE(1) } }) {
+            CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }, .childGap = 10 } }) {
+                CLAY_AUTO_ID({ .layout = { .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 2 } }) {
+                    text(state, title, FONT_SANS_BOLD, FS_BIG, COL_TEXT);
+                    text(state, sub, FONT_SANS, FS_SMALL, COL_MUTED);
+                }
+                spacer();
+                if (u->modal == MODAL_PREVIEW) {
+                    if (button(state, CLAY_ID("pdl"), "Download picture", BTN_PRIMARY, u->preview_ok)) share_download_summary(state);
+                }
+                if (button(state, CLAY_ID("mclose"), "Close", BTN_GHOST, 1)) u->modal = MODAL_NONE;
+            }
+            if (u->modal == MODAL_PREVIEW) preview_body(state, w);
+            else help_body(state);
+        }
+    }
+    // A press on the dimmed page outside the card closes it
+    if (state->in.pressed && !state->in.taken && !Clay_PointerOver(card)) {
+        state->in.taken = 1;
+        ui_stop_edit(state, 1);
+        u->modal = MODAL_NONE;
+    }
+}
+
+// ---- the page ---------------------------------------------------------------------------------
+
+void ui_init(State *state)
+{
+    Ui *u = &state->ui;
+    u->selected_act = -1;
+    u->selected_pass = -1;
+    u->enum_open_field = -1;
+    u->field_err_index = -1;
+    u->palette_press_kind = -1;
+    u->tab = TAB_AGENDA;
+}
+
+static int count_lines(const plan_text_t *t, int *cols)
+{
+    *cols = 0;
+    if (t->s == NULL || t->n == 0) return 0;
+    int n = 0, run = 0;
+    for (size_t i = 0; i < t->n; i++) {
+        if (t->s[i] == '\n') {
+            n++;
+            run = 0;
+        } else if ((t->s[i] & 0xC0) != 0x80 && ++run > *cols) {
+            *cols = run;
+        }
+    }
+    if (t->s[t->n - 1] != '\n') n++;
+    return n;
+}
+
+void ui_model_changed(State *state)
+{
+    state->ui.agenda_lines = count_lines(&state->model.agenda, &state->ui.agenda_cols);
+    state->ui.file_lines = count_lines(&state->model.file, &state->ui.file_cols);
+    if (state->ui.selected_act >= state->model.plan.n_act) state->ui.selected_act = -1;
+}
+
+Clay_RenderCommandArray ui_layout(State *state)
+{
+    state->ui.arena_used = 0;
+    state->ui.cursor = CURSOR_DEFAULT;
+    // The side panels give way on narrower windows
+    float w = state->screen.css_w;
+    state->ui.left_w = w * 0.19f < 224 ? 224 : w * 0.19f > LEFT_W ? LEFT_W : w * 0.19f;
+    state->ui.right_w = w * 0.24f < 284 ? 284 : w * 0.24f > RIGHT_W ? RIGHT_W : w * 0.24f;
+    Clay_BeginLayout();
+    CLAY(CLAY_ID("root"), { .layout = { .sizing = { SZ_GROW, SZ_GROW }, .layoutDirection = CLAY_TOP_TO_BOTTOM } }) {
+        top_bar(state);
+        CLAY(CLAY_ID("body"), { .layout = { .sizing = { SZ_GROW, SZ_GROW }, .padding = { GAP, GAP, 0, GAP }, .childGap = GAP } }) {
+            left_panel(state);
+            CLAY(CLAY_ID("center"), { .layout = { .sizing = { SZ_GROW, SZ_GROW }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = GAP } }) {
+                timeline_panel(state);
+                bottom_panel(state);
+            }
+            right_panel(state);
+        }
+        modal(state);
+    }
+    // A press that nothing took ends any text editing
+    if (state->in.pressed && !state->in.taken && state->edit.target != EDIT_NONE) ui_stop_edit(state, 1);
+    return Clay_EndLayout();
+}
+
+// ---- keyboard -----------------------------------------------------------------------------------
+
+static void edit_insert(TextEdit *e, const char *s, int n)
+{
+    if (e->len + n >= (int) sizeof e->buf) n = (int) sizeof e->buf - 1 - e->len;
+    if (n <= 0) return;
+    memmove(e->buf + e->caret + n, e->buf + e->caret, (size_t) (e->len - e->caret + 1));
+    memcpy(e->buf + e->caret, s, (size_t) n);
+    e->len += n;
+    e->caret += n;
+}
+
+static int prev_char(const TextEdit *e, int i)
+{
+    if (i <= 0) return 0;
+    i--;
+    while (i > 0 && (e->buf[i] & 0xC0) == 0x80) i--;
+    return i;
+}
+
+static int next_char(const TextEdit *e, int i)
+{
+    if (i >= e->len) return e->len;
+    i++;
+    while (i < e->len && (e->buf[i] & 0xC0) == 0x80) i++;
+    return i;
+}
+
+// One control key in a text box. Returns 1 when the text changed.
+static int edit_key(State *state, int key)
+{
+    TextEdit *e = &state->edit;
+    switch (key) {
+        case KEYQ_BACKSPACE:
+            if (e->caret == 0) return 0;
+            {
+                int p = prev_char(e, e->caret);
+                memmove(e->buf + p, e->buf + e->caret, (size_t) (e->len - e->caret + 1));
+                e->len -= e->caret - p;
+                e->caret = p;
+            }
+            return 1;
+        case KEYQ_DELETE:
+            if (e->caret >= e->len) return 0;
+            {
+                int nx = next_char(e, e->caret);
+                memmove(e->buf + e->caret, e->buf + nx, (size_t) (e->len - nx + 1));
+                e->len -= nx - e->caret;
+            }
+            return 1;
+        case KEYQ_LEFT:
+            e->caret = prev_char(e, e->caret);
+            break;
+        case KEYQ_RIGHT:
+            e->caret = next_char(e, e->caret);
+            break;
+        case KEYQ_HOME:
+            e->caret = 0;
+            break;
+        case KEYQ_END:
+            e->caret = e->len;
+            break;
+        case KEYQ_ENTER:
+        case KEYQ_TAB:
+            ui_stop_edit(state, 1);
+            break;
+        case KEYQ_ESCAPE:
+            ui_stop_edit(state, 0);
+            break;
+        default:
+            break;
+    }
+    e->blink_t = GetTime();
+    return 0;
+}
+
+// One key with no text box open: the shortcuts
+static void shortcut(State *state, int key, int shift)
+{
+    Ui *u = &state->ui;
+    PlanModel *m = &state->model;
+    if (key == KEYQ_ESCAPE) {
+        if (u->modal != MODAL_NONE) u->modal = MODAL_NONE;
+        else ui_select(state, -1, -1);
+        return;
+    }
+    if (u->modal != MODAL_NONE) return;
+    int c = key >= KEYQ_CHAR ? key - KEYQ_CHAR : 0;
+    if (c == '?') {
+        u->modal = MODAL_HELP;
+        return;
+    }
+    int sel = u->selected_act;
+    if (sel >= 0 && sel < m->plan.n_act) {
+        if (key == KEYQ_DELETE || key == KEYQ_BACKSPACE) {
+            const char *t = m->plan.act[sel].kind->title;
+            ui_toast(state, COL_MUTED, "Deleted the %s", t);
+            model_delete_activity(state, sel);
+            u->selected_act = -1;
+            return;
+        }
+        if (c == 'd' || c == 'D') {
+            int i = model_duplicate_activity(state, sel);
+            if (i >= 0) ui_select(state, i, -1);
+        }
+        int dir = key == KEYQ_RIGHT ? 1 : key == KEYQ_LEFT ? -1 : 0;
+        if (dir) {
+            char orig[PLAN_MAX_FIELDS][PLAN_VAL_MAX];
+            memcpy(orig, m->plan.act[sel].val, sizeof orig);
+            model_shift_activity(state, sel, orig, dir * (shift ? 60000LL : 10000LL));
+        }
+    }
+    if (c == 'f' || c == 'F') timeline_fit_plan(state);
+    if ((c == 'u' || c == 'U') && m->plan.aos_ms) timeline_goto(state, (double) m->plan.aos_ms - 20 * 60000.0, (double) m->plan.los_ms + 60 * 60000.0);
+    if (c == 'n' || c == 'N') {
+        double span = state->tl.goal_t1 - state->tl.goal_t0;
+        double t = (double) now_ms();
+        timeline_goto(state, t - span * 0.2, t + span * 0.8);
+    }
+    if ((c == 'w' || c == 'W') && state->orbit.loaded == 1) timeline_goto(state, (double) state->orbit.t0_ms, (double) state->orbit.t1_ms);
+}
+
+void ui_keys(State *state)
+{
+    TextEdit *e = &state->edit;
+    int changed = 0;
+    // Text comes through raylib's character queue
+    int ch;
+    while ((ch = GetCharPressed()) > 0) {
+        if (e->target == EDIT_NONE) continue;
+        int n = 0;
+        const char *u = CodepointToUTF8(ch, &n);
+        edit_insert(e, u, n);
+        changed = 1;
+    }
+    char paste[PLAN_VAL_MAX];
+    int pn = js_take_paste(paste, sizeof paste);
+    if (pn > 0 && e->target != EDIT_NONE) {
+        // One line: line breaks become spaces, and a token loses its
+        // surrounding white space
+        for (int i = 0; i < pn; i++)
+            if (paste[i] == '\n' || paste[i] == '\r' || paste[i] == '\t') paste[i] = ' ';
+        int a = 0;
+        while (a < pn && paste[a] == ' ') a++;
+        while (pn > a && paste[pn - 1] == ' ') pn--;
+        edit_insert(e, paste + a, pn - a);
+        changed = 1;
+    }
+    // Control keys and shortcuts through the page's queue, in order
+    int keys[32];
+    int nk = js_take_keys(keys, 32);
+    for (int i = 0; i < nk; i++) {
+        int shift = keys[i] >= KEYQ_SHIFT;
+        int key = keys[i] % KEYQ_SHIFT;
+        if (e->target != EDIT_NONE) {
+            // Printable keys are already in the text
+            if (key < KEYQ_CHAR && edit_key(state, key)) changed = 1;
+        } else {
+            shortcut(state, key, shift);
+        }
+    }
+    if (changed) e->blink_t = GetTime();
+}
+
+// ---- custom elements --------------------------------------------------------------------------
+
+static void draw_logo(State *state, Clay_BoundingBox b)
+{
+    float cx = b.x + b.width / 2, cy = b.y + b.height / 2, r = b.width * 0.30f;
+    gfx_circle(state, cx, cy, r + 2, col_alpha(COL_ACCENT, 0.15f));
+    gfx_circle(state, cx, cy, r, (Clay_Color) { 30, 64, 120, 255 });
+    gfx_circle(state, cx - r * 0.25f, cy - r * 0.25f, r * 0.55f, (Clay_Color) { 56, 120, 190, 255 });
+    // A tilted orbit and the spacecraft going round it
+    float a = 0.42f, rx = b.width * 0.48f, ry = b.width * 0.18f;
+    float px = 0, py = 0;
+    for (int i = 0; i <= 48; i++) {
+        float t = (float) i / 48.0f * 2.0f * PI;
+        float x = rx * cosf(t), y = ry * sinf(t);
+        float qx = cx + x * cosf(a) - y * sinf(a), qy = cy + x * sinf(a) + y * cosf(a);
+        int behind = sinf(t) < 0 && fabsf(x) < r;
+        if (i > 0 && !behind) gfx_line(state, px, py, qx, qy, 1.2f, col_alpha(COL_ACCENT, 0.85f));
+        px = qx;
+        py = qy;
+    }
+    float t = (float) fmod(GetTime() * 0.6, 2.0 * PI);
+    float x = rx * cosf(t), y = ry * sinf(t);
+    gfx_circle(state, cx + x * cosf(a) - y * sinf(a), cy + x * sinf(a) + y * cosf(a), 2.6f, COL_UPLINK);
+}
+
+static void draw_textview(State *state, int which, Clay_BoundingBox b)
+{
+    const plan_text_t *t = which == 0 ? &state->model.agenda : &state->model.file;
+    if (t->s == NULL) return;
+    Screen *s = &state->screen;
+    float clip_y0 = 0, clip_y1 = s->css_h;
+    if (s->clip_n > 0) {
+        clip_y0 = s->clip[s->clip_n - 1][1];
+        clip_y1 = clip_y0 + s->clip[s->clip_n - 1][3];
+    }
+    const char *p = t->s, *end = t->s + t->n;
+    int line = 0;
+    while (p < end) {
+        const char *nl = memchr(p, '\n', (size_t) (end - p));
+        int len = (int) (nl ? nl - p : end - p);
+        float y = b.y + 4 + (float) line * TEXT_LINE_H;
+        if (y > clip_y1) break;
+        if (y + TEXT_LINE_H >= clip_y0) {
+            char num[16];
+            int nn = snprintf(num, sizeof num, "%d", line + 1);
+            float nw = gfx_measure(state, FONT_MONO, FS_TINY, num, nn);
+            gfx_text(state, FONT_MONO, FS_TINY, b.x + TEXT_GUTTER_W - 12 - nw, y + 2, COL_FAINT, num, nn);
+            float x = b.x + TEXT_GUTTER_W;
+            int tag = which == 1 && len >= 2 && p[0] == '#' && p[1] == ':';
+            if (tag) {
+                // A line of the plan: the tag faint, an activity's [kind] in the
+                // accent, a key muted and its value bright
+                gfx_text(state, FONT_MONO, FS_SMALL, x, y, COL_FAINT, p, 2);
+                float x2 = x + gfx_measure(state, FONT_MONO, FS_SMALL, "#: ", 3);
+                const char *q = len > 3 ? p + 3 : p + len;
+                int ql = len > 3 ? len - 3 : 0;
+                if (ql > 0 && q[0] == '[') {
+                    gfx_text(state, FONT_MONO, FS_SMALL, x2, y, COL_ACCENT, q, ql);
+                } else {
+                    const char *sp = memchr(q, ' ', (size_t) ql);
+                    int head = sp ? (int) (sp - q) : ql;
+                    gfx_text(state, FONT_MONO, FS_SMALL, x2, y, COL_MUTED, q, head);
+                    if (sp) gfx_text(state, FONT_MONO, FS_SMALL, x2 + gfx_measure(state, FONT_MONO, FS_SMALL, q, head), y, COL_TEXT, sp, ql - head);
+                }
+            } else if (which == 1 && len >= 2 && p[0] == '#' && (p[1] == '!' || (len >= 7 && strncmp(p, "# HELD:", 7) == 0))) {
+                // A held command, and the note saying why
+                gfx_text(state, FONT_MONO, FS_SMALL, x, y, COL_ERROR, p, len);
+            } else if (len > 0 && p[0] == '#') {
+                // The table muted, each command bright and its tags dim
+                gfx_text(state, FONT_MONO, FS_SMALL, x, y, COL_MUTED, p, len);
+            } else {
+                const char *at = memchr(p, '@', (size_t) len);
+                int head = at ? (int) (at - p) : len;
+                gfx_text(state, FONT_MONO, FS_SMALL, x, y, COL_TEXT, p, head);
+                if (at) gfx_text(state, FONT_MONO, FS_SMALL, x + gfx_measure(state, FONT_MONO, FS_SMALL, p, head), y, COL_FAINT, at, len - head);
+            }
+        }
+        line++;
+        p = nl ? nl + 1 : end;
+    }
+}
+
+static void draw_editbox(State *state, const Custom *c, Clay_BoundingBox b)
+{
+    int editing = c->a, font = c->value > 0 ? FONT_MONO : FONT_SANS_SEMI;
+    const char *s = c->text ? c->text : "";
+    int n = (int) strlen(s);
+    float pad = 9, w = b.width - 2 * pad;
+    int caret = editing ? state->edit.caret : n;
+    float cx = gfx_measure(state, font, FS_LABEL, s, caret);
+    float off = cx > w - 4 ? cx - (w - 4) : 0;
+    gfx_clip_push(state, b.x + 2, b.y, b.width - 4, b.height);
+    float ty = b.y + b.height / 2 - FS_LABEL / 2.0f - 1;
+    if (n == 0 && !editing) gfx_text(state, FONT_SANS, FS_LABEL, b.x + pad, ty, COL_FAINT, "empty", 5);
+    else gfx_text(state, font, FS_LABEL, b.x + pad - off, ty, COL_TEXT, s, (int) strlen(s));
+    if (editing && fmod(GetTime() - state->edit.blink_t, 1.0) < 0.6) gfx_rect(state, b.x + pad - off + cx, b.y + 7, 1.5f, b.height - 14, COL_ACCENT);
+    gfx_clip_pop(state);
+}
+
+void ui_draw_custom(State *state, void *data, Clay_BoundingBox b)
+{
+    Custom *c = data;
+    if (c == NULL) return;
+    switch (c->kind) {
+        case CUSTOM_TIMELINE:
+            timeline_draw(state, b);
+            break;
+        case CUSTOM_LOGO:
+            draw_logo(state, b);
+            break;
+        case CUSTOM_TEXTVIEW:
+            draw_textview(state, c->a, b);
+            break;
+        case CUSTOM_EDITBOX:
+            draw_editbox(state, c, b);
+            break;
+        case CUSTOM_SPINNER: {
+            float d = state->screen.dpr;
+            float a0 = (float) fmod(GetTime() * 360.0, 360.0);
+            DrawRing((Vector2) { (b.x + b.width / 2) * d, (b.y + b.height / 2) * d }, (b.width / 2 - 2.5f) * d, (b.width / 2) * d, a0, a0 + 270, 32, gfx_color(COL_ACCENT));
+            break;
+        }
+        case CUSTOM_ELBAR: {
+            gfx_rrect(state, b.x, b.y, b.width, b.height, b.height / 2, COL_BG0);
+            float f = c->value / 90.0f;
+            if (f > 1) f = 1;
+            gfx_rrect(state, b.x, b.y, b.width * f, b.height, b.height / 2, c->a ? COL_UPLINK : col_alpha(COL_PASS, 0.5f + 0.5f * f));
+            break;
+        }
+        case CUSTOM_TOGGLE: {
+            int on = c->a;
+            gfx_rrect(state, b.x, b.y, b.width, b.height, b.height / 2, on ? COL_ACCENT : COL_BORDER);
+            float r = b.height / 2 - 3;
+            gfx_circle(state, on ? b.x + b.width - r - 3 : b.x + r + 3, b.y + b.height / 2, r, on ? COL_ACCENT_INK : COL_MUTED);
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+// ---- overlay ------------------------------------------------------------------------------------
+
+void ui_draw_overlay(State *state)
+{
+    timeline_draw_overlay(state);
+    double now = GetTime();
+    float y = state->screen.css_h - 24;
+    for (int i = MAX_TOASTS - 1; i >= 0; i--) {
+        Toast *t = &state->ui.toasts[i];
+        if (t->msg[0] == '\0' || now > t->until_s) continue;
+        float life = (float) (t->until_s - now);
+        float a = life < 0.4f ? life / 0.4f : 1.0f;
+        float w = gfx_measure(state, FONT_SANS_SEMI, FS_LABEL, t->msg, (int) strlen(t->msg)) + 44;
+        float x = state->screen.css_w / 2 - w / 2;
+        y -= 42;
+        gfx_rrect(state, x + 2, y + 4, w, 34, 10, (Clay_Color) { 0, 0, 0, 120 * a });
+        gfx_rrect(state, x, y, w, 34, 10, (Clay_Color) { 18, 27, 50, 250 * a });
+        gfx_rrect_line(state, x, y, w, 34, 10, 1, col_alpha(t->color, 0.6f * a));
+        gfx_circle(state, x + 17, y + 17, 4, col_alpha(t->color, a));
+        gfx_text(state, FONT_SANS_SEMI, FS_LABEL, x + 30, y + 9, col_alpha(COL_TEXT, a), t->msg, (int) strlen(t->msg));
+    }
+}

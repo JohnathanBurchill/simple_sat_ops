@@ -1,0 +1,231 @@
+#ifndef STRUCTS_H
+#define STRUCTS_H
+
+#include "defines.h"
+#include "enums.h"
+
+#include "raylib.h"
+#include "clay.h"
+
+#include "plan.h"
+#include "plan_check.h"
+#include "plan_export.h"
+#include "plan_sim.h"
+#include "regions.h"
+
+typedef struct
+{
+    // The page's size in CSS pixels, and device pixels per CSS pixel
+    float css_w, css_h;
+    float dpr;
+    int fb_w, fb_h;
+    // Nested clip rectangles, CSS pixels, applied as their intersection
+    float clip[16][4];
+    int clip_n;
+} Screen;
+
+typedef struct
+{
+    // Pointer in CSS pixels
+    float x, y;
+    int down, pressed, released;
+    int right_pressed;
+    float wheel_x, wheel_y;
+    int shift, ctrl;
+    // A widget took this frame's press; nothing else acts on it
+    int taken;
+    double time_s;
+    // A click that began and ended between two frames: pressed in one,
+    // released in the next
+    int pending_release;
+    // Raw wheel since the last frame, CSS pixels as the page reports them
+    float wheel_px_x, wheel_px_y;
+} Input;
+
+typedef struct
+{
+    // The TTF files, read once
+    unsigned char *ttf[FONT_FAMILIES];
+    int ttf_len[FONT_FAMILIES];
+    // Atlases loaded so far: CSS size and the font rasterised at that
+    // size times the pixel ratio
+    int css_size[FONT_FAMILIES][FONT_SIZES_MAX];
+    Font font[FONT_FAMILIES][FONT_SIZES_MAX];
+    int n[FONT_FAMILIES];
+    float dpr;
+} Fonts;
+
+typedef struct
+{
+    long long aos_ms, los_ms, peak_ms;
+    double max_el;
+} Pass;
+
+typedef struct
+{
+    // 0 nothing yet, 1 loaded, -1 failed
+    int loaded;
+    char err[200];
+    char l1[80], l2[80];
+    long long epoch_ms;
+    orbit_ctx_t ctx;
+    mag_region_t regions[MAG_REGION_COUNT];
+    long long t0_ms, t1_ms;
+    // How far the region and shadow scan has got
+    long long scanned_ms;
+    int passes_ready, scan_done;
+    Pass passes[MAX_PASSES];
+    int n_passes;
+    region_crossing_t xing[MAX_XING];
+    int n_xing;
+    shadow_span_t shadow[MAX_SHADOW];
+    int n_shadow;
+} Orbit;
+
+// An MPI run's target window, as mission_planner's snap offers it
+typedef struct
+{
+    // MAG_REGION_* or -1 for umbra
+    int region;
+    int hemi;
+    long long t0, t1;
+    double umbra_s, mlt;
+} Candidate;
+
+// One activity's extent on the timeline: its first and last @tsexec
+typedef struct
+{
+    long long t0, t1;
+    int valid;
+} Extent;
+
+typedef struct
+{
+    plan_t plan;
+    plan_rows_t rows;
+    plan_entries_t entries;
+    plan_findings_t findings;
+    plan_spans_t spans;
+    plan_check_ctx_t cctx;
+    char build_err[320];
+    int dirty;
+    int count[4];
+    int worst;
+    // The table and commands; the whole file as Save writes it, with the
+    // plan in its '#:' lines; and why its commands are held, if they are
+    plan_text_t agenda;
+    plan_text_t file;
+    char hold[320];
+    // Extents per activity, sized with the plan
+    Extent *ext;
+    int ext_cap;
+    // "2026-11-28-T2325L": the agenda's name without its suffix
+    char name[64];
+    long long built_at_ms;
+} PlanModel;
+
+typedef struct
+{
+    // The visible range, and where it is easing towards
+    double t0, t1;
+    double goal_t0, goal_t1;
+    Clay_BoundingBox box;
+    // Lane rows, CSS pixels from the top of the timeline element
+    float lane_y[LANE_TOTAL];
+    float lane_h[LANE_TOTAL];
+    float lanes_top, lanes_bottom;
+    HitKind hover;
+    int hover_index;
+    float hover_x;
+    DragMode drag;
+    float press_x, press_y;
+    double press_t0, press_t1;
+    int drag_act;
+    long long drag_delta_ms;
+    // The activity's time fields when the drag began
+    char drag_orig[PLAN_MAX_FIELDS][PLAN_VAL_MAX];
+    int palette_kind;
+    int inited;
+    // Where each activity's block was drawn last frame, for hit testing
+    Rectangle *act_rect;
+    int act_rect_cap;
+    // The wheel gesture under way: 0 undecided, 1 pans, 2 zooms; when it
+    // last moved, and how far it has gone while undecided (notches)
+    int wheel_axis;
+    double wheel_last_s;
+    float wheel_acc_x, wheel_acc_y;
+    // A second click on the same thing soon after the first
+    double last_click_s;
+    HitKind last_click_hit;
+    int last_click_index;
+} Timeline;
+
+typedef struct
+{
+    char buf[PLAN_VAL_MAX];
+    int len, caret;
+    EditTarget target;
+    int field;
+    double blink_t;
+} TextEdit;
+
+typedef struct
+{
+    char msg[200];
+    Clay_Color color;
+    double until_s;
+} Toast;
+
+// Handed to a Clay custom element; lives in the frame arena
+typedef struct
+{
+    CustomKind kind;
+    int a, b;
+    float value;
+    const char *text;
+} Custom;
+
+typedef struct
+{
+    char arena[UI_ARENA_BYTES];
+    int arena_used;
+    int selected_act;
+    int selected_pass;
+    BottomTab tab;
+    Modal modal;
+    int enum_open_field;
+    char field_err[256];
+    int field_err_index;
+    Toast toasts[MAX_TOASTS];
+    Candidate cand[MAX_CANDIDATES];
+    int n_cand;
+    Texture2D preview;
+    int preview_ok;
+    char preview_err[256];
+    int palette_press_kind;
+    float palette_press_x, palette_press_y;
+    // The text views' line counts and longest lines, rebuilt with the model
+    int agenda_lines, file_lines;
+    int agenda_cols, file_cols;
+    // Side panel widths for this window, CSS pixels
+    float left_w, right_w;
+    Cursor cursor;
+    // "New" asks for a second click before it drops an edited plan
+    double new_armed_until;
+} Ui;
+
+typedef struct
+{
+    int running;
+    Screen screen;
+    Input in;
+    Fonts fonts;
+    Orbit orbit;
+    PlanModel model;
+    Timeline tl;
+    TextEdit edit;
+    Ui ui;
+    char version[96];
+} State;
+
+#endif // STRUCTS_H

@@ -1,0 +1,58 @@
+# Publish the web mission planner on GitHub Pages and refresh its TLE once a
+# day. A draft, not yet run: copy it to .github/workflows/ in the repository
+# that will host the page, and set Settings > Pages > Source to "GitHub
+# Actions".
+#
+# The page itself keeps no state. This job fetches FrontierSat's elements
+# from CelesTrak once a day and publishes them with the page as
+# tle/latest.tle, so CelesTrak sees one request a day however many people
+# open the planner.
+name: web mission planner
+
+on:
+  push:
+    branches: [main]
+    paths: ['web/planner/**', 'src/plan/**', 'src/proto/**', 'src/orbit/**', 'sgp4sdp4/**']
+  schedule:
+    # 06:17 UTC daily
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 6.0.12
+      - name: raylib source
+        run: git clone --depth 1 --branch 6.0 https://github.com/raysan5/raylib.git "$RUNNER_TEMP/raylib"
+      - name: Today's TLE
+        run: |
+          curl -fsS 'https://celestrak.org/NORAD/elements/gp.php?CATNR=69015&FORMAT=TLE' -o "$RUNNER_TEMP/frontiersat.tle"
+          grep -q '^1 69015' "$RUNNER_TEMP/frontiersat.tle"
+      - name: Build
+        run: RAYLIB_SRC="$RUNNER_TEMP/raylib/src" TLE_FILE="$RUNNER_TEMP/frontiersat.tle" web/planner/build.sh
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/planner/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

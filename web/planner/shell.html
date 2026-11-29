@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FrontierSat Mission Planner</title>
+<meta name="description" content="Plan a FrontierSat (CTS-SAT-1) pass: the agenda to send, the team's sheet and the picture to post for approval.">
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #070b16; overflow: hidden; }
+  #canvas { position: fixed; inset: 0; width: 100vw !important; height: 100vh !important; display: block; outline: none; touch-action: none; }
+  #boot { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+          font: 600 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: #8a9aba; background: radial-gradient(ellipse at 50% 40%, #0c1324, #070b16 70%);
+          transition: opacity .4s ease; }
+  #boot.done { opacity: 0; pointer-events: none; }
+  #boot .ring { width: 38px; height: 38px; border-radius: 50%; border: 3px solid #1c2740; border-top-color: #38bdf8; animation: spin 0.9s linear infinite; }
+  #boot b { color: #e2eaf8; font-size: 20px; letter-spacing: .2px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="-1"></canvas>
+<div id="boot"><div class="ring"></div><b>FrontierSat Mission Planner</b><span id="boot-msg">Loading&hellip;</span></div>
+<script>
+  var Module = {
+    canvas: document.getElementById('canvas'),
+    print: function (t) { console.log(t); },
+    printErr: function (t) { console.warn(t); },
+    setStatus: function (t) { if (t) document.getElementById('boot-msg').textContent = t.replace(/\(.*\)/, '').trim() || 'Loading…'; },
+    onRuntimeInitialized: function () { setTimeout(function () { document.getElementById('boot').classList.add('done'); }, 150); },
+  };
+  window.addEventListener('error', function (e) { document.getElementById('boot-msg').textContent = 'Could not start: ' + e.message; });
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>
