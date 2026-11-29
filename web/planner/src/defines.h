@@ -65,6 +65,9 @@
 // The right-click menu of activities: its width and each row's height
 #define ADD_MENU_W 300
 #define ADD_MENU_ROW_H 42
+// A field's help shows as a tooltip once the pointer has rested on its
+// name this long
+#define HELP_TIP_DELAY_S 2.0
 
 // Clay sizing shorthands
 #define SZ_GROW CLAY_SIZING_GROW(0)
