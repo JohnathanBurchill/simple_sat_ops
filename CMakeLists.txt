@@ -888,8 +888,10 @@ set(PLAN_CHECK_SOURCES
 
 # The agenda layout against three agendas the team flew and their
 # template CSV: tables printed back byte for byte, bodies expanded to the
-# same lines in the team tool's order, the CSV and plan-file round trips.
-add_executable(plan_export_selftest unit_tests/plan_export_selftest.c ${PLAN_CORE_SOURCES})
+# same lines in the team tool's order, the CSV round trip, and the plan kept
+# in the agenda's comments (held commands checked with the linter).
+add_executable(plan_export_selftest unit_tests/plan_export_selftest.c ${PLAN_CORE_SOURCES}
+               ${PLAN_CHECK_SOURCES})
 target_include_directories(plan_export_selftest PRIVATE ${UNIT_TESTS_INCLUDE})
 target_compile_definitions(plan_export_selftest PRIVATE
     FIXTURE_DIR="${CMAKE_SOURCE_DIR}/unit_tests/fixtures")

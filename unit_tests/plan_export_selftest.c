@@ -14,6 +14,11 @@
     aside, the rest must appear in the body in the order the team's tool
     sorts them (singles by @tssent, interval entries by @tsexec).
 
+    The plan kept in its agenda: the '#:' lines read back as the plan
+    written, the team's table and body after them unchanged, held
+    commands invisible to the linter simple_sat_ops sends by, and a
+    command changed by hand noticed.
+
     Also: the team's template CSV read in (its rows carry two
     known faults the import keeps for the checks to find), the CSV written
     back out and read again, the agenda filename in Edmonton time, and
@@ -40,11 +45,13 @@
 #include "plan.h"
 #include "plan_export.h"
 #include "plan_io.h"
+#include "tcmd_lint.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #ifndef FIXTURE_DIR
 #error "FIXTURE_DIR must point at unit_tests/fixtures"
@@ -125,6 +132,161 @@ typedef struct {
     const char *needle;
     int needle_count;
 } fixture_t;
+
+// Lines of text that are neither blank nor a whole-line comment: what
+// simple_sat_ops would send
+static int sendable_lines(const char *text)
+{
+    int n = 0;
+    for (const char *s = text; *s;) {
+        const char *nl = strchr(s, '\n');
+        size_t len = nl ? (size_t)(nl - s) : strlen(s);
+        if (len > 0 && s[0] != '#') n++;
+        s = nl ? nl + 1 : s + len;
+    }
+    return n;
+}
+
+// The start of the last sendable or held command line in text
+static char *last_command(char *text)
+{
+    char *last = NULL;
+    for (char *s = text; *s;) {
+        char *nl = strchr(s, '\n');
+        size_t len = nl ? (size_t)(nl - s) : strlen(s);
+        if (len > 0 && (s[0] != '#' || strncmp(s, PLAN_HELD_TAG, 3) == 0)) last = s;
+        s = nl ? nl + 1 : s + len;
+    }
+    return last;
+}
+
+// The plan kept in its agenda's '#:' lines
+static void check_agenda_file(const plan_t *p, const plan_rows_t *rows, const plan_entries_t *ent,
+                              const char *file)
+{
+    char err[512] = "";
+    plan_text_t live = {0}, plain = {0}, pt = {0}, pt2 = {0};
+    plan_agenda_file_render(p, rows, ent, NULL, &live);
+    plan_agenda_render(rows, ent, &plain);
+    tap_okf(live.n > plain.n && strcmp(live.s + live.n - plain.n, plain.s) == 0,
+            "%s: the agenda file ends in the team's table and body, unchanged", file);
+    tap_okf(sendable_lines(live.s) == ent->n,
+            "%s: every line before them is a comment (%d sendable lines, %d commands)", file,
+            sendable_lines(live.s), ent->n);
+
+    plan_t q;
+    plan_init(&q);
+    int rd = plan_read_agenda(&q, live.s, file, err, sizeof err);
+    plan_write_text(p, &pt);
+    plan_write_text(&q, &pt2);
+    tap_okf(rd == 0 && pt2.s && strcmp(pt.s, pt2.s) == 0,
+            "%s: the plan read back from the agenda is the plan written (%s)", file, err);
+    tap_okf(plan_agenda_commands_match(live.s, ent) == 1, "%s: its commands are the plan's", file);
+
+    plan_text_t held = {0};
+    plan_agenda_file_render(p, rows, ent, "The checks report 1 error(s)", &held);
+    tap_okf(sendable_lines(held.s) == 0, "%s: held, nothing in it can be sent", file);
+    tap_okf(plan_agenda_commands_match(held.s, ent) == 1,
+            "%s: held, its commands are still the plan's", file);
+    tap_okf(strstr(held.s, "The checks report 1 error(s)") != NULL, "%s: held, it says why", file);
+
+    // A command changed by hand, and one removed
+    char *edited = strdup(live.s);
+    char *c = last_command(edited);
+    c[5] = c[5] == 'X' ? 'Y' : 'X';
+    tap_okf(plan_agenda_commands_match(edited, ent) == 0, "%s: a command changed by hand is noticed",
+            file);
+    c = last_command(edited);
+    *c = '\0';
+    tap_okf(plan_agenda_commands_match(edited, ent) == 0, "%s: a command removed is noticed", file);
+    free(edited);
+
+    plan_text_free(&live);
+    plan_text_free(&plain);
+    plan_text_free(&held);
+    plan_text_free(&pt);
+    plan_text_free(&pt2);
+    plan_free(&q);
+}
+
+// Held commands against the linter simple_sat_ops sends by: a command it
+// rejects is an error in the agenda as written, and nothing once held
+static int lint_text(const char *text)
+{
+    const char *dir = getenv("TMPDIR");
+    char path[1024];
+    snprintf(path, sizeof path, "%s/plan_export_selftest_XXXXXX", dir && dir[0] ? dir : "/tmp");
+    int fd = mkstemp(path);
+    if (fd < 0) BAIL("cannot make a file in %s", path);
+    FILE *f = fdopen(fd, "w");
+    fputs(text, f);
+    fclose(f);
+    FILE *devnull = fopen("/dev/null", "w");
+    int errors = tcmd_lint_file(path, devnull, NULL, NULL);
+    fclose(devnull);
+    unlink(path);
+    return errors;
+}
+
+static void check_held_lint(void)
+{
+    plan_t p;
+    plan_init(&p);
+    plan_parse_iso_ms("2026-12-01T05:00:00Z", &p.aos_ms);
+    plan_parse_iso_ms("2026-12-01T05:10:00Z", &p.los_ms);
+    char err[256] = "";
+    int i = plan_add(&p, plan_kind_find("raw"));
+    plan_set(&p.act[i], "at", "los+60s", err, sizeof err);
+    plan_set(&p.act[i], "cmd", "CTS1+no_such_command()", err, sizeof err);
+    plan_rows_t rows = {0};
+    plan_entries_t ent = {0};
+    plan_build_rows(&p, &rows, err, sizeof err);
+    plan_expand(&p, &rows, &ent, err, sizeof err);
+    plan_text_t live = {0}, held = {0};
+    plan_agenda_file_render(&p, &rows, &ent, NULL, &live);
+    plan_agenda_file_render(&p, &rows, &ent, "The checks report 1 error(s)", &held);
+    int e_live = lint_text(live.s), e_held = lint_text(held.s);
+    tap_okf(e_live > 0 && e_held == 0,
+            "an unknown command: an error to simple_sat_ops' linter, and nothing once held "
+            "(%d, %d)", e_live, e_held);
+    plan_text_free(&live);
+    plan_text_free(&held);
+    plan_entries_free(&ent);
+    plan_rows_free(&rows);
+    plan_free(&p);
+}
+
+// What plan_read_agenda takes and refuses
+static void check_read_agenda(void)
+{
+    char err[512] = "";
+    plan_t p;
+    plan_init(&p);
+    // A plan file from before the plan moved into the agenda
+    int rc = plan_read_agenda(&p, "format 1\ntitle old\n\n[preamble]\n", "old.plan", err, sizeof err);
+    tap_okf(rc == 0 && p.n_act == 1 && strcmp(p.title, "old") == 0, "an older plan file reads (%s)",
+            err);
+    plan_free(&p);
+
+    // An agenda the team's tool wrote has no plan in it
+    char path[1024];
+    snprintf(path, sizeof path, "%s/agendas/2026-09-16T1136L_agenda.txt", FIXTURE_DIR);
+    char *text = plan_slurp(path, NULL);
+    if (!text) BAIL("cannot read %s", path);
+    plan_init(&p);
+    err[0] = '\0';
+    rc = plan_read_agenda(&p, text, "team", err, sizeof err);
+    tap_okf(rc == -1 && strstr(err, "no plan"), "the team's agenda: no plan in it (%s)", err);
+    plan_free(&p);
+    free(text);
+
+    // A fault in a '#:' line is reported at the file's line
+    plan_init(&p);
+    err[0] = '\0';
+    rc = plan_read_agenda(&p, "# a\n# b\n#: format 1\n\n#: [nonsense]\n", "f", err, sizeof err);
+    tap_okf(rc == -1 && strstr(err, "f:5:"), "a bad '#:' line is reported at its line (%s)", err);
+    plan_free(&p);
+}
 
 static void check_agenda(const fixture_t *fx)
 {
@@ -219,6 +381,8 @@ static void check_agenda(const fixture_t *fx)
     plan_write_text(&q, &pt2);
     tap_okf(rd == 0 && strcmp(pt.s, pt2.s) == 0, "%s: plan file write, read, write is identical (%s)",
             fx->file, rd == 0 ? "" : err);
+
+    check_agenda_file(&p, &rows, &ent, fx->file);
 
     plan_text_free(&pt);
     plan_text_free(&pt2);
@@ -384,5 +548,7 @@ int main(void)
     for (size_t i = 0; i < sizeof fx / sizeof fx[0]; ++i) check_agenda(&fx[i]);
     check_template_csv();
     check_filename();
+    check_held_lint();
+    check_read_agenda();
     return tap_done();
 }

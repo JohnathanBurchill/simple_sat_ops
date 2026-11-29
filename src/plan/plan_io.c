@@ -62,7 +62,7 @@ int plan_write_text(const plan_t *p, plan_text_t *out)
     char buf[256], a[32] = "0", l[32] = "0";
     if (p->aos_ms) plan_format_iso(p->aos_ms, a, sizeof a);
     if (p->los_ms) plan_format_iso(p->los_ms, l, sizeof l);
-    snprintf(buf, sizeof buf, "# mission_planner plan\nformat %d\n", PLAN_FORMAT_VERSION);
+    snprintf(buf, sizeof buf, "format %d\n", PLAN_FORMAT_VERSION);
     if (put(out, buf) != 0 || put_kv(out, "title", p->title) != 0
         || put_kv(out, "uplink_aos", a) != 0 || put_kv(out, "uplink_los", l) != 0
         || put_kv(out, "tssent_policy", p->tss_policy == TSS_POLICY_EXEC ? "exec" : "team") != 0)
@@ -242,31 +242,160 @@ char *plan_slurp(const char *path, size_t *len)
     return buf;
 }
 
-int plan_save(const plan_t *p, const char *path, char *err, size_t errn)
+int plan_write_file(const char *path, const plan_text_t *t, char *err, size_t errn)
 {
-    plan_text_t t = {0};
-    if (plan_write_text(p, &t) != 0) {
-        plan_text_free(&t);
-        snprintf(err, errn, "out of memory");
-        return -1;
-    }
     char tmp[1100];
     snprintf(tmp, sizeof tmp, "%s.tmp%ld", path, (long) getpid());
     FILE *f = fopen(tmp, "w");
     if (!f) {
         snprintf(err, errn, "cannot write %s: %s", tmp, strerror(errno));
-        plan_text_free(&t);
         return -1;
     }
-    int ok = fwrite(t.s, 1, t.n, f) == t.n;
+    int ok = fwrite(t->s ? t->s : "", 1, t->n, f) == t->n;
     ok = (fclose(f) == 0) && ok;
-    plan_text_free(&t);
     if (!ok || rename(tmp, path) != 0) {
-        snprintf(err, errn, "cannot save %s: %s", path, strerror(errno));
+        snprintf(err, errn, "cannot write %s: %s", path, strerror(errno));
         unlink(tmp);
         return -1;
     }
     return 0;
+}
+
+// Each line of text with tag in front: "tag line", or the tag alone for
+// an empty line.
+static int put_tagged(plan_text_t *out, const char *text, const char *tag)
+{
+    const char *s = text;
+    while (*s) {
+        const char *nl = strchr(s, '\n');
+        size_t len = nl ? (size_t)(nl - s) : strlen(s);
+        if (put(out, tag) != 0) return -1;
+        if (len > 0 && (put(out, " ") != 0 || plan_text_printf(out, "%.*s", (int) len, s) != 0))
+            return -1;
+        if (put(out, "\n") != 0) return -1;
+        s = nl ? nl + 1 : s + len;
+    }
+    return 0;
+}
+
+int plan_agenda_file_render(const plan_t *p, const plan_rows_t *rows, const plan_entries_t *e,
+                            const char *hold, plan_text_t *out)
+{
+    if (hold && plan_text_printf(out,
+            "# HELD: simple_sat_ops will send none of these commands. %s.\n"
+            "# mission_planner writes them behind '#! ' until the plan passes its checks.\n#\n",
+            hold) != 0)
+        return -1;
+    if (put(out, "# mission_planner plan: the '#:' lines. Open this agenda in mission_planner\n"
+                 "# to change the plan; it writes the table and the commands from them.\n") != 0)
+        return -1;
+    plan_text_t plan = {0};
+    int rc = plan_write_text(p, &plan) == 0 && put_tagged(out, plan.s ? plan.s : "", PLAN_AGENDA_TAG) == 0
+             && put(out, "\n") == 0 ? 0 : -1;
+    plan_text_free(&plan);
+    if (rc != 0 || !rows || !e) return rc;
+
+    plan_text_t body = {0};
+    if (plan_agenda_render(rows, e, &body) != 0) {
+        plan_text_free(&body);
+        return -1;
+    }
+    if (!hold) {
+        rc = put(out, body.s);
+    } else {
+        // Each command behind the held tag; comments and blank lines as they are
+        const char *s = body.s;
+        while (rc == 0 && *s) {
+            const char *nl = strchr(s, '\n');
+            size_t len = nl ? (size_t)(nl - s) : strlen(s);
+            if (len > 0 && s[0] != '#') rc = put(out, PLAN_HELD_TAG);
+            if (rc == 0) rc = plan_text_printf(out, "%.*s\n", (int) len, s);
+            s = nl ? nl + 1 : s + len;
+        }
+    }
+    plan_text_free(&body);
+    return rc;
+}
+
+// One line of text into line (without its '\r\n'); the next line, or NULL
+// at the end.
+static const char *take_line(const char *s, char *line, size_t n)
+{
+    if (!*s) return NULL;
+    const char *nl = strchr(s, '\n');
+    size_t len = nl ? (size_t)(nl - s) : strlen(s);
+    size_t keep = len < n ? len : n - 1;
+    memcpy(line, s, keep);
+    line[keep] = '\0';
+    if (keep > 0 && line[keep - 1] == '\r') line[keep - 1] = '\0';
+    return nl ? nl + 1 : s + len;
+}
+
+int plan_read_agenda(plan_t *p, const char *text, const char *name, char *err, size_t errn)
+{
+    size_t tag_len = strlen(PLAN_AGENDA_TAG);
+    int tagged = 0, older = 0, decided = 0;
+    char line[PLAN_VAL_MAX + 128];
+    for (const char *s = text; (s = take_line(s, line, sizeof line)) != NULL;) {
+        if (strncmp(line, PLAN_AGENDA_TAG, tag_len) == 0) {
+            tagged = 1;
+            break;
+        }
+        // An older plan file: its first line that is not blank or a
+        // comment gives the format
+        const char *b = line;
+        while (*b == ' ' || *b == '\t') b++;
+        if (!decided && *b && *b != '#') {
+            older = strncmp(b, "format", 6) == 0;
+            decided = 1;
+        }
+    }
+    if (!tagged) {
+        if (older) return plan_read_text(p, text, name, err, errn);
+        snprintf(err, errn, "%s has no plan in it (the '#:' lines mission_planner writes); "
+                 "import its table instead", name);
+        return -1;
+    }
+    // The tagged lines without their tags, and every other line empty, so
+    // the line numbers in errors are the file's
+    char *buf = malloc(strlen(text) + 1);
+    if (!buf) {
+        snprintf(err, errn, "out of memory");
+        return -1;
+    }
+    size_t n = 0;
+    for (const char *s = text; *s;) {
+        const char *nl = strchr(s, '\n');
+        size_t len = nl ? (size_t)(nl - s) : strlen(s);
+        if (len >= tag_len && strncmp(s, PLAN_AGENDA_TAG, tag_len) == 0) {
+            size_t from = tag_len;
+            if (from < len && s[from] == ' ') from++;
+            memcpy(buf + n, s + from, len - from);
+            n += len - from;
+        }
+        buf[n++] = '\n';
+        s = nl ? nl + 1 : s + len;
+    }
+    buf[n] = '\0';
+    int rc = plan_read_text(p, buf, name, err, errn);
+    free(buf);
+    return rc;
+}
+
+int plan_agenda_commands_match(const char *text, const plan_entries_t *e)
+{
+    size_t held_len = strlen(PLAN_HELD_TAG);
+    int i = 0;
+    char line[PLAN_LINE_MAX + 64];
+    for (const char *s = text; (s = take_line(s, line, sizeof line)) != NULL;) {
+        const char *c = line;
+        while (*c == ' ' || *c == '\t') c++;
+        if (strncmp(c, PLAN_HELD_TAG, held_len) == 0) c += held_len;
+        else if (*c == '\0' || *c == '#') continue;
+        if (i >= e->n || strcmp(c, e->v[i].line) != 0) return 0;
+        i++;
+    }
+    return i == e->n;
 }
 
 int plan_load(plan_t *p, const char *path, char *err, size_t errn)
@@ -276,7 +405,7 @@ int plan_load(plan_t *p, const char *path, char *err, size_t errn)
         snprintf(err, errn, "cannot read %s: %s", path, strerror(errno));
         return -1;
     }
-    int rc = plan_read_text(p, text, path, err, errn);
+    int rc = plan_read_agenda(p, text, path, err, errn);
     free(text);
     return rc;
 }

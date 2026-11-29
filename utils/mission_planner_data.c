@@ -19,6 +19,7 @@
 
 #include "mission_planner_data.h"
 #include "plan_export.h"
+#include "plan_io.h"
 #include "plan_summary.h"
 #include "prediction.h"
 #include "sso_paths.h"
@@ -534,44 +535,88 @@ int mp_snap(mp_app_t *a, int act_index, const mp_candidate_t *c, char *err, size
 
 // ---- export ----------------------------------------------------------------------
 
-int mp_export(mp_app_t *a, const char *dir, int force, char *path, size_t pn,
-              char *err, size_t errn)
+int mp_hold_reason(const mp_app_t *a, int allow_errors, int allow_dangers, char *why, size_t n)
 {
-    if (a->plan.aos_ms == 0) {
-        snprintf(err, errn, "choose the uplink pass first: the agenda is named after it");
-        return -1;
+    why[0] = '\0';
+    if (a->build_err[0]) {
+        snprintf(why, n, "The plan does not build: %s", a->build_err);
+        return MP_HOLD_BUILD;
     }
-    if (sso_mkdir_p(dir) != 0) {
-        snprintf(err, errn, "cannot make %s: %s", dir, strerror(errno));
-        return -1;
+    int count[4];
+    plan_findings_count(&a->findings, count);
+    if (count[SEV_ERROR] && !allow_errors) {
+        snprintf(why, n, "The checks report %d error(s)", count[SEV_ERROR]);
+        return MP_HOLD_ERRORS;
     }
-    char name[64];
-    plan_agenda_filename(a->plan.aos_ms, name, sizeof name);
-    snprintf(path, pn, "%s/%s", dir, name);
-    struct stat st;
-    if (!force && stat(path, &st) == 0) {
-        snprintf(err, errn, "%s exists; overwrite it explicitly", path);
-        return -1;
+    if (count[SEV_DANGER] && !allow_dangers) {
+        snprintf(why, n, "It has %d brick-risk command(s) nobody has let through", count[SEV_DANGER]);
+        return MP_HOLD_DANGERS;
     }
+    return MP_HOLD_NONE;
+}
+
+int mp_agenda_text(const mp_app_t *a, const char *hold, plan_text_t *out)
+{
+    int built = a->build_err[0] == '\0';
+    return plan_agenda_file_render(&a->plan, built ? &a->rows : NULL, built ? &a->entries : NULL,
+                                   hold && hold[0] ? hold : NULL, out);
+}
+
+int mp_write_agenda(mp_app_t *a, const char *path, const char *hold, char *err, size_t errn)
+{
     plan_text_t agenda = {0}, csv = {0};
-    plan_agenda_render(&a->rows, &a->entries, &agenda);
-    plan_csv_render(&a->plan, &a->rows, &csv);
-    // The sheet beside it: "..._agenda.txt" -> "..._agenda.csv"
+    int rc = mp_agenda_text(a, hold, &agenda);
+    if (rc != 0) snprintf(err, errn, "out of memory");
+    if (rc == 0) rc = plan_write_file(path, &agenda, err, errn);
+    // The team's sheet beside it ("..._agenda.txt" -> "..._agenda.csv"),
+    // only for commands that may be sent: a sheet is turned into an
+    // agenda by the team's tool, which holds nothing back
     char csv_path[1200];
-    snprintf(csv_path, sizeof csv_path, "%.*s.csv", (int)(strlen(path) - 4), path);
-    int rc = 0;
-    FILE *f = fopen(path, "w");
-    if (!f || fwrite(agenda.s, 1, agenda.n, f) != agenda.n) rc = -1;
-    if (f && fclose(f) != 0) rc = -1;
-    if (rc == 0) {
-        f = fopen(csv_path, "w");
-        if (!f || fwrite(csv.s, 1, csv.n, f) != csv.n) rc = -1;
-        if (f && fclose(f) != 0) rc = -1;
+    const char *dot = strrchr(path, '.');
+    int stem = dot && !strchr(dot, '/') ? (int)(dot - path) : (int) strlen(path);
+    snprintf(csv_path, sizeof csv_path, "%.*s.csv", stem, path);
+    if (rc == 0 && !(hold && hold[0])) {
+        rc = plan_csv_render(&a->plan, &a->rows, &csv);
+        if (rc != 0) snprintf(err, errn, "out of memory");
+        else rc = plan_write_file(csv_path, &csv, err, errn);
+    } else if (rc == 0) {
+        // An older sheet would offer what the agenda now holds back
+        unlink(csv_path);
     }
-    if (rc != 0) snprintf(err, errn, "cannot write %s: %s", path, strerror(errno));
     plan_text_free(&agenda);
     plan_text_free(&csv);
     return rc;
+}
+
+int mp_open(mp_app_t *a, const char *path, char *err, size_t errn, char *note, size_t nn)
+{
+    note[0] = '\0';
+    char *text = plan_slurp(path, NULL);
+    if (!text) {
+        snprintf(err, errn, "cannot read %s: %s", path, strerror(errno));
+        return -1;
+    }
+    if (plan_read_agenda(&a->plan, text, path, err, errn) != 0) {
+        free(text);
+        return -1;
+    }
+    snprintf(a->plan_path, sizeof a->plan_path, "%s", path);
+    // Commands are written from the plan, so changes made to them by hand
+    // would be lost at the next save: say so now
+    plan_rows_t rows = {0};
+    plan_entries_t ent = {0};
+    char e[256];
+    const char *dot = strrchr(path, '.');
+    int older = !strstr(text, PLAN_AGENDA_TAG) || (dot && strcmp(dot, ".plan") == 0);
+    if (!older && plan_build_rows(&a->plan, &rows, e, sizeof e) == 0
+        && plan_expand(&a->plan, &rows, &ent, e, sizeof e) == 0
+        && !plan_agenda_commands_match(text, &ent))
+        snprintf(note, nn, "the commands in this agenda are not the ones its plan writes (edited "
+                 "by hand?); saving writes them from the plan again");
+    plan_entries_free(&ent);
+    plan_rows_free(&rows);
+    free(text);
+    return 0;
 }
 
 int mp_summary_path(const mp_app_t *a, char *path, size_t pn, char *err, size_t errn)

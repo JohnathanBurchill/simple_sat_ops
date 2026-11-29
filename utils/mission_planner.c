@@ -69,7 +69,8 @@ static int parse_args(args_t *a, int argc, char **argv, int help)
         const char *arg = help ? "" : argv[t + 1];
         int matched = 0;
         if ((a->plan[0] == '\0' && arg[0] != '-') || help) {
-            if (help) parse_help_line(OPTW, "[plan]", "the .plan file to open, check or export");
+            if (help) parse_help_line(OPTW, "[agenda]", "the agenda (the plan is in its '#:' lines) "
+                                      "to open, check or write again; an older .plan file opens too");
             else snprintf(a->plan, sizeof a->plan, "%s", arg);
             matched = 1;
         }
@@ -95,8 +96,9 @@ static int parse_args(args_t *a, int argc, char **argv, int help)
             matched = 1;
         }
         OPT_FLAG("--check", do_check, "check the plan and list what is wrong; exit 4 on an error")
-        OPT_FLAG("--export", do_export, "write the agenda and the team CSV (see --out)")
-        OPT_FLAG("--print", do_print, "print the agenda to standard output")
+        OPT_FLAG("--export", do_export, "write the agenda again from its plan, with the team CSV "
+                 "beside it (see --out); its commands are held while the checks fail")
+        OPT_FLAG("--print", do_print, "print the agenda as --export would write it")
         OPT_FLAG("--status", do_status, "print the spacecraft's status and its last 24 hours")
         OPT_PATH("--summary=", summary, "--summary=<file.png>",
                  "draw the plan as the team's sheet with what the checks found, to post for "
@@ -107,8 +109,9 @@ static int parse_args(args_t *a, int argc, char **argv, int help)
         OPT_PATH("--import=", import, "--import=<agenda|csv>",
                  "read an agenda's table or a team CSV into a plan (see --out)")
         OPT_PATH("--out=", out, "--out=<path>",
-                 "--import: the plan to write (default: standard output); --export: the "
-                 "directory (default: the data root's Operations/Agendas)")
+                 "--import: the agenda to write (default: standard output); --export: a "
+                 "directory to write the agenda into under its usual name, instead of back to "
+                 "its own file")
         OPT_PATH("--tle=", tle, "--tle=<file>",
                  "TLE file (default: the packet database's FrontierSat TLE nearest the window)")
         OPT_PATH("--db=", db, "--db=<path>", "packet database (default: $SSO_PACKET_DB, then "
@@ -118,11 +121,11 @@ static int parse_args(args_t *a, int argc, char **argv, int help)
         OPT_PATH("--list-script=", lister, "--list-script=<path>",
                  "satnogs_list_hour.sh to run (default: found on PATH)")
         OPT_FLAG("--offline", offline, "never ask SatNOGS for listings; read the caches only")
-        OPT_FLAG("--force", force, "--export: overwrite an agenda of the same name")
+        OPT_FLAG("--force", force, "--export: overwrite an agenda of the same name in --out")
         OPT_FLAG("--ignore-at-your-peril-all-tc-errors", allow_errors,
-                 "--export: write the agenda despite errors")
+                 "--export: leave the commands ready to send despite errors")
         OPT_FLAG("--ignore-at-your-peril-dangerous-tcmds", allow_dangers,
-                 "--export: write it despite brick-risk commands")
+                 "--export: leave them ready to send despite brick-risk commands")
 #undef OPT_FLAG
 #undef OPT_PATH
         if (!matched && !help) {
@@ -144,11 +147,10 @@ static int parse_args(args_t *a, int argc, char **argv, int help)
 static int load_plan(mp_app_t *a, const char *path)
 {
     char err[512];
-    if (plan_load(&a->plan, path, err, sizeof err) != 0) {
+    if (mp_open(a, path, err, sizeof err, a->open_note, sizeof a->open_note) != 0) {
         fprintf(stderr, "mission_planner: %s\n", err);
         return -1;
     }
-    snprintf(a->plan_path, sizeof a->plan_path, "%s", path);
     return 0;
 }
 
@@ -175,7 +177,15 @@ static void print_findings(const mp_app_t *a, FILE *f)
     }
 }
 
-static int cmd_import(const args_t *g)
+// How to let held commands through, for the hold's reason
+static const char *hold_advice(int why)
+{
+    if (why == MP_HOLD_ERRORS) return "fix the errors, or pass --ignore-at-your-peril-all-tc-errors";
+    if (why == MP_HOLD_DANGERS) return "pass --ignore-at-your-peril-dangerous-tcmds to let it through";
+    return "fix the plan";
+}
+
+static int cmd_import(const args_t *g, mp_app_t *a)
 {
     size_t len = 0;
     char *text = plan_slurp(g->import, &len);
@@ -183,13 +193,12 @@ static int cmd_import(const args_t *g)
         fprintf(stderr, "mission_planner: cannot read %s: %s\n", g->import, strerror(errno));
         return 1;
     }
-    plan_t p;
-    plan_init(&p);
+    plan_t *p = &a->plan;
     char err[512] = "";
     int n;
     const char *dot = strrchr(g->import, '.');
     if (dot && strcasecmp(dot, ".csv") == 0) {
-        n = plan_import_csv(&p, text, err, sizeof err);
+        n = plan_import_csv(p, text, err, sizeof err);
     } else {
         long long anchor = 0;
         if (plan_agenda_anchor(text, &anchor) != 0) {
@@ -198,67 +207,103 @@ static int cmd_import(const args_t *g)
             free(text);
             return 1;
         }
-        n = plan_import_table(&p, text, anchor, err, sizeof err);
+        n = plan_import_table(p, text, anchor, err, sizeof err);
         // The team's current sheets count @tssent from the uplink AOS
         // plus one second, so the earliest one dates the uplink.
-        if (n > 0 && p.aos_ms == 0) {
+        if (n > 0 && p->aos_ms == 0) {
             int any_auto = 0;
-            for (int i = 0; i < p.n_act; ++i)
-                if (strcmp(plan_get(&p.act[i], "tssent"), "auto") == 0) any_auto = 1;
-            if (any_auto) p.aos_ms = anchor - 1000;
+            for (int i = 0; i < p->n_act; ++i)
+                if (strcmp(plan_get(&p->act[i], "tssent"), "auto") == 0) any_auto = 1;
+            if (any_auto) p->aos_ms = anchor - 1000;
         }
     }
     free(text);
     if (n < 0) {
         fprintf(stderr, "mission_planner: %s: %s\n", g->import, err);
-        plan_free(&p);
         return 1;
     }
     // A sheet's own Notes row is its title; otherwise say where it came from
     const char *base = strrchr(g->import, '/');
-    if (!p.title[0])
-        snprintf(p.title, sizeof p.title, "imported from %.100s", base ? base + 1 : g->import);
-    int rc = 0;
-    if (g->out[0]) {
-        if (plan_save(&p, g->out, err, sizeof err) != 0) {
-            fprintf(stderr, "mission_planner: %s\n", err);
-            rc = 1;
-        } else {
-            fprintf(stderr, "mission_planner: %d rows from %s into %s\n", n, g->import, g->out);
-        }
-    } else {
+    if (!p->title[0])
+        snprintf(p->title, sizeof p->title, "imported from %.100s", base ? base + 1 : g->import);
+    mp_status_reload(a);
+    mp_recompute(a);
+    char hold[320];
+    int why = mp_hold_reason(a, 0, 0, hold, sizeof hold);
+    if (!g->out[0]) {
         plan_text_t t = {0};
-        plan_write_text(&p, &t);
+        mp_agenda_text(a, hold, &t);
         fputs(t.s ? t.s : "", stdout);
         plan_text_free(&t);
+        return 0;
     }
-    plan_free(&p);
-    return rc;
+    if (mp_write_agenda(a, g->out, hold, err, sizeof err) != 0) {
+        fprintf(stderr, "mission_planner: %s\n", err);
+        return 1;
+    }
+    fprintf(stderr, "mission_planner: %d rows from %s into %s\n", n, g->import, g->out);
+    if (why != MP_HOLD_NONE)
+        fprintf(stderr, "mission_planner: its commands are held. %s: %s\n", hold, hold_advice(why));
+    return 0;
 }
 
+// Where --export writes: into --out under the agenda's usual name, beside
+// an older .plan file under that name, or back to the agenda it read
+static int export_path(const args_t *g, const mp_app_t *a, char *path, size_t pn)
+{
+    const char *dot = strrchr(a->plan_path, '.');
+    int older = dot && strcmp(dot, ".plan") == 0;
+    if (!g->out[0] && !older) {
+        snprintf(path, pn, "%s", a->plan_path);
+        return 0;
+    }
+    if (a->plan.aos_ms == 0) {
+        fprintf(stderr, "mission_planner: choose the uplink pass first: the agenda is named "
+                "after it\n");
+        return -1;
+    }
+    char dir[1024], name[64];
+    if (g->out[0]) {
+        snprintf(dir, sizeof dir, "%s", g->out);
+    } else {
+        const char *slash = strrchr(a->plan_path, '/');
+        snprintf(dir, sizeof dir, "%.*s", slash ? (int)(slash - a->plan_path) : 1,
+                 slash ? a->plan_path : ".");
+    }
+    if (sso_mkdir_p(dir) != 0) {
+        fprintf(stderr, "mission_planner: cannot make %s: %s\n", dir, strerror(errno));
+        return -1;
+    }
+    plan_agenda_filename(a->plan.aos_ms, name, sizeof name);
+    snprintf(path, pn, "%s/%s", dir, name);
+    struct stat st;
+    if (!g->force && stat(path, &st) == 0) {
+        fprintf(stderr, "mission_planner: %s exists; --force overwrites it\n", path);
+        return -1;
+    }
+    return 0;
+}
 
 static int cmd_plan(const args_t *g, mp_app_t *a)
 {
     if (load_plan(a, g->plan) != 0) return 1;
-    if (!g->do_print) {
-        mp_status_reload(a);
-        if (!a->status.db_ok) fprintf(stderr, "mission_planner: %s (checking without the "
-                                      "spacecraft's status)\n", a->status.db_err);
-        if (needs_orbit(&a->plan)) {
-            long long t0 = a->plan.aos_ms ? a->plan.aos_ms - 3600000LL : (long long) time(NULL) * 1000;
-            mp_orbit_start(a, t0, t0 + MP_ORBIT_HOURS * 3600000LL);
-            mp_orbit_wait(a);
-            if (!a->orbit.ready) fprintf(stderr, "mission_planner: %s\n", a->orbit.err);
-        }
+    if (a->open_note[0]) fprintf(stderr, "mission_planner: %s: %s\n", g->plan, a->open_note);
+    mp_status_reload(a);
+    if (!a->status.db_ok && !g->do_print)
+        fprintf(stderr, "mission_planner: %s (checking without the spacecraft's status)\n",
+                a->status.db_err);
+    if (needs_orbit(&a->plan)) {
+        long long t0 = a->plan.aos_ms ? a->plan.aos_ms - 3600000LL : (long long) time(NULL) * 1000;
+        mp_orbit_start(a, t0, t0 + MP_ORBIT_HOURS * 3600000LL);
+        mp_orbit_wait(a);
+        if (!a->orbit.ready) fprintf(stderr, "mission_planner: %s\n", a->orbit.err);
     }
     mp_recompute(a);
+    char hold[320];
+    int why = mp_hold_reason(a, g->allow_errors, g->allow_dangers, hold, sizeof hold);
     if (g->do_print) {
-        if (a->build_err[0]) {
-            fprintf(stderr, "mission_planner: %s\n", a->build_err);
-            return 1;
-        }
         plan_text_t t = {0};
-        plan_agenda_render(&a->rows, &a->entries, &t);
+        mp_agenda_text(a, hold, &t);
         fputs(t.s ? t.s : "", stdout);
         plan_text_free(&t);
         return 0;
@@ -271,36 +316,28 @@ static int cmd_plan(const args_t *g, mp_app_t *a)
            plan_queue_entries(&a->entries), count[SEV_ERROR], count[SEV_DANGER],
            count[SEV_WARN], count[SEV_INFO]);
     if (g->summary[0]) {
-        char err[512], why[160];
+        char err[512], why_clip[160];
         if (mp_summary(a, g->summary, err, sizeof err) != 0) {
             fprintf(stderr, "mission_planner: %s\n", err);
             return 1;
         }
-        if (mp_clipboard_png(g->summary, why, sizeof why) == 0)
+        if (mp_clipboard_png(g->summary, why_clip, sizeof why_clip) == 0)
             printf("wrote %s and put it on the clipboard\n", g->summary);
         else
-            printf("wrote %s (%s)\n", g->summary, why);
+            printf("wrote %s (%s)\n", g->summary, why_clip);
     }
     if (!g->do_export) return count[SEV_ERROR] || count[SEV_DANGER] ? 4 : 0;
 
-    tcmd_gate_decision_t gate = tcmd_lint_gate_decision(count[SEV_ERROR], count[SEV_DANGER],
-                                                        g->allow_errors, g->allow_dangers);
-    if (gate == TCMD_GATE_BLOCK_DANGER) {
-        fprintf(stderr, "mission_planner: not exported: a brick-risk command (pass "
-                "--ignore-at-your-peril-dangerous-tcmds to write it anyway)\n");
-        return 4;
-    }
-    if (gate == TCMD_GATE_BLOCK_ERROR) {
-        fprintf(stderr, "mission_planner: not exported: fix the errors (or pass "
-                "--ignore-at-your-peril-all-tc-errors)\n");
-        return 4;
-    }
-    char dir[1024], path[1200], err[512];
-    if (g->out[0]) snprintf(dir, sizeof dir, "%s", g->out);
-    else snprintf(dir, sizeof dir, "%s/Agendas", sso_operations_dir());
-    if (mp_export(a, dir, g->force, path, sizeof path, err, sizeof err) != 0) {
+    char path[1200], err[512];
+    if (export_path(g, a, path, sizeof path) != 0) return 1;
+    if (mp_write_agenda(a, path, hold, err, sizeof err) != 0) {
         fprintf(stderr, "mission_planner: %s\n", err);
         return 1;
+    }
+    if (why != MP_HOLD_NONE) {
+        fprintf(stderr, "mission_planner: wrote %s with its commands held. %s: %s\n", path, hold,
+                hold_advice(why));
+        return 4;
     }
     int warns = 0, dangers = 0;
     int errors = tcmd_lint_file(path, stderr, &warns, &dangers);
@@ -341,8 +378,6 @@ int main(int argc, char **argv)
     setenv("TZ", "America/Edmonton", 1);
     tzset();
 
-    if (g.import[0]) return cmd_import(&g);
-
     mp_app_t *a = calloc(1, sizeof *a);
     if (!a) return 1;
     mp_init(a);
@@ -353,12 +388,14 @@ int main(int argc, char **argv)
     if (g.font[0]) snprintf(a->font, sizeof a->font, "%s", g.font);
 
     int rc;
-    if (g.do_status) {
+    if (g.import[0]) {
+        rc = cmd_import(&g, a);
+    } else if (g.do_status) {
         rc = cmd_status(&g, a);
     } else if (g.do_check || g.do_export || g.do_print || g.summary[0]) {
         if (!g.plan[0]) {
-            fprintf(stderr, "mission_planner: --check, --export, --print and --summary need a "
-                    "plan file\n");
+            fprintf(stderr, "mission_planner: --check, --export, --print and --summary need an "
+                    "agenda\n");
             rc = 1;
         } else {
             rc = cmd_plan(&g, a);
