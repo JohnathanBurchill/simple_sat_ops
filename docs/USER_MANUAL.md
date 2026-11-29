@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on the `planner` branch, commit
-`38788e8` (2026-11-29). This is a working draft.
+`e1ac6d4` (2026-11-29). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -137,6 +137,7 @@ manual can go back on the shelf where it belongs.
     - [What the checks catch](#what-the-checks-catch)
     - [The files](#the-files)
     - [SatNOGS listings](#satnogs-listings)
+    - [In a browser: the web planner](#in-a-browser-the-web-planner)
 11. [Agenda review: `agenda_check`](#agenda-review-agenda_check)
     - [Telecommand linting](#telecommand-linting)
 12. [Offline analysis tools](#offline-analysis-tools)
@@ -970,6 +971,7 @@ review it, or take apart what it recorded.
 | Screen two satellites for a close approach (conjunction) | [`conjunction`](#conjunction) |
 | See when FrontierSat crosses the cusp, the nightside aurora or the STEVE zone | [`region_crossings`](#region_crossings) |
 | Plan a pass's agenda -- preamble, MPI over the aurora, GNSS, pictures, downlinks -- check it and save it, with the spacecraft's last 24 hours beside it | [`mission_planner`](#mission-planning-mission_planner) |
+| Plan a pass in a web browser, on any computer, with the same checks and the same agenda | [The web planner](#in-a-browser-the-web-planner) |
 | Sanity-check a command list before you send it | [`agenda_check`](#agenda-review-agenda_check) |
 | Plot a telemetry field over days or months | [`telemetry_browser`](#telemetry_browser) |
 | Pull frames out of a recorded capture offline | [Offline analysis tools](#offline-analysis-tools) |
@@ -1931,7 +1933,7 @@ is under [Activities](#activities).
 ![The Plan tab, with the demonstration plan's MPI run selected](figures/mission_planner/overview.png)
 
 The planner has four tabs, `1` to `4`, under a top bar that is always
-there. The pictures in this section show `demo.plan` from
+there. The pictures in this section show `demo_agenda.txt` from
 `docs/figures/mission_planner/`: an MPI run snapped to an aurora-N
 crossing, with one telecommand broken on purpose.
 `make_figures.sh` in the same folder redraws them from the current
@@ -2207,6 +2209,62 @@ while nothing heard turns up, the screen steps back an hour at a time,
 six at most. `--status` lists only the two recent hours. Observations
 still in progress have no frames yet, so the packet database's SatNOGS
 decodes are the other half of "last heard".
+
+### In a browser: the web planner
+
+![The web planner, with the menu that adds an activity open on an aurora crossing](figures/web_planner/planner.jpg)
+
+The web planner is `mission_planner` in a web browser, for planning on
+any computer without building `simple_sat_ops`. It lives in
+`web/planner`. It is the same plan, check, agenda and orbit code,
+compiled to WebAssembly and drawn with raylib and Clay, so its agendas
+are the ones the terminal planner writes. Everything runs in the page;
+the only thing it fetches is the latest TLE.
+
+On the left are this week's passes over the station: double-click one
+to make it the uplink pass. In the middle is the timeline (the passes,
+sunlight, the magnetic regions, and a row for each subsystem), with the
+agenda, the findings and the agenda file under it. On the right are the
+selected activity's fields.
+
+- **Adding an activity.** Right-click the timeline where it should go
+  (on a Mac, control-click or click with two fingers) and choose it from
+  the menu. It is added at that time. An MPI run added on an auroral
+  crossing or the umbra snaps to it, and the menu says so.
+- **Changing one.** Click its block to edit its fields, or drag the
+  block to move it. To aim an MPI run, select it and click a crossing.
+  Scrolling zooms about the pointer; a sideways swipe, or dragging the
+  background, pans. `?` lists every key.
+- **Save agenda** downloads `YYYY-MM-DD-THHMML_agenda.txt`, the same
+  file `w` saves in the terminal planner, with the plan in its `#:`
+  lines. While the checks report an error its commands are held.
+  **Open**, or dropping a file on the page, reads an agenda back; either
+  planner opens what the other saved.
+- **Team CSV** downloads the team's sheet, to import into the Google
+  Sheet as a new tab (see [The files](#the-files)). There is none while
+  the commands are held.
+- **Preview** draws the picture to post for approval, the same one `p`
+  draws.
+
+It knows less than the terminal planner. It has nothing from the
+spacecraft itself, neither the latest beacon nor how full the queue is,
+so its checks run without them. It also always holds a brick-risk
+command back, which only `mission_planner`'s `DANGER` prompt can let
+through.
+
+To run it on your own computer you need Emscripten (`emcc`) and
+raylib's source (`RAYLIB_SRC`, default `~/src/raylib/src`):
+
+```bash
+web/planner/build.sh    # takes the newest FrontierSat TLE from ~/FrontierSat/TLEs
+web/planner/serve.sh    # then open http://localhost:8080
+```
+
+`TLE_FILE=<file>` gives `build.sh` another TLE. To publish it,
+`web/planner/pages.yml` is a draft GitHub Actions workflow for GitHub
+Pages: it builds the page, fetches the day's TLE from CelesTrak once a
+day and deploys both, so CelesTrak sees one request a day however many
+people use the page. It has not been run yet.
 
 ## Agenda review: `agenda_check`
 
