@@ -15,7 +15,7 @@ Applies to `simple_sat_ops` and friends on `main`, commit
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
 
-A tool-by-tool reference for the Calgary-to-Space FrontierSat ground
+A tool-by-tool reference for the CalgaryToSpace FrontierSat ground
 station software (`simple_sat_ops` and friends), written for the team
 members who run passes and the developers who extend the code.
 
@@ -5298,7 +5298,7 @@ satellite.
 | **B210** | Ettus USRP B210 software-defined radio. Two-channel, 70 MHz to 6 GHz; receives on `RX2` and transmits on `TX/RX`, with receive running continuously through a transmit burst. |
 | **CAT** | Computer-Aided Transceiver. The serial control protocol on the FT-991A (see [Appendix A](#appendix-a-what-didnt-stick---the-ft-991a-and-ic-9700-radio-path)). |
 | **CSP** | Cubesat Space Protocol. The frame inside the AX100 wrapper. |
-| **CTS-SAT-1 / FrontierSat** | Calgary-to-Space's first satellite. Often called "FrontierSat" in this codebase. |
+| **CTS-SAT-1 / FrontierSat** | CalgaryToSpace's first satellite. Often called "FrontierSat" in this codebase. |
 | **Doppler** | The frequency shift from line-of-sight velocity. Computed each tick from the SGP4 range-rate. |
 | **Flip mode** | Tracking mode for high-elevation passes ($>75^\circ$ peak). The boom swings through zenith on the back hemisphere instead of slewing $180^\circ$ in azimuth at apex. |
 | **HMAC** | Hash-based Message Authentication Code. Every uplink frame carries one; the satellite drops unsigned frames. |
