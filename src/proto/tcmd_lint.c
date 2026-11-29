@@ -218,7 +218,14 @@ tcmd_lint_severity_t tcmd_lint_command(const char *cmd, char *msg, size_t msg_ca
             return worst;
         }
         // Raw CSP: no CTS1+ text to lint; the expander already checked it.
-        if (route.is_hex) return TCMD_LINT_OK;
+        // raw_csp can send anything anywhere, so warn; ping_ax100 is fixed and safe.
+        if (route.is_hex) {
+            if (strncmp(cmd, "SSO+raw_csp(", 12) == 0)
+                flag(msg, msg_cap, &len, &worst, TCMD_LINT_WARN,
+                     "SSO+raw_csp sends an arbitrary CSP packet, unchecked "
+                     "beyond syntax -- verify node, ports and payload");
+            return worst;
+        }
         return tcmd_lint_command(expanded, msg, msg_cap);
     }
 

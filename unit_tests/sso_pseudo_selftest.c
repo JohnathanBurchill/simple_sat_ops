@@ -181,6 +181,8 @@ static void test_raw_csp(void)
     char msg[512];
     tap_ok(tcmd_lint_command("SSO+ping_ax100()!", msg, sizeof msg) == TCMD_LINT_OK,
            "linter accepts SSO+ping_ax100()!");
+    tap_ok(tcmd_lint_command("SSO+raw_csp(5,7,16,0a0b)!", msg, sizeof msg) == TCMD_LINT_WARN,
+           "linter warns on a valid SSO+raw_csp");
     tap_ok(tcmd_lint_command("SSO+raw_csp(5,7,16,zz)!", msg, sizeof msg) == TCMD_LINT_ERROR,
            "linter rejects bad SSO+raw_csp hex");
 }
