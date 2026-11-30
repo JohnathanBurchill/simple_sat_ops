@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on the `planner` branch, commit
-`3f1629b` (2026-11-29). This is a working draft.
+`a0bfd16` (2026-11-29). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -2069,10 +2069,10 @@ become the UTC date and `HHMMSS` of the step they belong to.
 
 | Activity | What it sends |
 |----------|---------------|
-| Pass preamble | The team's standard start: `TCMD_require_unique_tssent=1` and the `SSO+` clock sync on arrival, then 10 s apart the HSE clock, EPS and ADCS time, UHF logging, the extended-beacon blob (v5, `9000;5`) and the 30-day maximum uptime. Each step can be switched off. |
+| Pass preamble | What the team sends at the start of every pass (its sheets of 28 and 29 November 2026): `TCMD_require_unique_tssent=1` on arrival, then 10 s apart the extended-beacon blob (v5, `9000;5`), the GNSS ring blob (v2, `9000;5`), the 30-day maximum uptime, the MPI's 60 C cut-out off, the ADCS on (run mode 1, then CubeControl and the three wheels), the ADCS time, and the ADCS orbit (`adcs_set_sgp4_orbit_params`) from the planner's TLE. Each step can be switched off. The steps of earlier agendas (the `SSO+` clock sync, the HSE clock, EPS time and UHF logging) are switches too, off. |
 | Beacon | The extended-beacon blob, the firmware beacon's period or message (41 characters at most), or `agenda_delete_by_name(exec_blob_from_fs)` -- which stops *every* self-rescheduling blob, the GNSS ring as well as the beacon. |
 | ADCS | Run mode, the wheel and CubeControl power preset, estimation parameters, estimation and control modes by name, commanded angles, and SD logging on (the team's `adcs_generic_command(104,...)` preset) or off, in the order the team sets them up. |
-| MPI run | Pointing, the recording (for its Length, 30 s by default; until Stop with a Length of 0) in segments (`on_s`/`off_s`, each segment its own `mpi_data/` file), then the angles back to zero and the SD log stopped. Pointing is `hold`, `fixed` angles, or a `pitch_scan` of `pitch:seconds` steps. `mpi_enable_active_mode` switches the MPI on and waits the 5 s it takes to boot, and each `mpi_disable_active_mode` switches it off, so a run has no power lines. The exception is an MPI command (a configuration): `mpi_5v` and `mpi_12v` come on just before the start, and the command goes once the MPI has booted. A run split into segments has the MPI switched off after each one, so the command reaches only the first; the checks warn of that. |
+| MPI run | Pointing, the recording (for its Length, 30 s by default; until Stop with a Length of 0) in segments (`on_s`/`off_s`, each segment its own `mpi_data/` file), then the angles back to zero and the SD log stopped. Pointing is `hold`, `fixed` angles (`0,-60,0` by default), a `pitch_scan` of `pitch:seconds` steps, or a `yaw_sweep` (see [Aiming an MPI run](#aiming-an-mpi-run)). `mpi_enable_active_mode` switches the MPI on and waits the 5 s it takes to boot, and each `mpi_disable_active_mode` switches it off, so a run has no power lines. The exception is an MPI command (a configuration): `mpi_5v` and `mpi_12v` come on just before the start, and the command goes once the MPI has booted. A run split into segments has the MPI switched off after each one, so the command reaches only the first; the checks warn of that. |
 | GNSS | Start or stop the BESTXYZB ring blob, one receiver command, or a firehose recording: stop the ring, power the receiver, wait for it to boot (60 s by default; OEM7 log requests do not survive a power cycle), the log commands, record for the set time, then stop, `unlogall`, power off and restart the ring. The ring can be stopped by its own STOP flag (which did not hold on 2026-10-10) or by deleting the blobs' reruns, which re-arms the beacon after. |
 | Picture | `camera_setup()` 30 s before `camera_capture(<file>,<light>)`, the name made to fit 31 characters. |
 | File downlink | The bulk-downlink blob for a file at a steady interval over a window: the file's size at 750 B/s rounded up to whole minutes, at least 2 minutes, unless set. |
@@ -2094,6 +2094,27 @@ to moderate activity; in a storm the oval moves equatorward, so set the
 times by hand. What a run was snapped to is kept in the plan, and the
 checks flag it when a newer TLE moves that crossing by more than 30 s.
 
+Any pointing other than `hold` switches the ADCS to XYZ wheel control
+(`adcs_attitude_control_mode(5,0)`) first, because sun tracking does
+not follow commanded angles, and sends it with the first angles a
+`point_lead` (3 min by default) before the start, so the spacecraft has
+turned and settled when the recording begins. After the run the angles
+go back to zero and the control mode back to `control_after`, sun
+tracking by default. Set `control` to `keep` to send no mode changes, or
+`point_lead` to 0 to send the angles with the set-up steps just before
+the start.
+
+A `yaw_sweep` points the spacecraft at the first yaw of `yaw_sweep`
+(`-30:30` by default), at the roll and pitch of `angles` (`0,-60,-30`),
+with the pointing lead; holds it for the run's Length; then sends the
+last yaw (`0,-60,30`) in one command, so the ADCS makes the turn at its
+own pace, and the recording goes on for `yaw_time` (60 s) after it. A
+30 s run so records for 90 s, about 410 kB. The turn cannot be hurried
+by smaller steps: in the ADCS logs, turns peak at about 4 degrees a
+second and close in slowly, the remaining error halving about every
+10 s, so a 60 degree turn (the pitch scan of 28 October) came within
+2 degrees in about 50 s and within 1 degree in about 60 s.
+
 ![The crossings `t` offers for an aurora-N run in the dark](figures/mission_planner/snap.png)
 
 ### What the checks catch
@@ -2103,6 +2124,8 @@ line. On top of it, as errors (which hold the agenda's commands back) unless not
 
 - a line over the 215 characters the radio frame carries -- the `A`
   modal skips such a line;
+- a preamble that wants the ADCS orbit while no TLE is loaded (the
+  orbit step is left out until one is);
 - an `@resp_fname` the firmware refuses, arguments holding `(`, `)`,
   `@`, `!` or ` #` (the firmware ends the arguments at the first `)`,
   and the ground strips ` #...` as a comment), a camera name over 31
@@ -2176,6 +2199,11 @@ moved into the agenda, `.plan` files of the same lines without the
 The commands are written from the plan each time it is saved, so edit
 the plan, not the commands: opening an agenda whose commands are not
 the ones its plan writes says so, and the next save replaces them.
+The preamble's ADCS orbit comes from the planner's TLE: the packet
+database's FrontierSat set nearest the plan (or `--tle`) in
+`mission_planner`, the latest one in the web planner. An opened agenda
+keeps the orbit it was saved with until that TLE is loaded, and a save
+after that writes the newer orbit.
 While the checks report an error the commands are held, each behind
 `#! ` under a note at the top saying why, so `simple_sat_ops` sends
 none of them.
@@ -2241,11 +2269,25 @@ selected activity's fields.
   lines. While the checks report an error its commands are held.
   **Open**, or dropping a file on the page, reads an agenda back; either
   planner opens what the other saved.
-- **Team CSV** downloads the team's sheet, to import into the Google
-  Sheet as a new tab (see [The files](#the-files)). There is none while
-  the commands are held.
+- **Copy table** puts the plan on the clipboard as a section of the
+  team's Google Sheet ("Mission Operations Telecommand Scheduling
+  Plan", a tab per UTC date), formatted as the team's sections are: the
+  "Overpass - Noon" or "Overpass - Midnight" box, Start UTC, End UTC
+  and Notes (the plan's title) on blue, the heading row, the commands,
+  and the frame closed along the bottom. In the day's tab, click the
+  cell in column B where the section starts and paste. There is none
+  while the commands are held. In the copied section the notes wrap
+  inside their cells, so none runs past the frame on the right.
+- **Sheet** shows that section live, the full width of the window under
+  the panels (in place of the agenda tabs), as it will look in the
+  team's tab: it follows every change to the plan. The notes wrap inside
+  the last column. Its own **Copy table** copies it; **Hide sheet** or
+  **Hide** puts the agenda tabs back.
+- **Team CSV** downloads the same sheet as a file, to import as a new
+  tab (see [The files](#the-files)).
 - **Preview** draws the picture to post for approval, the same one `p`
-  draws.
+  draws; **Copy picture** puts it on the clipboard to paste into the
+  Discord post, and **Download** saves it.
 
 It knows less than the terminal planner. It has nothing from the
 spacecraft itself, neither the latest beacon nor how full the queue is,
