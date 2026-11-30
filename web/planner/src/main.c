@@ -118,6 +118,11 @@ EMSCRIPTEN_KEEPALIVE void web_tle_loaded(int ok, const char *path_or_err)
     }
 }
 
+EMSCRIPTEN_KEEPALIVE void web_copy_failed(const char *why)
+{
+    ui_toast(&g_state, COL_ERROR, "The browser would not copy: %.160s", why);
+}
+
 EMSCRIPTEN_KEEPALIVE void web_file_opened(const char *path, const char *name)
 {
     State *state = &g_state;
@@ -131,12 +136,13 @@ EMSCRIPTEN_KEEPALIVE void web_file_opened(const char *path, const char *name)
     if (model_load_text(state, text, name, err, sizeof err) != 0) {
         ui_toast(state, COL_ERROR, "%s", err);
     } else {
+        // The commands are written from the plan, so changes made to them by
+        // hand would be lost at the next save. Compared before the latest
+        // TLE replaces the orbit parameters the agenda was saved with.
+        int edited = strstr(text, PLAN_AGENDA_TAG) && plan_agenda_matches_plan(&state->model.plan, text) == 0;
         model_recompute(state);
         timeline_fit_plan(state);
-        // The commands are written from the plan, so changes made to them by
-        // hand would be lost at the next save
-        PlanModel *m = &state->model;
-        if (strstr(text, PLAN_AGENDA_TAG) && !m->build_err[0] && !plan_agenda_commands_match(text, &m->entries))
+        if (edited)
             ui_toast(state, COL_WARN, "The commands in %s are not the ones its plan writes (edited by hand?); saving writes them from the plan again", name);
         else
             ui_toast(state, COL_OK, "Opened %s", name);

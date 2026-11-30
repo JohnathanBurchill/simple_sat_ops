@@ -11,6 +11,11 @@
       table.
     - The 2026-10-28 MPI pitch scan and the 2026-10-10 GNSS firehose, as
       this station's sent_tcmd table recorded them.
+    - The preamble against the standard steps of the team's 2026-11-28
+      Noon sheet, and a fixed-pointing MPI run against the agenda flown on
+      2026-11-29 (2026-11-29-T1117L_agenda.txt).
+    - The yaw sweep: pointed at its first yaw ahead of the run, one turn
+      command where the run would stop, the recording on through the turn.
 
     And the value parsers and field checks at their edges.
 
@@ -92,8 +97,16 @@ static void test_sept17(void)
     plan_init(&p);
     p.aos_ms = T("2026-09-17T05:30:00Z");
     p.los_ms = T("2026-09-17T05:40:00Z");
+    // The preamble follows the team's November order (beacon before the
+    // clocks), so September's order takes two of them: the clock steps,
+    // then the beacon and the maximum uptime
     add(&p, "preamble", (const char *const[]) {
-        "at", "2026-09-17T05:47:00Z", "uhf_logging", "0",
+        "at", "2026-09-17T05:47:00Z", "time_sync", "1", "hse_clock", "1", "eps_time", "1",
+        "ext_beacon", "0", "gnss_ring", "0", "reset_interval", "0", "mpi_temp_off", "0",
+        "adcs_on", "0", "adcs_orbit", "0", NULL });
+    add(&p, "preamble", (const char *const[]) {
+        "at", "2026-09-17T05:47:30Z", "unique_tssent", "0", "gnss_ring", "0",
+        "mpi_temp_off", "0", "adcs_on", "0", "adcs_time", "0", "adcs_orbit", "0",
         "ext_beacon_blob", "blobs/extended_beacon_v4.blob", "ext_beacon_args", "9000", NULL });
     add(&p, "adcs", (const char *const[]) {
         "at", "2026-09-17T05:47:50Z", "run_mode", "enabled", "power", "wheels",
@@ -176,6 +189,7 @@ static void test_pitch_scan(void)
         "start", "2026-10-28T08:04:30Z", "stop", "2026-10-28T08:07:30Z", "length", "0",
         "power_lead", "570s", "power_off", "0", "no_temp_cutout", "1",
         "mpi_cmd_hex", "54 43 05 03 E8", "pointing", "pitch_scan", "pitch_scan", "-30:10,30:170",
+        "control", "keep", "point_lead", "0",
         "sd_log", "1", "sd_log_hex", "80 61 00 30 80 00 00 08 00 00 0A 00 00",
         "sd_log_after", "17m30s", NULL });
     plan_rows_t rows = {0};
@@ -409,10 +423,188 @@ static void test_values(void)
     plan_free(&p);
 }
 
+// The preamble's defaults against the team's sheet of 2026-11-28, section
+// "Overpass - Noon" (19:15-19:23 UTC): its standard steps, as typed, at
+// LOS + 60 s, 10 s apart. That pass also switched the OBC to the HSE clock
+// and set a 15-day maximum uptime, so those two are set here; the orbit
+// parameters are the ones typed there, given as the app would give them.
+static void test_preamble_team(void)
+{
+    plan_t p;
+    plan_init(&p);
+    p.aos_ms = T("2026-11-28T19:15:00Z");
+    p.los_ms = T("2026-11-28T19:23:00Z");
+    snprintf(p.sgp4_params, sizeof p.sgp4_params, "%s",
+             "97.3828,0.0007645,227.6668,171.3515,0.00021335,15.23826190,188.7856,26332.46764043");
+    add(&p, "preamble", (const char *const[]) {
+        "hse_clock", "1", "reset_interval_s", "1296000", NULL });
+    plan_rows_t rows = {0};
+    char err[256] = "";
+    tap_okf(plan_build_rows(&p, &rows, err, sizeof err) == 0, "the team's preamble builds (%s)", err);
+    const step_t sheet[] = {
+        { "2026-11-28T19:24:00Z", "CTS1+exec_blob_from_fs(blobs/extended_beacon_v5.blob,0,9000;5)" },
+        { "2026-11-28T19:24:10Z", "CTS1+exec_blob_from_fs(blobs/gnss_bestxyzb_ring_v2.blob,0,9000;5)" },
+        { "2026-11-28T19:24:20Z", "CTS1+config_set_int_var(STM32_system_reset_interval_sec,1296000)" },
+        { "2026-11-28T19:24:30Z", "CTS1+config_set_int_var(MPI_max_temperature_shutoff_celcius,0)" },
+        { "2026-11-28T19:24:40Z", "CTS1+obc_set_stm32_sysclk_to_hse()" },
+        { "2026-11-28T19:24:50Z", "CTS1+adcs_set_run_mode(1)" },
+        { "2026-11-28T19:25:00Z", "CTS1+adcs_set_power_control(1,1,0,0,0,1,1,1,0,0)" },
+        { "2026-11-28T19:25:10Z", "CTS1+adcs_synchronize_unix_time()" },
+        { "2026-11-28T19:25:20Z", "CTS1+adcs_set_sgp4_orbit_params(97.3828,0.0007645,227.6668,"
+                                  "171.3515,0.00021335,15.23826190,188.7856,26332.46764043)" },
+    };
+    expect_steps("2026-11-28 Noon", &rows, sheet, (int)(sizeof sheet / sizeof sheet[0]));
+    int tss = 0;
+    for (int i = 0; i < rows.n; ++i)
+        tss += rows.v[i].exec_ms == 0
+               && strcmp(rows.v[i].cmd, "CTS1+config_set_int_var(TCMD_require_unique_tssent,1)") == 0;
+    tap_okf(tss == 1 && rows.n == 10, "... with unique tssent on arrival and nothing else "
+            "(%d rows)", rows.n);
+    plan_rows_free(&rows);
+
+    // No TLE yet: the orbit step is left out (plan_check holds the commands)
+    p.sgp4_params[0] = '\0';
+    plan_build_rows(&p, &rows, err, sizeof err);
+    int orbit = 0;
+    for (int i = 0; i < rows.n; ++i) orbit += strstr(rows.v[i].cmd, "sgp4_orbit_params") != NULL;
+    tap_okf(rows.n == 9 && orbit == 0, "without a TLE the orbit step is left out (%d rows)", rows.n);
+    plan_rows_free(&rows);
+    plan_free(&p);
+}
+
+// A fixed-pointing run against the agenda flown on 2026-11-29
+// (Operations/Agendas/2026-11-29-T1117L_agenda.txt): XYZ wheel control and
+// the angles 7 min 6 s ahead, 30 s at the STEVE entry, then back to zero
+// and to sun tracking.
+static void test_mpi_pointing(void)
+{
+    plan_t p;
+    plan_init(&p);
+    add(&p, "mpi_run", (const char *const[]) {
+        "start", "2026-11-29T17:40:06Z", "pointing", "fixed", "point_lead", "7m6s",
+        "file", "mpi_data/2026-11/{DATE}_{TIME}Z.mpi", NULL });
+    plan_rows_t rows = {0};
+    char err[256] = "";
+    tap_okf(plan_build_rows(&p, &rows, err, sizeof err) == 0, "fixed pointing builds (%s)", err);
+    const step_t flown[] = {
+        { "2026-11-29T17:33:00Z", "CTS1+adcs_attitude_control_mode(5,0)" },
+        { "2026-11-29T17:33:10Z", "CTS1+adcs_set_commanded_attitude_angles(0.0,-60.0,0.0)" },
+        { "2026-11-29T17:40:06Z", "CTS1+mpi_enable_active_mode(mpi_data/2026-11/2026-11-29_174006Z.mpi)" },
+        { "2026-11-29T17:40:36Z", "CTS1+mpi_disable_active_mode()" },
+        { "2026-11-29T17:40:46Z", "CTS1+adcs_set_commanded_attitude_angles(0.0,0.0,0.0)" },
+        { "2026-11-29T17:40:56Z", "CTS1+adcs_attitude_control_mode(6,0)" },
+    };
+    expect_steps("2026-11-29 STEVE run", &rows, flown, (int)(sizeof flown / sizeof flown[0]));
+    tap_okf(rows.n == 6, "... and nothing else (%d rows)", rows.n);
+    plan_rows_free(&rows);
+
+    // Keep the control mode: no mode commands at all
+    plan_set(&p.act[0], "control", "keep", err, sizeof err);
+    plan_build_rows(&p, &rows, err, sizeof err);
+    int modes = 0;
+    for (int i = 0; i < rows.n; ++i) modes += strstr(rows.v[i].cmd, "control_mode(") != NULL;
+    tap_okf(modes == 0 && rows.n == 4, "control 'keep': no mode changes (%d rows)", rows.n);
+    plan_rows_free(&rows);
+
+    // Control after 'keep' stays in XYZ wheel control
+    plan_set(&p.act[0], "control", "xyz_wheel", err, sizeof err);
+    plan_set(&p.act[0], "control_after", "keep", err, sizeof err);
+    plan_build_rows(&p, &rows, err, sizeof err);
+    modes = 0;
+    for (int i = 0; i < rows.n; ++i) modes += strstr(rows.v[i].cmd, "control_mode(") != NULL;
+    tap_okf(modes == 1 && rows.n == 5, "control after 'keep': only the switch to XYZ (%d rows)",
+            rows.n);
+    plan_rows_free(&rows);
+
+    // A lead too short for the switch and the angles is refused
+    plan_set(&p.act[0], "point_lead", "5s", err, sizeof err);
+    tap_okf(plan_build_rows(&p, &rows, err, sizeof err) != 0, "a 5 s pointing lead is refused");
+    plan_rows_free(&rows);
+    plan_free(&p);
+}
+
+// The yaw sweep, pointed first: the lead points at the first yaw (at the
+// roll and pitch of the angles), the run holds it for its Length, one
+// command then sends the last yaw, and the recording goes on yaw_time (60 s
+// by default) through the turn. A 30 s run so records 90 s.
+static void test_yaw_sweep(void)
+{
+    plan_t p;
+    plan_init(&p);
+    add(&p, "mpi_run", (const char *const[]) {
+        "start", "2026-11-30T04:44:54Z", "pointing", "yaw_sweep", NULL });
+    plan_rows_t rows = {0};
+    char err[256] = "";
+    tap_okf(plan_build_rows(&p, &rows, err, sizeof err) == 0, "a yaw sweep builds (%s)", err);
+    const step_t want[] = {
+        { "2026-11-30T04:41:54Z", "CTS1+adcs_attitude_control_mode(5,0)" },
+        { "2026-11-30T04:42:04Z", "CTS1+adcs_set_commanded_attitude_angles(0.0,-60.0,-30.0)" },
+        { "2026-11-30T04:44:54Z", "CTS1+mpi_enable_active_mode(mpi_data/2026-11-30_044454Z.mpi)" },
+        { "2026-11-30T04:45:24Z", "CTS1+adcs_set_commanded_attitude_angles(0.0,-60.0,30.0)" },
+        { "2026-11-30T04:46:24Z", "CTS1+mpi_disable_active_mode()" },
+        { "2026-11-30T04:46:34Z", "CTS1+adcs_set_commanded_attitude_angles(0.0,0.0,0.0)" },
+        { "2026-11-30T04:46:44Z", "CTS1+adcs_attitude_control_mode(6,0)" },
+    };
+    expect_steps("default yaw sweep", &rows, want, (int)(sizeof want / sizeof want[0]));
+    tap_okf(rows.n == 7, "... and nothing else (%d rows)", rows.n);
+    plan_rows_free(&rows);
+
+    // The angles' own yaw plays no part; the sweep runs either way
+    plan_set(&p.act[0], "angles", "2,-45,10", err, sizeof err);
+    plan_set(&p.act[0], "yaw_sweep", "40:-20", err, sizeof err);
+    plan_build_rows(&p, &rows, err, sizeof err);
+    const step_t back[] = {
+        { "2026-11-30T04:42:04Z", "CTS1+adcs_set_commanded_attitude_angles(2.0,-45.0,40.0)" },
+        { "2026-11-30T04:45:24Z", "CTS1+adcs_set_commanded_attitude_angles(2.0,-45.0,-20.0)" },
+    };
+    expect_steps("a sweep from 40 to -20 at roll 2, pitch -45", &rows, back, 2);
+    plan_rows_free(&rows);
+
+    // With Length 0 the turn follows the Stop, and the recording with it
+    plan_set(&p.act[0], "length", "0", err, sizeof err);
+    plan_set(&p.act[0], "stop", "2026-11-30T04:47:00Z", err, sizeof err);
+    plan_set(&p.act[0], "yaw_time", "75s", err, sizeof err);
+    plan_build_rows(&p, &rows, err, sizeof err);
+    long long off = 0, turn = 0;
+    for (int i = 0; i < rows.n; ++i) {
+        if (strstr(rows.v[i].cmd, "mpi_disable_active_mode")) off = rows.v[i].exec_ms;
+        if (strstr(rows.v[i].cmd, "-45.0,-20.0)")) turn = rows.v[i].exec_ms;
+    }
+    tap_okf(turn == T("2026-11-30T04:47:00Z") && off == T("2026-11-30T04:48:15Z"),
+            "Length 0: the turn at the Stop, the MPI off 75 s later");
+    plan_rows_free(&rows);
+
+    plan_set(&p.act[0], "yaw_sweep", "-30", err, sizeof err);
+    tap_okf(plan_build_rows(&p, &rows, err, sizeof err) != 0, "a sweep needs from:to (%s)", err);
+    plan_rows_free(&rows);
+    plan_free(&p);
+    double a, b;
+    tap_okf(pk_yaw_range("30:-30", &a, &b) == 0 && a == 30.0 && b == -30.0, "30:-30 reads");
+    tap_okf(pk_yaw_range("-30:30x", &a, &b) != 0, "trailing text is refused");
+}
+
+// Fields past PLAN_MAX_FIELDS would be dropped without a word
+static void test_field_room(void)
+{
+    int worst = 0;
+    const char *name = "";
+    for (int k = 0; k < PLAN_KIND_COUNT; ++k)
+        if (PLAN_KINDS[k]->n_fields > worst) {
+            worst = PLAN_KINDS[k]->n_fields;
+            name = PLAN_KINDS[k]->name;
+        }
+    tap_okf(worst <= PLAN_MAX_FIELDS, "every kind's fields fit: %s has %d of %d", name, worst,
+            PLAN_MAX_FIELDS);
+}
+
 int main(void)
 {
     test_sept17();
     test_pitch_scan();
+    test_preamble_team();
+    test_mpi_pointing();
+    test_yaw_sweep();
+    test_field_room();
     test_mpi_power();
     test_length_file();
     test_firehose();

@@ -62,6 +62,9 @@ typedef struct {
     mag_region_t regions[MAG_REGION_COUNT];
     long long tle_epoch_ms;
     char tle_src[640];
+    // The preamble's ADCS orbit parameters from that TLE (orbit_sgp4_params).
+    // Kept from the last good run while the next one works, and read under mu.
+    char sgp4_params[160];
     char err[256];
     // 0 idle, 1 running, 2 done, -1 failed
     volatile int state;

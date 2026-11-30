@@ -33,7 +33,7 @@
 #define PLAN_RESP_MAX   64
 #define PLAN_NOTES_MAX  512
 #define PLAN_VAL_MAX    512
-#define PLAN_MAX_FIELDS 32
+#define PLAN_MAX_FIELDS 40
 #define PLAN_LINE_MAX   512
 
 // The MPI answers commands and sends telemetry about this long after its
@@ -155,6 +155,10 @@ typedef struct plan {
     long long aos_ms, los_ms;
     plan_tss_policy_t tss_policy;
     unsigned long long seed;
+    // adcs_set_sgp4_orbit_params' arguments from the TLE the planner
+    // propagates with (orbit_sgp4_params), for the preamble; empty while
+    // none is loaded. The app sets it; plan files do not keep it.
+    char sgp4_params[160];
     plan_activity_t *act;
     int n_act, cap_act;
 } plan_t;

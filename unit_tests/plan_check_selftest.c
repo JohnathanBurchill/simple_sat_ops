@@ -582,8 +582,35 @@ static void test_flown(void)
     plan_free(&p);
 }
 
+// The preamble's ADCS orbit step needs a TLE: without one the step is
+// left out and the plan holds its commands with an error
+static void test_no_tle(void)
+{
+    plan_t p;
+    base_plan(&p);
+    add(&p, "preamble", (const char *const[]) { NULL });
+    result_t r;
+    run(&p, 0, &r);
+    tap_okf(count_code(&r, "no-tle") == 1 && count_sev(&r, SEV_ERROR) >= 1,
+            "a preamble with no TLE loaded: an error");
+    done(&r);
+    snprintf(p.sgp4_params, sizeof p.sgp4_params, "%s",
+             "97.3828,0.0007644,227.6668,171.3515,0.00021335,15.23826190,188.7856,26332.46764043");
+    run(&p, 0, &r);
+    tap_okf(count_code(&r, "no-tle") == 0, "with a TLE loaded: none");
+    done(&r);
+    p.sgp4_params[0] = '\0';
+    char err[128];
+    plan_set(&p.act[0], "adcs_orbit", "0", err, sizeof err);
+    run(&p, 0, &r);
+    tap_okf(count_code(&r, "no-tle") == 0, "with 'ADCS orbit' off: none");
+    done(&r);
+    plan_free(&p);
+}
+
 int main(void)
 {
+    test_no_tle();
     test_line_rules();
     test_tssent_and_capacity();
     test_uplink();

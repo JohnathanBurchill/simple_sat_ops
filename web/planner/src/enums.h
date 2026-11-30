@@ -1,6 +1,17 @@
 #ifndef ENUMS_H
 #define ENUMS_H
 
+// The copy buttons, as the page knows them (js_set_copy_hot): the agenda
+// text, the sheet table in the top bar and in the sheet view, the picture
+typedef enum
+{
+    COPY_SLOT_TEXT,
+    COPY_SLOT_SHEET,
+    COPY_SLOT_SHEET_VIEW,
+    COPY_SLOT_PICTURE,
+    COPY_SLOT_COUNT
+} CopySlot;
+
 // Font families, the fontId in Clay's text configs
 typedef enum
 {

@@ -88,6 +88,47 @@ void share_download_summary(State *state)
     js_download(path, name, "image/png");
 }
 
+void share_copy_sheet(State *state)
+{
+    PlanModel *m = &state->model;
+    if (m->hold[0]) {
+        // Let go of the clipboard write the click started
+        js_copy_cancel();
+        ui_toast(state, COL_ERROR, "No table while the commands are held: %s", m->hold);
+        state->ui.tab = TAB_FINDINGS;
+        return;
+    }
+    plan_text_t html = { 0 }, text = { 0 };
+    char hp[96], tp[96];
+    snprintf(hp, sizeof hp, "%s/sheet.html", OUT_DIR);
+    snprintf(tp, sizeof tp, "%s/sheet.txt", OUT_DIR);
+    int ok = plan_sheet_html(&m->plan, &m->rows, &html) == 0 && plan_sheet_tsv(&m->plan, &m->rows, &text) == 0
+             && share_write_file(hp, html.s ? html.s : "", html.n) == 0
+             && share_write_file(tp, text.s ? text.s : "", text.n) == 0;
+    plan_text_free(&html);
+    plan_text_free(&text);
+    if (!ok) {
+        js_copy_cancel();
+        ui_toast(state, COL_ERROR, "Could not make the table");
+        return;
+    }
+    js_copy_rich(hp, tp);
+    ui_toast(state, COL_OK, "Copied the table: in the day's tab of the Google Sheet, click column B where the section starts and paste");
+}
+
+void share_copy_summary(State *state)
+{
+    char path[160], err[256] = "";
+    snprintf(path, sizeof path, "%s/summary_clip.png", OUT_DIR);
+    if (share_summary_png(state, path, err, sizeof err) != 0) {
+        js_copy_cancel();
+        ui_toast(state, COL_ERROR, "%s", err);
+        return;
+    }
+    js_copy_png(path);
+    ui_toast(state, COL_OK, "Copied the picture: paste it into the approval post on Discord");
+}
+
 void share_copy_text(State *state, int which)
 {
     const plan_text_t *t = which == 0 ? &state->model.agenda : &state->model.file;

@@ -342,6 +342,210 @@ int plan_csv_render(const plan_t *p, const plan_rows_t *rows, plan_text_t *out)
     return 0;
 }
 
+// ---- the sheet block to paste ----------------------------------------------------
+
+void plan_sheet_title(const plan_t *p, char *out, size_t n)
+{
+    if (p->aos_ms == 0) {
+        snprintf(out, n, "Overpass (no uplink pass)");
+        return;
+    }
+    time_t t = (time_t)(p->aos_ms / 1000);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    snprintf(out, n, "Overpass - %s", tm.tm_hour >= 6 && tm.tm_hour < 18 ? "Noon" : "Midnight");
+}
+
+void plan_sheet_notes(const plan_t *p, char *out, size_t n)
+{
+    if (p->title[0]) {
+        snprintf(out, n, "%s", p->title);
+        return;
+    }
+    out[0] = '\0';
+    for (int i = 0; i < p->n_act; ++i) {
+        size_t used = strlen(out);
+        if (used + 1 >= n) break;
+        snprintf(out + used, n - used, "%s%s", i ? ", " : "", p->act[i].kind->title);
+    }
+}
+
+static void utc_text(long long ms, char *out, size_t n)
+{
+    out[0] = '\0';
+    if (ms == 0) return;
+    time_t t = (time_t)(ms / 1000);
+    struct tm tm;
+    gmtime_r(&t, &tm);
+    strftime(out, n, "%Y-%m-%d %H:%M:%S", &tm);
+}
+
+// Text for an HTML cell: the markup characters escaped, line breaks <br>
+static int html_text(plan_text_t *t, const char *s)
+{
+    for (; *s; ++s) {
+        const char *r = *s == '&' ? "&amp;" : *s == '<' ? "&lt;" : *s == '>' ? "&gt;"
+                      : *s == '"' ? "&quot;" : *s == '\n' ? "<br>" : NULL;
+        if ((r ? text_puts(t, r) : text_add(t, s, 1)) != 0) return -1;
+    }
+    return 0;
+}
+
+#define SHEET_BLUE  "#c9daf8"
+#define SHEET_HEAVY "2px solid #000000"
+#define SHEET_LINE  "1px solid #000000"
+#define SHEET_GRID  "1px solid #d9d9d9"
+// Wrap the text inside the cell rather than run on over the next ones
+// (wrap-strategy is Google Sheets' own: 4 is wrap)
+#define SHEET_WRAP  ";white-space:normal;word-wrap:break-word;wrap-strategy:4"
+
+// A cell's edges inside the block: the heavy frame on the left of the
+// first column and the right of the last
+static const char *frame_edge(int k)
+{
+    return k == 0 ? ";border-left:" SHEET_HEAVY
+         : k == PLAN_SHEET_COLS - 1 ? ";border-right:" SHEET_HEAVY : "";
+}
+
+int plan_sheet_html(const plan_t *p, const plan_rows_t *rows, plan_text_t *out)
+{
+    char title[64], notes[PLAN_NOTES_MAX], start[32], stop[32];
+    plan_sheet_title(p, title, sizeof title);
+    plan_sheet_notes(p, notes, sizeof notes);
+    utc_text(p->aos_ms, start, sizeof start);
+    utc_text(p->los_ms, stop, sizeof stop);
+    const char *labels[3][2] = { { "Start UTC", start }, { "End UTC", stop }, { "Notes", notes } };
+
+    if (text_puts(out, "<meta charset=\"utf-8\"><table style=\"border-collapse:collapse;"
+                       "font-family:'Courier New',monospace;font-size:10pt\">\n") != 0
+        || text_printf(out, "<tr><td colspan=\"2\" style=\"font-weight:bold;border:%s\">",
+                       SHEET_HEAVY) != 0
+        || html_text(out, title) != 0 || text_puts(out, "</td></tr>\n") != 0)
+        return -1;
+    for (int i = 0; i < 3; ++i) {
+        if (text_printf(out, "<tr><td style=\"font-weight:bold;background-color:%s;border:%s;"
+                        "border-left:%s\">", SHEET_BLUE, SHEET_LINE, SHEET_HEAVY) != 0
+            || html_text(out, labels[i][0]) != 0
+            || text_printf(out, "</td><td colspan=\"%d\" style=\"border:%s;border-right:%s%s\">",
+                           PLAN_SHEET_COLS - 1, SHEET_LINE, SHEET_HEAVY, SHEET_WRAP) != 0
+            || html_text(out, labels[i][1]) != 0 || text_puts(out, "</td></tr>\n") != 0)
+            return -1;
+    }
+    if (text_puts(out, "<tr>") != 0) return -1;
+    for (int k = 0; k < PLAN_SHEET_COLS; ++k)
+        if (text_printf(out, "<td style=\"font-weight:bold;background-color:%s;text-align:center;"
+                        "vertical-align:bottom;border:%s;border-bottom:%s%s\">", SHEET_BLUE,
+                        SHEET_LINE, SHEET_HEAVY, frame_edge(k)) != 0
+            || html_text(out, PLAN_SHEET_HEADS[k]) != 0 || text_puts(out, "</td>") != 0)
+            return -1;
+    if (text_puts(out, "</tr>\n") != 0) return -1;
+    // The telecommand, resp_fname and notes read left to right; the rest
+    // are short and centred, as in the team's tabs
+    static const int LEFT[PLAN_SHEET_COLS] = { 0, 0, 0, 0, 1, 1, 0, 0, 1 };
+    static char cell[PLAN_SHEET_COLS][PLAN_SHEET_CELL];
+    for (int i = 0; i < rows->n; ++i) {
+        plan_sheet_cells(&rows->v[i], cell);
+        if (text_puts(out, "<tr>") != 0) return -1;
+        for (int k = 0; k < PLAN_SHEET_COLS; ++k)
+            if (text_printf(out, "<td style=\"text-align:%s;border:%s%s%s\">",
+                            LEFT[k] ? "left" : "center", SHEET_GRID, frame_edge(k),
+                            k == PLAN_SHEET_COLS - 1 ? SHEET_WRAP : "") != 0
+                || html_text(out, cell[k]) != 0 || text_puts(out, "</td>") != 0)
+                return -1;
+        if (text_puts(out, "</tr>\n") != 0) return -1;
+    }
+    // An empty row closes the frame along the bottom
+    if (text_puts(out, "<tr>") != 0) return -1;
+    for (int k = 0; k < PLAN_SHEET_COLS; ++k)
+        if (text_printf(out, "<td style=\"border:%s;border-bottom:%s%s\"></td>", SHEET_GRID,
+                        SHEET_HEAVY, frame_edge(k)) != 0)
+            return -1;
+    return text_puts(out, "</tr>\n</table>\n");
+}
+
+// A tab-separated cell: tabs and line breaks become spaces
+static int tsv_text(plan_text_t *t, const char *s)
+{
+    for (; *s; ++s) {
+        char c = *s == '\t' || *s == '\n' || *s == '\r' ? ' ' : *s;
+        if (text_add(t, &c, 1) != 0) return -1;
+    }
+    return 0;
+}
+
+int plan_sheet_tsv(const plan_t *p, const plan_rows_t *rows, plan_text_t *out)
+{
+    char title[64], notes[PLAN_NOTES_MAX], start[32], stop[32];
+    plan_sheet_title(p, title, sizeof title);
+    plan_sheet_notes(p, notes, sizeof notes);
+    utc_text(p->aos_ms, start, sizeof start);
+    utc_text(p->los_ms, stop, sizeof stop);
+    if (tsv_text(out, title) != 0 || text_printf(out, "\nStart UTC\t%s\nEnd UTC\t%s\nNotes\t",
+                                                 start, stop) != 0
+        || tsv_text(out, notes) != 0 || text_puts(out, "\n") != 0)
+        return -1;
+    for (int k = 0; k < PLAN_SHEET_COLS; ++k)
+        if (text_puts(out, k ? "\t" : "") != 0 || text_puts(out, PLAN_SHEET_HEADS[k]) != 0)
+            return -1;
+    if (text_puts(out, "\n") != 0) return -1;
+    static char cell[PLAN_SHEET_COLS][PLAN_SHEET_CELL];
+    for (int i = 0; i < rows->n; ++i) {
+        plan_sheet_cells(&rows->v[i], cell);
+        for (int k = 0; k < PLAN_SHEET_COLS; ++k)
+            if (text_puts(out, k ? "\t" : "") != 0 || tsv_text(out, cell[k]) != 0) return -1;
+        if (text_puts(out, "\n") != 0) return -1;
+    }
+    return 0;
+}
+
+void plan_text_wrap(const char *s, int cols, char *out, size_t n)
+{
+    if (n == 0) return;
+    if (cols < 1) cols = 1;
+    size_t k = 0;
+    int col = 0;
+    while (*s) {
+        if (*s == '\n') {
+            if (k + 1 >= n) break;
+            out[k++] = '\n';
+            col = 0;
+            s++;
+            continue;
+        }
+        if (*s == ' ') {
+            s++;
+            if (col == 0) continue;
+            // The width of the word after the space
+            int wl = 0;
+            for (const char *q = s; *q && *q != ' ' && *q != '\n'; ++q)
+                if (((unsigned char) *q & 0xC0) != 0x80) wl++;
+            if (k + 1 >= n) break;
+            // Break before a word that does not fit, unless it is too long
+            // for any line and this one has room to start it
+            if (col + 1 + wl > cols && (wl <= cols || col + 1 >= cols)) {
+                out[k++] = '\n';
+                col = 0;
+            } else {
+                out[k++] = ' ';
+                col++;
+            }
+            continue;
+        }
+        size_t len = 1;
+        while (s[len] && ((unsigned char) s[len] & 0xC0) == 0x80) len++;
+        if (k + len + (col >= cols ? 1 : 0) >= n) break;
+        if (col >= cols) {
+            out[k++] = '\n';
+            col = 0;
+        }
+        memcpy(out + k, s, len);
+        k += len;
+        s += len;
+        col++;
+    }
+    out[k] = '\0';
+}
+
 // ---- import -----------------------------------------------------------------
 
 typedef struct {

@@ -69,6 +69,8 @@ typedef struct
     int loaded;
     char err[200];
     char l1[80], l2[80];
+    // The preamble's ADCS orbit parameters from them (orbit_sgp4_params)
+    char sgp4[160];
     long long epoch_ms;
     orbit_ctx_t ctx;
     mag_region_t regions[MAG_REGION_COUNT];
@@ -223,6 +225,12 @@ typedef struct
     Cursor cursor;
     // "New" asks for a second click before it drops an edited plan
     double new_armed_until;
+    // The copy buttons that could be clicked in the frame being laid out
+    // (where they are goes to the page after the layout)
+    int copy_ok[COPY_SLOT_COUNT];
+    // The sheet view: the plan as a section of the team's Google Sheet,
+    // full width under the panels
+    int sheet_open;
 } Ui;
 
 typedef struct

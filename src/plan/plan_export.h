@@ -60,6 +60,26 @@ int plan_agenda_render(const plan_rows_t *rows, const plan_entries_t *entries, p
 // columns their tool reads.
 int plan_csv_render(const plan_t *p, const plan_rows_t *rows, plan_text_t *out);
 
+// The section's box in the team's tabs: "Overpass - Noon" or "Overpass -
+// Midnight" by the uplink AOS in local time (the caller sets TZ), and its
+// Notes: the plan's title, or the activities when it has none.
+void plan_sheet_title(const plan_t *p, char *out, size_t n);
+void plan_sheet_notes(const plan_t *p, char *out, size_t n);
+
+// The section as an HTML table styled like the team's tabs (the title box,
+// Start UTC / End UTC / Notes on blue, the heading row, the rows, a frame
+// closed by an empty row), for the clipboard: pasted at column B of a tab,
+// Google Sheets keeps the formatting. plan_sheet_tsv is the same block as
+// plain tab-separated text. Return 0, or -1 when out of memory.
+int plan_sheet_html(const plan_t *p, const plan_rows_t *rows, plan_text_t *out);
+int plan_sheet_tsv(const plan_t *p, const plan_rows_t *rows, plan_text_t *out);
+
+// s word-wrapped to at most `cols` characters a line (UTF-8 characters,
+// a word longer than a line split), so monospaced text stays inside its
+// cell. Line breaks in s are kept; a space where a line breaks is
+// dropped. out holds n bytes and is always terminated.
+void plan_text_wrap(const char *s, int cols, char *out, size_t n);
+
 // "YYYY-MM-DD-THHMML_agenda.txt" from the uplink AOS in local time (the
 // caller sets TZ, America/Edmonton for the team's names).
 void plan_agenda_filename(long long aos_ms, char *out, size_t n);

@@ -123,6 +123,8 @@ int orbit_load_tle(State *state, const char *text, long long now)
     }
     o->t0_ms = now - ORBIT_BEFORE_MS;
     o->t1_ms = now + ORBIT_AHEAD_MS;
+    // Before orbit_ctx_ready, which converts the elements' units
+    orbit_sgp4_params(&o->ctx, o->sgp4, sizeof o->sgp4);
     // select_ephemeris rewrites the elements in place: exactly once per load
     orbit_ctx_ready(&o->ctx, 0.5 * (ms_to_jd(o->t0_ms) + ms_to_jd(o->t1_ms)));
     o->epoch_ms = jd_to_ms(Julian_Date_of_Epoch(o->ctx.pred.satellite_ephem.tle.epoch));
