@@ -39,6 +39,7 @@ int    pk_downlink_step_s(double size_bytes);
 void   pk_subst(const char *tmpl, long long ms, char *out, size_t n);
 int    pk_angles(const char *s, double v[3]);
 int    pk_pitch_scan(const char *s, double *pitch, double *dwell, int max);
+int    pk_yaw_range(const char *s, double *from, double *to);
 
 extern const plan_kind_t PLAN_KIND_BEACON;
 extern const plan_kind_t PLAN_KIND_ADCS;

@@ -338,6 +338,16 @@ int plan_check(const plan_t *p, const plan_rows_t *rows, const plan_entries_t *e
         check_row(p, row, r, line, maxlen[r], out);
     }
 
+    // ---- a preamble whose ADCS orbit step has no TLE to come from (the
+    // builder leaves the step out)
+    if (p->sgp4_params[0] == '\0')
+        for (int i = 0; i < p->n_act; ++i)
+            if (strcmp(p->act[i].kind->name, "preamble") == 0
+                && strcmp(plan_get(&p->act[i], "adcs_orbit"), "1") == 0)
+                plan_findings_add(out, SEV_ERROR, "no-tle", i, -1, 0,
+                                  "no TLE is loaded for the ADCS orbit parameters; load one, or "
+                                  "turn 'ADCS orbit' off");
+
     // ---- a @tssent shared by two different commands
     int nv = 0;
     for (int i = 0; i < e->n; ++i)

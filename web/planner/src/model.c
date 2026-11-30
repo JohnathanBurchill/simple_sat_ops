@@ -431,6 +431,10 @@ void model_recompute(State *state)
     m->spans.n = 0;
     plan_findings_clear(&m->findings);
     m->build_err[0] = '\0';
+    // The preamble's ADCS orbit from the latest TLE, once it is loaded;
+    // until then what an opened agenda carried
+    if (state->orbit.loaded == 1 && state->orbit.sgp4[0])
+        snprintf(m->plan.sgp4_params, sizeof m->plan.sgp4_params, "%s", state->orbit.sgp4);
     char err[256] = "";
     int built = plan_build_rows(&m->plan, &m->rows, err, sizeof err) == 0
                 && plan_expand(&m->plan, &m->rows, &m->entries, err, sizeof err) == 0;

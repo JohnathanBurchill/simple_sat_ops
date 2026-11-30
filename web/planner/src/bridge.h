@@ -9,6 +9,18 @@
 void js_download(const char *fs_path, const char *name, const char *mime);
 // Put a text file on the clipboard
 void js_copy_file(const char *fs_path);
+// Put an HTML file on the clipboard with a text file as its plain form,
+// and a PNG file as an image; web_copy_failed is told when the browser
+// refuses
+void js_copy_rich(const char *html_path, const char *text_path);
+void js_copy_png(const char *fs_path);
+// Where copy button `slot` was drawn this frame (w 0: nowhere clickable),
+// in CSS pixels. Safari writes to the clipboard only inside the click's
+// own event, so the page starts the write when one is pressed and the
+// js_copy_* call a frame later fills it; js_copy_cancel drops it when
+// there is nothing to copy. Slots: COPY_SLOT_*.
+void js_set_copy_hot(int slot, float x, float y, float w, float h);
+void js_copy_cancel(void);
 // The browser's file chooser; the file arrives at web_file_opened
 void js_pick_file(void);
 // Fetch a URL's text into the file system; web_tle_loaded is told

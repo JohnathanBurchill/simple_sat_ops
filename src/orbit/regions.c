@@ -63,6 +63,20 @@ int orbit_ctx_set_elements(orbit_ctx_t *c, const char *name, const char *l1, con
     return 0;
 }
 
+int orbit_sgp4_params(const orbit_ctx_t *c, char *out, size_t n)
+{
+    const tle_t *t = &c->pred.satellite_ephem.tle;
+    // B* in fixed notation: the TLE's five-digit mantissa needs at most
+    // 12 decimals for exponents down to -7; trailing zeros dropped
+    char bstar[32];
+    snprintf(bstar, sizeof bstar, "%.12f", t->bstar);
+    char *e = bstar + strlen(bstar) - 1;
+    while (e > bstar && *e == '0' && e[-1] != '.') *e-- = '\0';
+    int w = snprintf(out, n, "%.4f,%.7f,%.4f,%.4f,%s,%.8f,%.4f,%.8f", t->xincl, t->eo,
+                     t->xnodeo, t->omegao, bstar, t->xno, t->xmo, t->epoch);
+    return w > 0 && (size_t) w < n ? 0 : -1;
+}
+
 #ifdef WITH_SQLITE3
 int orbit_ctx_tle_from_db(orbit_ctx_t *c, const char *path, int catalog,
                           double jd_target, char *src, size_t src_n,

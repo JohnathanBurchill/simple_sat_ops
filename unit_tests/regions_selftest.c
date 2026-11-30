@@ -12,6 +12,8 @@
       must agree to within 1 s.
     - The shadow classification at hand-placed points behind the Earth,
       where similar triangles give the umbra and penumbra radii.
+    - The ADCS orbit-parameter arguments against the ones the team typed
+      into its sheet from the same CelesTrak set.
     - The length of an eclipse against the closed-form cylindrical shadow
       of a circular orbit at the same beta angle and altitude: the
       penumbra midpoints are where the Sun's centre crosses the limb,
@@ -97,9 +99,63 @@ static void test_shadow_geometry(void)
     tap_okf(shadow_state(out_p, sun) == SHADOW_SUNLIT, "5 km outside the penumbra edge is sunlit");
 }
 
+// A TLE line's modulo-10 checksum in column 69: digits count their value,
+// a minus sign 1.
+static void fix_checksum(char *line)
+{
+    int sum = 0;
+    for (int i = 0; i < 68; ++i) {
+        if (line[i] >= '0' && line[i] <= '9') sum += line[i] - '0';
+        else if (line[i] == '-') sum += 1;
+    }
+    line[68] = (char) ('0' + sum % 10);
+}
+
+// orbit_sgp4_params against the arguments the team typed into its sheet
+// (2026-11-29, Midnight #1) from CelesTrak's set with epoch 26332.46764043,
+// and B* terms with other signs and exponents worked out by hand.
+static void test_sgp4_params(void)
+{
+    static const char L1[] = "1 69015U 26100AM  26332.46764043  .00005074  00000+0  21335-3 0  9992";
+    static const char L2[] = "2 69015  97.3828 227.6668 0007644 171.3515 188.7856 15.23826190 31825";
+    orbit_ctx_t c;
+    memset(&c, 0, sizeof c);
+    char out[200];
+    int rc = orbit_ctx_set_elements(&c, "FrontierSat", L1, L2);
+    tap_okf(rc == 0, "CelesTrak's 2026-11-28 set loads");
+    rc = orbit_sgp4_params(&c, out, sizeof out);
+    tap_okf(rc == 0 && strcmp(out, "97.3828,0.0007644,227.6668,171.3515,0.00021335,15.23826190,"
+                              "188.7856,26332.46764043") == 0,
+            "orbit parameters match the team's sheet: %s", out);
+
+    static const struct { const char *field; const char *want; } BSTAR[] = {
+        { "-11606-4", "-0.000011606" },
+        { " 12345-5", "0.0000012345" },
+        { " 10000-3", "0.0001" },
+    };
+    for (int k = 0; k < 3; ++k) {
+        char l1[70];
+        snprintf(l1, sizeof l1, "%s", L1);
+        memcpy(l1 + 53, BSTAR[k].field, 8);
+        fix_checksum(l1);
+        memset(&c, 0, sizeof c);
+        if (orbit_ctx_set_elements(&c, "FrontierSat", l1, L2) != 0) BAIL("bad test line %s", l1);
+        orbit_sgp4_params(&c, out, sizeof out);
+        // The fifth argument
+        const char *p = out;
+        for (int i = 0; i < 4 && p; ++i) p = strchr(p, ',') ? strchr(p, ',') + 1 : NULL;
+        char got[32] = "";
+        if (p) snprintf(got, sizeof got, "%.*s", (int) strcspn(p, ","), p);
+        tap_okf(strcmp(got, BSTAR[k].want) == 0, "B* '%s' is written %s (got %s)", BSTAR[k].field,
+                BSTAR[k].want, got);
+    }
+    tap_okf(orbit_sgp4_params(&c, out, 20) == -1, "a buffer too small is refused");
+}
+
 int main(void)
 {
     test_shadow_geometry();
+    test_sgp4_params();
 
     orbit_ctx_t c;
     memset(&c, 0, sizeof c);

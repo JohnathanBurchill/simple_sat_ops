@@ -17,6 +17,11 @@ void share_download_agenda(State *state);
 // refused while the commands are held, as mission_planner writes none
 void share_download_csv(State *state);
 void share_download_summary(State *state);
+// The section as the team's tab shows it, formatted, on the clipboard to
+// paste into the Google Sheet (refused while the commands are held), and
+// the approval picture on the clipboard to paste into Discord
+void share_copy_sheet(State *state);
+void share_copy_summary(State *state);
 // 0: the table and commands, 1: the whole file
 void share_copy_text(State *state, int which);
 

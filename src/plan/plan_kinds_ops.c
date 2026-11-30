@@ -264,7 +264,8 @@ const plan_kind_t PLAN_KIND_ADCS = {
 static const char *const MPI_TARGETS[] = { "time", "aurora", "cusp", "steve", "umbra", NULL };
 static const char *const HEMIS[] = { "N", "S", "any", NULL };
 static const char *const DARK[] = { "any", "umbra", NULL };
-static const char *const POINTING[] = { "hold", "fixed", "pitch_scan", NULL };
+static const char *const POINTING[] = { "hold", "fixed", "pitch_scan", "yaw_sweep", NULL };
+static const char *const POINT_CONTROL[] = { "keep", "xyz_wheel", NULL };
 
 static const plan_field_t MPI_FIELDS[] = {
     { "target", "Target", F_ENUM, "time", 0, -1, MPI_TARGETS,
@@ -298,10 +299,29 @@ static const plan_field_t MPI_FIELDS[] = {
     { "mpi_cmd_hex", "MPI command", F_TEXT, "", 0, -1, NULL,
       "hex for mpi_send_command_get_response_hex after power-on (empty: none)" },
     { "pointing", "Pointing", F_ENUM, "hold", 0, -1, POINTING,
-      "hold: no ADCS commands; fixed: hold 'angles'; pitch_scan: step through 'pitch_scan'" },
-    { "angles", "Angles", F_TEXT, "0,0,0", 0, -1, NULL, "roll,pitch,yaw for fixed pointing" },
+      "hold: no ADCS commands; fixed: hold 'angles'; pitch_scan: step through 'pitch_scan'; "
+      "yaw_sweep: point at the sweep's first yaw, then turn once to its last, recording "
+      "'yaw_time' longer" },
+    { "angles", "Angles", F_TEXT, "0,-60,0", 0, -1, NULL,
+      "roll,pitch,yaw for fixed pointing; the yaw sweep takes its roll and pitch" },
     { "pitch_scan", "Pitch scan", F_TEXT, "-30:120,30:120", 0, -1, NULL,
       "pitch:seconds pairs from the start (roll and yaw 0)" },
+    { "yaw_sweep", "Yaw sweep", F_TEXT, "-30:30", 0, -1, NULL,
+      "from:to yaw in degrees: the spacecraft is pointed at 'from' ahead of the run, held "
+      "there for its Length, then sent to 'to' in one command, so the ADCS makes the turn "
+      "at its own pace" },
+    { "yaw_time", "Yaw time", F_DUR, "60s", 1, 3600, NULL,
+      "how long the recording goes on after the turn command: a 60 degree turn came within "
+      "1 degree in about 60 s (2026-10-28 pitch scan), and turns peak near 4 deg/s" },
+    { "control", "ADCS control", F_ENUM, "xyz_wheel", 0, -1, POINT_CONTROL,
+      "xyz_wheel: switch to XYZ wheel control (5) before pointing, since sun tracking does "
+      "not follow commanded angles; keep: no mode change" },
+    { "point_lead", "Pointing lead", F_DUR, "3m", 0, 3600, NULL,
+      "how long before the start the control switch and the first angles go, so the "
+      "spacecraft has turned and settled (0: with the set-up steps just before the start)" },
+    { "control_after", "Control after", F_ENUM, "sun_track", 0, -1, CTRL_MODES,
+      "the control mode to return to after the run, when the pointing switched to xyz_wheel "
+      "(keep: stay in XYZ wheel control)" },
     { "reset_angles", "Reset angles after", F_BOOL, "1", 0, -1, NULL, "back to 0,0,0" },
     { "sd_log", "ADCS SD log", F_BOOL, "0", 0, -1, NULL, "log the attitude around the run" },
     { "sd_log_hex", "SD log config", F_TEXT, SD_LOG_HEX_DEFAULT, 0, -1, NULL, "" },
@@ -311,6 +331,13 @@ static const plan_field_t MPI_FIELDS[] = {
     { "random", "Random", F_INT, "3", 0, 100, NULL, "" },
     { "notes", "Notes", F_TEXT, "", 0, -1, NULL, "" },
 };
+
+// "from:to" yaw degrees; 0, or -1 when s is not two numbers so joined.
+int pk_yaw_range(const char *s, double *from, double *to)
+{
+    char tail = 0;
+    return sscanf(s, "%lf:%lf%c", from, to, &tail) == 2 ? 0 : -1;
+}
 
 // "p:s,p:s,..." into pitches and dwell seconds; the count, or -1.
 int pk_pitch_scan(const char *s, double *pitch, double *dwell, int max)
@@ -350,12 +377,30 @@ static int build_mpi(const plan_t *p, const plan_activity_t *a, int act, plan_ro
     int pointing = name_index(POINTING, plan_get(a, "pointing"));
     const char *hex = plan_get(a, "mpi_cmd_hex");
 
-    double fixed[3] = {0, 0, 0}, pitch[32], dwell[32];
+    double fixed[3] = {0, 0, 0}, pitch[32], dwell[32], yaw_to = 0;
     int npitch = 0;
-    if (pointing == 1 && pk_angles(plan_get(a, "angles"), fixed) != 0) {
+    long long yaw_ms = 0;
+    if ((pointing == 1 || pointing == 3) && pk_angles(plan_get(a, "angles"), fixed) != 0) {
         snprintf(err, errn, "angles: '%s' is not roll,pitch,yaw", plan_get(a, "angles"));
         return -1;
     }
+    if (pointing == 3) {
+        // Pointed at the first yaw ahead of the run, at the roll and pitch
+        // of the angles; turned to the last where the run would have stopped
+        if (pk_yaw_range(plan_get(a, "yaw_sweep"), &fixed[2], &yaw_to) != 0) {
+            snprintf(err, errn, "yaw_sweep: '%s' is not from:to degrees", plan_get(a, "yaw_sweep"));
+            return -1;
+        }
+        yaw_ms = (long long) llround(pk_dur(a, "yaw_time") * 1000.0);
+    }
+    // The recording runs on through the turn
+    long long rec_stop = stop + yaw_ms;
+    // Pointing switches to XYZ wheel control first and, with a lead, goes
+    // that long before the start rather than among the set-up steps
+    int ctrl = pointing > 0 && name_index(POINT_CONTROL, plan_get(a, "control")) == 1;
+    int after = ctrl ? name_index(CTRL_MODES, plan_get(a, "control_after")) : 0;
+    long long point_lead = (long long) llround(pk_dur(a, "point_lead") * 1000.0);
+    int early = pointing > 0 && point_lead > 0;
     if (pointing == 2) {
         npitch = pk_pitch_scan(plan_get(a, "pitch_scan"), pitch, dwell, 32);
         if (npitch <= 0) {
@@ -370,7 +415,24 @@ static int build_mpi(const plan_t *p, const plan_activity_t *a, int act, plan_ro
     // the MPI on and waits for it to boot, so power lines are written only
     // when a lead is asked for or a command must reach the MPI first; that
     // command waits the boot after the 12 V line, however close the spacing.
-    int nsetup = (pk_bool(a, "sd_log") ? 1 : 0) + (pointing > 0 ? 1 : 0)
+    if (early) {
+        long long tp = start - point_lead;
+        if (tp + (ctrl ? sp : 0) >= start) {
+            snprintf(err, errn, "the pointing lead leaves no room for the control switch %g s "
+                     "before the angles", sp / 1000.0);
+            return -1;
+        }
+        if (ctrl) {
+            if (pk_single(out, act, tp, rep, rnd, "XYZ wheel control for the pointing", err, errn,
+                          "CTS1+adcs_attitude_control_mode(5,0)") != 0) return -1;
+            tp += sp;
+        }
+        if (pk_single(out, act, tp, rep, rnd, "Point for the MPI", err, errn,
+                      "CTS1+adcs_set_commanded_attitude_angles(%.1f,%.1f,%.1f)",
+                      fixed[0], fixed[1], fixed[2]) != 0) return -1;
+    }
+    int point_setup = pointing > 0 && !early ? 1 + ctrl : 0;
+    int nsetup = (pk_bool(a, "sd_log") ? 1 : 0) + point_setup
                + (pk_bool(a, "no_temp_cutout") ? 1 : 0);
     double lead = pk_dur(a, "power_lead");
     int powered = lead > 0.0 || hex[0];
@@ -390,7 +452,12 @@ static int build_mpi(const plan_t *p, const plan_activity_t *a, int act, plan_ro
             return -1;
         t += sp;
     }
-    if (pointing > 0) {
+    if (point_setup) {
+        if (ctrl) {
+            if (pk_single(out, act, t, rep, rnd, "XYZ wheel control for the pointing", err, errn,
+                          "CTS1+adcs_attitude_control_mode(5,0)") != 0) return -1;
+            t += sp;
+        }
         if (pk_single(out, act, t, rep, rnd, "Point for the MPI", err, errn,
                       "CTS1+adcs_set_commanded_attitude_angles(%.1f,%.1f,%.1f)",
                       fixed[0], fixed[1], fixed[2]) != 0) return -1;
@@ -418,8 +485,8 @@ static int build_mpi(const plan_t *p, const plan_activity_t *a, int act, plan_ro
     // ---- the run, in segments when on_s is set
     double on = pk_dur(a, "on_s"), off = pk_dur(a, "off_s");
     long long on_ms = (long long) llround(on * 1000.0), off_ms = (long long) llround(off * 1000.0);
-    for (long long s = start; s < stop;) {
-        long long e = on_ms > 0 && s + on_ms < stop ? s + on_ms : stop;
+    for (long long s = start; s < rec_stop;) {
+        long long e = on_ms > 0 && s + on_ms < rec_stop ? s + on_ms : rec_stop;
         char file[PLAN_VAL_MAX];
         pk_subst(plan_get(a, "file"), s, file, sizeof file);
         if (pk_single(out, act, s, rep, rnd, "Enable MPI", err, errn,
@@ -442,11 +509,28 @@ static int build_mpi(const plan_t *p, const plan_activity_t *a, int act, plan_ro
             return -1;
     }
 
+    // ---- the yaw sweep's one turn, where the run would have stopped
+    if (pointing == 3) {
+        char note[64];
+        snprintf(note, sizeof note, "Turn to yaw %.0f deg", yaw_to);
+        if (pk_single(out, act, stop, rep, rnd, note, err, errn,
+                      "CTS1+adcs_set_commanded_attitude_angles(%.1f,%.1f,%.1f)", fixed[0],
+                      fixed[1], yaw_to) != 0)
+            return -1;
+    }
+
     // ---- after
-    t = stop + sp;
+    t = rec_stop + sp;
     if (pointing > 0 && pk_bool(a, "reset_angles")) {
         if (pk_single(out, act, t, rep, rnd, "Back to 0,0,0", err, errn,
                       "CTS1+adcs_set_commanded_attitude_angles(0.0,0.0,0.0)") != 0) return -1;
+        t += sp;
+    }
+    if (after > 0) {
+        char note[64];
+        snprintf(note, sizeof note, "Control back to %s", CTRL_MODES[after]);
+        if (pk_single(out, act, t, rep, rnd, note, err, errn,
+                      "CTS1+adcs_attitude_control_mode(%d,0)", after - 1) != 0) return -1;
         t += sp;
     }
     if (powered && pk_bool(a, "power_off")) {
@@ -458,7 +542,7 @@ static int build_mpi(const plan_t *p, const plan_activity_t *a, int act, plan_ro
         t += sp;
     }
     if (pk_bool(a, "sd_log")) {
-        long long tl = stop + (long long) llround(pk_dur(a, "sd_log_after") * 1000.0);
+        long long tl = rec_stop + (long long) llround(pk_dur(a, "sd_log_after") * 1000.0);
         if (tl < t) tl = t;
         if (pk_single(out, act, tl, rep, rnd, "ADCS SD logging off", err, errn,
                       "CTS1+adcs_set_sd_log_config(1, ,0,0)") != 0) return -1;

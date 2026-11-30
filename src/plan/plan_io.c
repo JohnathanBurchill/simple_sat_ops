@@ -331,6 +331,27 @@ static const char *take_line(const char *s, char *line, size_t n)
     return nl ? nl + 1 : s + len;
 }
 
+// The arguments of the first adcs_set_sgp4_orbit_params among an agenda's
+// commands (held or not) into p->sgp4_params; left alone when there is none.
+static void sgp4_from_commands(plan_t *p, const char *text)
+{
+    static const char NAME[] = "+adcs_set_sgp4_orbit_params(";
+    char line[PLAN_LINE_MAX + 64];
+    for (const char *s = text; (s = take_line(s, line, sizeof line)) != NULL;) {
+        const char *c = line;
+        while (*c == ' ' || *c == '\t') c++;
+        if (strncmp(c, PLAN_HELD_TAG, strlen(PLAN_HELD_TAG)) == 0) c += strlen(PLAN_HELD_TAG);
+        else if (*c == '#') continue;
+        const char *a = strstr(c, NAME);
+        if (a == NULL) continue;
+        a += sizeof NAME - 1;
+        const char *z = strchr(a, ')');
+        if (z == NULL || (size_t)(z - a) >= sizeof p->sgp4_params) continue;
+        snprintf(p->sgp4_params, sizeof p->sgp4_params, "%.*s", (int)(z - a), a);
+        return;
+    }
+}
+
 int plan_read_agenda(plan_t *p, const char *text, const char *name, char *err, size_t errn)
 {
     size_t tag_len = strlen(PLAN_AGENDA_TAG);
@@ -379,6 +400,20 @@ int plan_read_agenda(plan_t *p, const char *text, const char *name, char *err, s
     buf[n] = '\0';
     int rc = plan_read_text(p, buf, name, err, errn);
     free(buf);
+    if (rc == 0) sgp4_from_commands(p, text);
+    return rc;
+}
+
+int plan_agenda_matches_plan(const plan_t *p, const char *text)
+{
+    plan_rows_t rows = {0};
+    plan_entries_t ent = {0};
+    char e[256];
+    int rc = -1;
+    if (plan_build_rows(p, &rows, e, sizeof e) == 0 && plan_expand(p, &rows, &ent, e, sizeof e) == 0)
+        rc = plan_agenda_commands_match(text, &ent);
+    plan_entries_free(&ent);
+    plan_rows_free(&rows);
     return rc;
 }
 

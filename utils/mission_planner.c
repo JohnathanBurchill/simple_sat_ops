@@ -154,12 +154,16 @@ static int load_plan(mp_app_t *a, const char *path)
     return 0;
 }
 
-// The orbit is needed only to re-check snapped MPI runs.
+// The orbit is needed to re-check snapped MPI runs, and for the TLE behind
+// the preamble's ADCS orbit parameters.
 static int needs_orbit(const plan_t *p)
 {
-    for (int i = 0; i < p->n_act; ++i)
-        if (strcmp(p->act[i].kind->name, "mpi_run") == 0 && plan_get(&p->act[i], "snapped")[0])
+    for (int i = 0; i < p->n_act; ++i) {
+        const char *k = p->act[i].kind->name;
+        if (strcmp(k, "mpi_run") == 0 && plan_get(&p->act[i], "snapped")[0]) return 1;
+        if (strcmp(k, "preamble") == 0 && strcmp(plan_get(&p->act[i], "adcs_orbit"), "1") == 0)
             return 1;
+    }
     return 0;
 }
 

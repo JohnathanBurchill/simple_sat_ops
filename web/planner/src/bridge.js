@@ -30,9 +30,10 @@ addToLibrary({
   },
 
   // The pointer, wheel, paste and file drops, gathered between frames
+  $sso_input__deps: ['$sso_clip_begin'],
   $sso_input: function () {
     if (Module.__sso) return Module.__sso;
-    const S = { x: 0, y: 0, px: 0, py: 0, down: 0, dx: 0, dy: 0, ctrl: 0, presses: 0, releases: 0, rpresses: 0, rx: 0, ry: 0, paste: '', keys: [] };
+    const S = { x: 0, y: 0, px: 0, py: 0, down: 0, dx: 0, dy: 0, ctrl: 0, presses: 0, releases: 0, rpresses: 0, rx: 0, ry: 0, paste: '', keys: [], hot: [], pending: null };
     Module.__sso = S;
     const canvas = Module.canvas;
     const at = (e) => {
@@ -50,6 +51,11 @@ addToLibrary({
       S.px = S.x;
       S.py = S.y;
       try { canvas.setPointerCapture(e.pointerId); } catch (err) { }
+      // Buttons act on the press: one on a copy button starts the write
+      // now, inside this event, as Safari insists
+      const r = (k) => S.hot[k];
+      for (let k = 0; k < S.hot.length; k++)
+        if (r(k) && S.x >= r(k).x && S.x < r(k).x + r(k).w && S.y >= r(k).y && S.y < r(k).y + r(k).h) { sso_clip_begin(k); break; }
     });
     window.addEventListener('pointerup', (e) => {
       at(e);
@@ -115,10 +121,95 @@ addToLibrary({
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
   },
 
-  js_copy_file__deps: ['$FS', '$UTF8ToString'],
+  js_copy_file__deps: ['$FS', '$UTF8ToString', '$sso_clip_fill', '$sso_clip_fail'],
   js_copy_file: function (pathp) {
     const text = FS.readFile(UTF8ToString(pathp), { encoding: 'utf8' });
-    if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => { });
+    if (sso_clip_fill({ 'text/plain': new Blob([text], { type: 'text/plain' }) })) return;
+    if (navigator.clipboard) navigator.clipboard.writeText(text).catch(sso_clip_fail);
+  },
+
+  // ---- the clipboard
+  // Safari writes to the clipboard only from inside the click's own event
+  // handler, and C sees the click a frame later. So C says each frame
+  // where its copy buttons are (js_set_copy_hot); a press on one starts
+  // the write there and then with promised contents, which js_copy_* fill
+  // when C makes them (or js_copy_cancel drops). Chrome takes either way.
+  // A refusal comes back to web_copy_failed.
+  $sso_clip_fail: function (e) {
+    Module.ccall('web_copy_failed', null, ['string'], [String((e && e.message) || e)]);
+  },
+
+  // Slots: 0 the agenda text, 1 and 2 the sheet table, 3 the picture
+  $sso_clip_types: function (slot) {
+    return slot === 3 ? ['image/png'] : slot === 0 ? ['text/plain'] : ['text/html', 'text/plain'];
+  },
+
+  $sso_clip_begin__deps: ['$sso_input', '$sso_clip_fail', '$sso_clip_types'],
+  $sso_clip_begin: function (slot) {
+    const S = sso_input();
+    if (!navigator.clipboard || !window.ClipboardItem) return;
+    const types = sso_clip_types(slot);
+    const p = { key: types.join(','), waiters: {}, done: false };
+    const items = {};
+    for (const t of types) items[t] = new Promise((res, rej) => { p.waiters[t] = { res, rej }; });
+    S.pending = p;
+    navigator.clipboard.write([new ClipboardItem(items)]).catch((e) => { if (!p.dropped) sso_clip_fail(e); });
+    // C makes the contents within a frame or two; if it never does, let go
+    setTimeout(() => { if (!p.done) { p.dropped = true; p.done = true; for (const t in p.waiters) p.waiters[t].rej(new Error('nothing to copy')); if (S.pending === p) S.pending = null; } }, 4000);
+  },
+
+  // Fill the write a click started; false when none is waiting for these types
+  $sso_clip_fill__deps: ['$sso_input'],
+  $sso_clip_fill: function (blobs) {
+    const S = sso_input();
+    const p = S.pending;
+    if (!p || p.done || p.key !== Object.keys(blobs).join(',')) return false;
+    p.done = true;
+    S.pending = null;
+    for (const t in blobs) p.waiters[t].res(blobs[t]);
+    return true;
+  },
+
+  $sso_clip_write__deps: ['$sso_clip_fail', '$sso_clip_fill'],
+  $sso_clip_write: function (blobs) {
+    if (sso_clip_fill(blobs)) return;
+    if (!navigator.clipboard || !window.ClipboardItem) {
+      sso_clip_fail('this browser cannot put pictures or formatted text on the clipboard');
+      return;
+    }
+    navigator.clipboard.write([new ClipboardItem(blobs)]).catch(sso_clip_fail);
+  },
+
+  js_set_copy_hot__deps: ['$sso_input'],
+  js_set_copy_hot: function (slot, x, y, w, h) {
+    sso_input().hot[slot] = w > 0 ? { x: x, y: y, w: w, h: h } : null;
+  },
+
+  js_copy_cancel__deps: ['$sso_input'],
+  js_copy_cancel: function () {
+    const S = sso_input();
+    const p = S.pending;
+    if (!p || p.done) return;
+    p.dropped = true;
+    p.done = true;
+    S.pending = null;
+    for (const t in p.waiters) p.waiters[t].rej(new Error('nothing to copy'));
+  },
+
+  js_copy_rich__deps: ['$FS', '$UTF8ToString', '$sso_clip_write'],
+  js_copy_rich: function (htmlp, textp) {
+    const html = FS.readFile(UTF8ToString(htmlp), { encoding: 'utf8' });
+    const text = FS.readFile(UTF8ToString(textp), { encoding: 'utf8' });
+    sso_clip_write({
+      'text/html': new Blob([html], { type: 'text/html' }),
+      'text/plain': new Blob([text], { type: 'text/plain' }),
+    });
+  },
+
+  js_copy_png__deps: ['$FS', '$UTF8ToString', '$sso_clip_write'],
+  js_copy_png: function (pathp) {
+    const data = FS.readFile(UTF8ToString(pathp));
+    sso_clip_write({ 'image/png': new Blob([data], { type: 'image/png' }) });
   },
 
   js_pick_file__deps: ['$sso_open_file'],

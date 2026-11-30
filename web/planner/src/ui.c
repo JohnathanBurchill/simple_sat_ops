@@ -17,10 +17,10 @@
 
 // One line under each kind of activity in the right-click menu
 static const char *const KIND_BLURB[] = {
-    "Clock sync, logging, beacon: every uplink starts here",
+    "Beacon, GNSS ring, ADCS on, orbit from the TLE: every uplink starts here",
     "The extended beacon on or off, its message",
     "Run mode, estimation, control, SD log",
-    "Record the MPI over a region or in the dark",
+    "Record the MPI over a region; fixed pointing or a yaw sweep",
     "The BESTXYZB ring, or a firehose session",
     "Set the boom camera up and take a picture",
     "Bulk downlink of a file, in requests",
@@ -334,6 +334,9 @@ static void top_bar(State *state)
         }
         if (button(state, CLAY_ID("bopen"), "Open\xE2\x80\xA6", BTN_GHOST, 1)) js_pick_file();
         if (button(state, CLAY_ID("bcsv"), w >= 1380 ? "Team CSV" : "CSV", BTN_GHOST, m->plan.aos_ms != 0)) share_download_csv(state);
+        if (button(state, CLAY_ID("bsheet"), w >= 1380 ? "Copy table" : "Table", BTN_GHOST, m->plan.aos_ms != 0)) share_copy_sheet(state);
+        state->ui.copy_ok[COPY_SLOT_SHEET] = m->plan.aos_ms != 0;
+        if (button(state, CLAY_ID("bsheetv"), state->ui.sheet_open ? "Hide sheet" : "Sheet", BTN_GHOST, 1)) state->ui.sheet_open = !state->ui.sheet_open;
         if (button(state, CLAY_ID("bprev"), "Preview", BTN_GHOST, m->plan.aos_ms != 0)) ui_open_preview(state);
         if (button(state, CLAY_ID("bsave"), w >= 1380 ? "Save agenda" : "Save", BTN_PRIMARY, m->plan.aos_ms != 0)) share_download_agenda(state);
         if (button(state, CLAY_ID("bhelp"), "?", BTN_GHOST, 1)) state->ui.modal = MODAL_HELP;
@@ -530,6 +533,7 @@ static void bottom_panel(State *state)
                 snprintf(nm, sizeof nm, u->tab == TAB_AGENDA ? "table and commands" : "%s_agenda.txt", m->name);
                 text(state, nm, FONT_MONO, FS_TINY, COL_FAINT);
                 if (button(state, CLAY_ID("bcopy"), "Copy", BTN_SUBTLE, 1)) share_copy_text(state, u->tab == TAB_AGENDA ? 0 : 1);
+                u->copy_ok[COPY_SLOT_TEXT] = 1;
             }
         }
         divider();
@@ -877,7 +881,7 @@ static void inspector_plan(State *state)
     kv(state, "Random seed", s);
     divider();
     section(state, "HOW TO", NULL);
-    text_wrap(state, "Right-click the timeline to add an activity at that time; an MPI run added on an auroral crossing or the umbra snaps to it. Click a block to edit it; drag it to move it. Select an MPI run and click an auroral crossing or the umbra to snap it there. Save agenda downloads the agenda simple_sat_ops sends, with the plan kept in its #: lines: Open it again to change the plan. While the checks report an error its commands are held. Team CSV is the sheet to import into the team's Google Sheet as a new tab, and Preview draws the picture to post for approval.", FONT_SANS, FS_LABEL, COL_MUTED);
+    text_wrap(state, "Right-click the timeline to add an activity at that time; an MPI run added on an auroral crossing or the umbra snaps to it. Click a block to edit it; drag it to move it. Select an MPI run and click an auroral crossing or the umbra to snap it there. Save agenda downloads the agenda simple_sat_ops sends, with the plan kept in its #: lines: Open it again to change the plan. While the checks report an error its commands are held. A new plan starts with the team's pass preamble, its ADCS orbit taken from the latest TLE. Copy table puts the section, formatted as the team's tabs are, on the clipboard: click column B of the day's tab in the Google Sheet and paste. Sheet shows that section live, full width under the panels, as the team's tab will show it. Preview draws the picture to post for approval; Copy picture puts it on the clipboard for Discord. Team CSV is the same sheet as a file to import as a new tab.", FONT_SANS, FS_LABEL, COL_MUTED);
 }
 
 static void right_panel(State *state)
@@ -891,6 +895,179 @@ static void right_panel(State *state)
             else if (state->ui.selected_pass >= 0 && state->ui.selected_pass < state->orbit.n_passes) inspector_pass(state, state->ui.selected_pass);
             else inspector_plan(state);
         }
+    }
+}
+
+// ---- the sheet view: the plan as a section of the team's Google Sheet -----------------------
+
+#define SHEET_PAPER ((Clay_Color) { 255, 255, 255, 255 })
+#define SHEET_INK ((Clay_Color) { 32, 33, 36, 255 })
+#define SHEET_BLUE ((Clay_Color) { 201, 218, 248, 255 })
+#define SHEET_LINE ((Clay_Color) { 0, 0, 0, 255 })
+#define SHEET_GRID ((Clay_Color) { 210, 212, 216, 255 })
+#define SHEET_FS FS_SMALL
+// TCMD Notes is this many characters wide, and notes wrap inside it, so
+// nothing runs past the frame on the right
+#define SHEET_NOTES_COLS 34
+#define SHEET_PAD 5
+
+static int u8_len(const char *s)
+{
+    int n = 0;
+    for (; *s; ++s)
+        if (((unsigned char) *s & 0xC0) != 0x80) n++;
+    return n;
+}
+
+// The widest word of a heading, which wraps at its spaces
+static float widest_word(State *state, const char *s, int font)
+{
+    float best = 0;
+    while (*s) {
+        int len = (int) strcspn(s, " ");
+        float w = gfx_measure(state, font, SHEET_FS, s, len);
+        if (w > best) best = w;
+        s += len;
+        while (*s == ' ') s++;
+    }
+    return best;
+}
+
+// One cell: as wide as its column and as tall as its row, the text at
+// the bottom as Sheets puts it. Monospaced cell text arrives already
+// wrapped to fit (plan_text_wrap); headings wrap at their spaces.
+static void sheet_cell(State *state, float w, const char *s, int font, Clay_Color bg, Clay_Color line, Clay_BorderWidth bw, int centre, int words)
+{
+    CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIXED(w), SZ_GROW }, .padding = { SHEET_PAD, SHEET_PAD, 3, 3 },
+                               .childAlignment = { .x = centre ? CLAY_ALIGN_X_CENTER : CLAY_ALIGN_X_LEFT, .y = CLAY_ALIGN_Y_BOTTOM } },
+                   .backgroundColor = bg, .border = { .color = line, .width = bw } }) {
+        if (s && s[0])
+            CLAY_TEXT(str(state, s), CLAY_TEXT_CONFIG({ .fontId = (uint16_t) font, .fontSize = SHEET_FS, .textColor = SHEET_INK,
+                                                        .wrapMode = words ? CLAY_TEXT_WRAP_WORDS : CLAY_TEXT_WRAP_NEWLINES, .lineHeight = SHEET_FS + 5,
+                                                        .textAlignment = centre ? CLAY_TEXT_ALIGN_CENTER : CLAY_TEXT_ALIGN_LEFT }));
+    }
+}
+
+static void sheet_table(State *state)
+{
+    PlanModel *m = &state->model;
+    const plan_rows_t *rows = &m->rows;
+    static char cell[PLAN_SHEET_COLS][PLAN_SHEET_CELL];
+    static char wrapped[2 * PLAN_SHEET_CELL];
+    const int last = PLAN_SHEET_COLS - 1;
+    // Columns as wide as their cells, the notes fixed; at least the
+    // heading's widest word
+    float ch = gfx_measure(state, FONT_MONO, SHEET_FS, "0", 1);
+    int chars[PLAN_SHEET_COLS] = { 8, 11, 11, 8, 12, 10, 6, 6, SHEET_NOTES_COLS };
+    for (int i = 0; i < rows->n; i++) {
+        plan_sheet_cells(&rows->v[i], cell);
+        for (int k = 0; k < last; k++) {
+            int n = u8_len(cell[k]);
+            if (n > chars[k]) chars[k] = n;
+        }
+    }
+    float w[PLAN_SHEET_COLS], total = 0;
+    for (int k = 0; k < PLAN_SHEET_COLS; k++) {
+        float px = (float) chars[k] * ch, hw = widest_word(state, PLAN_SHEET_HEADS[k], FONT_SANS_BOLD);
+        w[k] = (hw > px ? hw : px) + 2 * SHEET_PAD + 1;
+        total += w[k];
+    }
+
+    char title[64], notes[PLAN_NOTES_MAX], start[32], stop[32];
+    plan_sheet_title(&m->plan, title, sizeof title);
+    plan_sheet_notes(&m->plan, notes, sizeof notes);
+    fmt_utc(m->plan.aos_ms, "%Y-%m-%d %H:%M:%S", start, sizeof start);
+    fmt_utc(m->plan.los_ms, "%Y-%m-%d %H:%M:%S", stop, sizeof stop);
+    const char *labels[3][2] = { { "Start UTC", start }, { "End UTC", stop }, { "Notes", notes } };
+    float title_w = w[0] + w[1], tw = gfx_measure(state, FONT_SANS_BOLD, FS_LABEL, title, (int) strlen(title)) + 20;
+    if (tw > title_w) title_w = tw;
+    // The values span the other eight columns; the Notes wrap inside them
+    int vcols = (int) ((total - w[0] - 2 * SHEET_PAD - 1) / ch);
+
+    CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIT, SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM } }) {
+        // The box over the section; the frame's top edge is its bottom
+        CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIXED(title_w), SZ_FIT }, .padding = { 10, 10, 6, 5 } },
+                       .backgroundColor = SHEET_PAPER, .border = { .color = SHEET_LINE, .width = { 2, 2, 2, 0, 0 } } }) {
+            CLAY_TEXT(str(state, title), CLAY_TEXT_CONFIG({ .fontId = FONT_SANS_BOLD, .fontSize = FS_LABEL, .textColor = SHEET_INK, .wrapMode = CLAY_TEXT_WRAP_NONE }));
+        }
+        // The frame: heavy all round, closed along the bottom by an empty row
+        CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIT, SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .padding = { 2, 2, 2, 2 } },
+                       .border = { .color = SHEET_LINE, .width = { 2, 2, 2, 2, 0 } } }) {
+            for (int i = 0; i < 3; i++) {
+                plan_text_wrap(labels[i][1], vcols, wrapped, sizeof wrapped);
+                CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIT, SZ_FIT } } }) {
+                    sheet_cell(state, w[0], labels[i][0], FONT_SANS_BOLD, SHEET_BLUE, SHEET_LINE, (Clay_BorderWidth) { 0, 1, 0, 1, 0 }, 0, 0);
+                    sheet_cell(state, total - w[0], wrapped, FONT_MONO, SHEET_PAPER, SHEET_LINE, (Clay_BorderWidth) { 0, 0, 0, 1, 0 }, 0, 0);
+                }
+            }
+            CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIT, SZ_FIT } } }) {
+                for (int k = 0; k < PLAN_SHEET_COLS; k++)
+                    sheet_cell(state, w[k], PLAN_SHEET_HEADS[k], FONT_SANS_BOLD, SHEET_BLUE, SHEET_LINE, (Clay_BorderWidth) { 0, k < last ? 1 : 0, 0, 2, 0 }, 1, 1);
+            }
+            // Telecommand, resp_fname and notes read left to right; the rest are centred
+            static const int LEFT[PLAN_SHEET_COLS] = { 0, 0, 0, 0, 1, 1, 0, 0, 1 };
+            for (int i = 0; i < rows->n; i++) {
+                plan_sheet_cells(&rows->v[i], cell);
+                plan_text_wrap(cell[last], SHEET_NOTES_COLS, wrapped, sizeof wrapped);
+                CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIT, SZ_FIT } } }) {
+                    for (int k = 0; k < PLAN_SHEET_COLS; k++)
+                        sheet_cell(state, w[k], k == last ? wrapped : cell[k], FONT_MONO, SHEET_PAPER, SHEET_GRID, (Clay_BorderWidth) { 0, k < last ? 1 : 0, 0, 1, 0 }, !LEFT[k], 0);
+                }
+            }
+            CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIT, SZ_FIXED(SHEET_FS + 11) } } }) {
+                for (int k = 0; k < PLAN_SHEET_COLS; k++)
+                    sheet_cell(state, w[k], "", FONT_MONO, SHEET_PAPER, SHEET_GRID, (Clay_BorderWidth) { 0, k < last ? 1 : 0, 0, 0, 0 }, 0, 0);
+            }
+        }
+    }
+}
+
+// Full width under the panels: the plan as it pastes into the team's
+// sheet, drawn from the rows every frame, so it follows each edit
+static void sheet_panel(State *state)
+{
+    PlanModel *m = &state->model;
+    Ui *u = &state->ui;
+    CLAY(CLAY_ID("sheet"), { .layout = { .sizing = { SZ_GROW, SZ_GROW }, .layoutDirection = CLAY_TOP_TO_BOTTOM },
+                             .backgroundColor = COL_PANEL, .cornerRadius = CLAY_CORNER_RADIUS(RADIUS), .border = { .color = COL_BORDER, .width = CLAY_BORDER_OUTSIDE(1) } }) {
+        CLAY(CLAY_ID("sheethead"), { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .padding = { 14, 10, 8, 6 }, .childGap = 12, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } } }) {
+            text(state, "Sheet", FONT_SANS_BOLD, FS_TITLE, COL_TEXT);
+            if (m->plan.aos_ms) {
+                char day[16], where[160];
+                fmt_utc(m->plan.aos_ms, "%Y-%m-%d", day, sizeof day);
+                snprintf(where, sizeof where, "as it pastes into tab %s of Mission Operations Telecommand Scheduling Plan", day);
+                text(state, where, FONT_SANS, FS_SMALL, COL_MUTED);
+            }
+            if (m->hold[0]) text(state, "commands held: see Findings", FONT_SANS_SEMI, FS_SMALL, COL_ERROR);
+            spacer();
+            if (button(state, CLAY_ID("sheetcopy"), "Copy table", BTN_SUBTLE, m->plan.aos_ms != 0)) share_copy_sheet(state);
+            u->copy_ok[COPY_SLOT_SHEET_VIEW] = m->plan.aos_ms != 0;
+            if (button(state, CLAY_ID("sheethide"), "Hide", BTN_SUBTLE, 1)) u->sheet_open = 0;
+        }
+        divider();
+        CLAY(CLAY_ID("sheetview"), { .layout = { .sizing = { SZ_GROW, SZ_GROW }, .padding = { 18, 18, 14, 18 } },
+                                     .backgroundColor = SHEET_PAPER, .cornerRadius = { 0, 0, RADIUS, RADIUS },
+                                     .clip = { .horizontal = true, .vertical = true, .childOffset = Clay_GetScrollOffset() } }) {
+            if (m->plan.aos_ms == 0) text(state, "Choose the uplink pass: the section is named after it.", FONT_SANS, FS_BODY, SHEET_INK);
+            else if (m->build_err[0]) text(state, m->build_err, FONT_MONO, FS_SMALL, SHEET_INK);
+            else sheet_table(state);
+        }
+    }
+}
+
+// Where the copy buttons that can take a click are, for the page, which
+// must start a clipboard write inside the click's own event (Safari)
+static void publish_copy_hot(State *state)
+{
+    Ui *u = &state->ui;
+    Clay_ElementId ids[COPY_SLOT_COUNT] = { CLAY_ID("bcopy"), CLAY_ID("bsheet"), CLAY_ID("sheetcopy"), CLAY_ID("pcopy") };
+    for (int k = 0; k < COPY_SLOT_COUNT; k++) {
+        // Under a modal or the add menu, only the modal's own button
+        int ok = u->copy_ok[k] && !u->menu_open && (u->modal == MODAL_NONE) == (k != COPY_SLOT_PICTURE);
+        Clay_ElementData d = { 0 };
+        if (ok) d = Clay_GetElementData(ids[k]);
+        if (ok && d.found) js_set_copy_hot(k, d.boundingBox.x, d.boundingBox.y, d.boundingBox.width, d.boundingBox.height);
+        else js_set_copy_hot(k, 0, 0, 0, 0);
     }
 }
 
@@ -984,7 +1161,9 @@ static void modal(State *state)
                 }
                 spacer();
                 if (u->modal == MODAL_PREVIEW) {
-                    if (button(state, CLAY_ID("pdl"), "Download picture", BTN_PRIMARY, u->preview_ok)) share_download_summary(state);
+                    if (button(state, CLAY_ID("pcopy"), "Copy picture", BTN_PRIMARY, u->preview_ok)) share_copy_summary(state);
+                    u->copy_ok[COPY_SLOT_PICTURE] = u->preview_ok;
+                    if (button(state, CLAY_ID("pdl"), "Download", BTN_GHOST, u->preview_ok)) share_download_summary(state);
                 }
                 if (button(state, CLAY_ID("mclose"), "Close", BTN_GHOST, 1)) u->modal = MODAL_NONE;
             }
@@ -1100,6 +1279,11 @@ Clay_RenderCommandArray ui_layout(State *state)
         state->in.taken = 1;
         state->ui.menu_open = 0;
     }
+    memset(state->ui.copy_ok, 0, sizeof state->ui.copy_ok);
+    // The sheet takes the lower part of the window, the full width; the
+    // agenda tabs give way to it
+    int sheet = state->ui.sheet_open;
+    float sheet_h = 0.42f * state->screen.css_h < 240 ? 240 : 0.42f * state->screen.css_h;
     Clay_BeginLayout();
     CLAY(CLAY_ID("root"), { .layout = { .sizing = { SZ_GROW, SZ_GROW }, .layoutDirection = CLAY_TOP_TO_BOTTOM } }) {
         top_bar(state);
@@ -1107,9 +1291,14 @@ Clay_RenderCommandArray ui_layout(State *state)
             left_panel(state);
             CLAY(CLAY_ID("center"), { .layout = { .sizing = { SZ_GROW, SZ_GROW }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = GAP } }) {
                 timeline_panel(state);
-                bottom_panel(state);
+                if (!sheet) bottom_panel(state);
             }
             right_panel(state);
+        }
+        if (sheet) {
+            CLAY(CLAY_ID("sheetwrap"), { .layout = { .sizing = { SZ_GROW, SZ_FIXED(sheet_h) }, .padding = { GAP, GAP, 0, GAP } } }) {
+                sheet_panel(state);
+            }
         }
         modal(state);
         add_menu(state);
@@ -1121,7 +1310,9 @@ Clay_RenderCommandArray ui_layout(State *state)
     }
     // A press that nothing took ends any text editing
     if (state->in.pressed && !state->in.taken && state->edit.target != EDIT_NONE) ui_stop_edit(state, 1);
-    return Clay_EndLayout();
+    Clay_RenderCommandArray cmds = Clay_EndLayout();
+    publish_copy_hot(state);
+    return cmds;
 }
 
 // ---- keyboard -----------------------------------------------------------------------------------

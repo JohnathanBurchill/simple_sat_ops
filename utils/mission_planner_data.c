@@ -165,6 +165,12 @@ void mp_recompute(mp_app_t *a)
     a->spans.n = 0;
     plan_findings_clear(&a->findings);
     a->build_err[0] = '\0';
+    // The orbit's TLE, once one is loaded; until then what the opened
+    // agenda carried
+    pthread_mutex_lock(&a->orbit.mu);
+    if (a->orbit.sgp4_params[0])
+        snprintf(a->plan.sgp4_params, sizeof a->plan.sgp4_params, "%s", a->orbit.sgp4_params);
+    pthread_mutex_unlock(&a->orbit.mu);
     char err[256] = "";
     if (plan_build_rows(&a->plan, &a->rows, err, sizeof err) != 0
         || plan_expand(&a->plan, &a->rows, &a->entries, err, sizeof err) != 0) {
@@ -308,6 +314,9 @@ static void *orbit_main(void *arg)
         pthread_mutex_unlock(&o->mu);
         return NULL;
     }
+    // Before orbit_ctx_ready, which converts the elements' units
+    char sgp4[sizeof o->sgp4_params] = "";
+    orbit_sgp4_params(&c, sgp4, sizeof sgp4);
     orbit_ctx_ready(&c, mid);
     long long epoch = jd_to_ms(Julian_Date_of_Epoch(c.pred.satellite_ephem.tle.epoch));
 
@@ -365,6 +374,7 @@ static void *orbit_main(void *arg)
     o->shadow = sh;
     o->n_shadow = ns;
     o->tle_epoch_ms = epoch;
+    snprintf(o->sgp4_params, sizeof o->sgp4_params, "%s", sgp4);
     if (rc != 0) snprintf(o->err, sizeof o->err, "out of memory working out the regions");
     o->state = rc == 0 ? 2 : -1;
     pthread_mutex_unlock(&o->mu);
@@ -603,18 +613,11 @@ int mp_open(mp_app_t *a, const char *path, char *err, size_t errn, char *note, s
     snprintf(a->plan_path, sizeof a->plan_path, "%s", path);
     // Commands are written from the plan, so changes made to them by hand
     // would be lost at the next save: say so now
-    plan_rows_t rows = {0};
-    plan_entries_t ent = {0};
-    char e[256];
     const char *dot = strrchr(path, '.');
     int older = !strstr(text, PLAN_AGENDA_TAG) || (dot && strcmp(dot, ".plan") == 0);
-    if (!older && plan_build_rows(&a->plan, &rows, e, sizeof e) == 0
-        && plan_expand(&a->plan, &rows, &ent, e, sizeof e) == 0
-        && !plan_agenda_commands_match(text, &ent))
+    if (!older && plan_agenda_matches_plan(&a->plan, text) == 0)
         snprintf(note, nn, "the commands in this agenda are not the ones its plan writes (edited "
                  "by hand?); saving writes them from the plan again");
-    plan_entries_free(&ent);
-    plan_rows_free(&rows);
     free(text);
     return 0;
 }

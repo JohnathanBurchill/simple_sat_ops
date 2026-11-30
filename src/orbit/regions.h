@@ -95,6 +95,14 @@ int orbit_ctx_tle_from_db(orbit_ctx_t *c, const char *db_path, int catalog,
                           char *err, size_t err_n);
 #endif
 
+// The arguments of the flight firmware's adcs_set_sgp4_orbit_params from
+// the loaded elements: inclination, eccentricity, RAAN, argument of
+// perigee, B*, mean motion, mean anomaly and the epoch as YYDDD.dddddddd,
+// with the TLE's own digits and no exponents. Call it before
+// orbit_ctx_ready, which converts the elements to other units. Returns
+// 0, or -1 when out is too small.
+int orbit_sgp4_params(const orbit_ctx_t *c, char *out, size_t n);
+
 // Ready the loaded elements for propagation (select_ephemeris, which
 // rewrites the TLE in place, so call this exactly once per load) and load
 // the field model for the decimal year of jd_mid.

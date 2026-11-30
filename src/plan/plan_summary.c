@@ -342,25 +342,13 @@ int plan_summary_png(const plan_t *p, const plan_rows_t *rows, const plan_entrie
     int row_h1 = c.line_h + 2 * PAD_Y;
 
     // ---- the box over the sheet, and Start UTC, End UTC and Notes
-    char title[64] = "Overpass (no uplink pass)", start[32] = "", stop[32] = "";
-    if (p->aos_ms) {
-        char when[40];
-        tod(p->aos_ms, "%Y-%m-%d %H:%ML", 1, when, sizeof when);
-        snprintf(title, sizeof title, "Overpass %s", when);
-        tod(p->aos_ms, "%Y-%m-%d %H:%M:%S", 0, start, sizeof start);
-    }
+    // The same box and Notes the sheet block pastes
+    char title[64], start[32] = "", stop[32] = "";
+    plan_sheet_title(p, title, sizeof title);
+    if (p->aos_ms) tod(p->aos_ms, "%Y-%m-%d %H:%M:%S", 0, start, sizeof start);
     if (p->los_ms) tod(p->los_ms, "%Y-%m-%d %H:%M:%S", 0, stop, sizeof stop);
-    char notes[600] = "";
-    if (p->title[0]) {
-        snprintf(notes, sizeof notes, "%s", p->title);
-    } else {
-        // Untitled: what the plan holds
-        for (int i = 0; i < p->n_act; ++i) {
-            size_t used = strlen(notes);
-            snprintf(notes + used, sizeof notes - used, "%s%s", i ? ", " : "",
-                     p->act[i].kind->title);
-        }
-    }
+    char notes[600];
+    plan_sheet_notes(p, notes, sizeof notes);
     static const char *const LABELS[3] = { "Start UTC", "End UTC", "Notes" };
     int label_w = 9 * c.cw + 2 * PAD_X + 1;
     int value_chars = (table_w - label_w - 2 * PAD_X) / c.cw;

@@ -68,13 +68,18 @@ int plan_agenda_file_render(const plan_t *p, const plan_rows_t *rows, const plan
                             const char *hold, plan_text_t *out);
 
 // The plan in an agenda's '#:' lines, or in a plan file from before they
-// existed. Error line numbers are the file's. Returns 0, or -1 with err
-// set (a file without a plan says so).
+// existed. Error line numbers are the file's. The ADCS orbit parameters
+// the agenda's commands carry, if any, become p->sgp4_params, so the plan
+// writes those commands again until the app loads a TLE of its own.
+// Returns 0, or -1 with err set (a file without a plan says so).
 int plan_read_agenda(plan_t *p, const char *text, const char *name, char *err, size_t errn);
 
 // Whether an agenda's commands, held or not, are the lines e would write,
 // in order: 1 when they are, 0 when they differ (edited by hand since).
 int plan_agenda_commands_match(const char *text, const plan_entries_t *e);
+
+// The same for the lines p writes: 1, 0, or -1 when p does not build.
+int plan_agenda_matches_plan(const plan_t *p, const char *text);
 
 // Write t to path through a temporary file and a rename, so a crash never
 // leaves half a file. Returns 0, or -1 with err set.
