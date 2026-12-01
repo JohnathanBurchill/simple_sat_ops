@@ -229,14 +229,16 @@
     moment is sum C_j (j - 32.5) / sum C_j over the 65 pixels, j the pixel's
     row in the whereogram from 0 at the top, C_j its counts less a threshold
     and never below zero: 2000 DN to start, the pedestal the counts sit on,
-    moved with [ and ]. Its strip runs the way the whereogram does, larger
-    values lower, so the trace follows the ridge it measures. The attitudes
+    moved with [ and ]. Its strip is drawn the usual way up, larger values
+    higher, over a fixed +-10 px to start; the wheel over it zooms that range
+    in and out about zero, and a right click on it puts it back. The attitudes
     are the extended beacons' and the ADCS SD-card logs', a dot at each record
-    and a line between records two minutes apart or less. Each strip is scaled
-    to what it shows, its range printed at its right-hand end, and the times of
-    the stretch's two ends are under the last. The whereogram keeps its width
-    and gives up height to them. h hides the aux panel above them, and the
-    whereogram and the plots move up into the room it leaves.
+    and a line between records two minutes apart or less. The attitude strips
+    are scaled to what they show; every strip's range is printed at its
+    right-hand end, and the times of the stretch's two ends are under the
+    last. The whereogram keeps its width and gives up height to them. h hides
+    the aux panel above them, and the whereogram and the plots move up into
+    the room it leaves.
 
     Keys: F1 puts every key up in a dialog over the window, and F1 or Esc
     takes it down again (Esc quits the viewer only while the dialog is
@@ -2056,6 +2058,7 @@ typedef struct {
     int    plots;          // the plots under the whereogram are on (p)
     int    hide_aux;       // the aux panel is hidden, the whereogram moved up (h)
     int    mom_thr;        // DN taken off every pixel before the first moment ([ and ])
+    double mom_range;      // the first-moment strip runs -mom_range .. +mom_range px (wheel)
 } view_t;
 
 // Column of frame k within its image, from the inner-dome TARGET voltage (the
@@ -3423,6 +3426,7 @@ static const help_row_t g_help[] = {
     { "h",                 "hide the aux panel: more room for them" },
     { "[ / ]",             "first-moment threshold -/+ 50 DN" },
     { "shift-[ / ]",       "the same, 500 DN" },
+    { "wheel moment strip", "zoom its range (right click: +-10 px)" },
     { NULL, NULL },
     { NULL, "Cleaning" },
     { "b",                 "cleaning on / off" },
@@ -3959,6 +3963,14 @@ static int image_nearest_byte(const view_t *v, const experiment_t *s, long byte)
 // it counts.
 #define MOMENT_THR_DEFAULT  2000
 
+// The first-moment strip's vertical range, in pixels either side of zero: a
+// fixed +-10 to start, so one recording reads against another, and the wheel
+// over the strip zooms it between these limits. The strip is 65 pixels, so
+// no moment is ever further out than 32.5.
+#define MOMENT_RANGE_DEFAULT  10.0
+#define MOMENT_RANGE_MIN       0.5
+#define MOMENT_RANGE_MAX      40.0
+
 // The strips' geometry: the room left under the whereogram for its two lines
 // of text, the gap between strips, the most a strip is drawn tall and the
 // least worth drawing, the least the whereogram is squeezed to, and how far up
@@ -4091,12 +4103,11 @@ static void strip_range(double mn, double mx, double min_span, double *lo, doubl
     *hi = mx + pad;
 }
 
-// Where a value lands in a strip from y, h tall, drawn over lo .. hi. down
-// puts the larger values lower, the way the whereogram's own rows run.
-static float strip_y(double val, int y, int h, double lo, double hi, int down)
+// Where a value lands in a strip from y, h tall, drawn over lo .. hi, larger
+// values higher.
+static float strip_y(double val, int y, int h, double lo, double hi)
 {
     double f = (val - lo) / (hi - lo);
-    if (down) f = 1.0 - f;
     return (float) y + (float) h * (float) (1.0 - f);
 }
 
@@ -4104,51 +4115,40 @@ static float strip_y(double val, int y, int h, double lo, double hi, int down)
 // values at its top and bottom edges at the right, with a faint rule at zero
 // when zero is in range.
 static void draw_strip(int x, int y, int w, int h, const char *name,
-                       double lo, double hi, int down)
+                       double lo, double hi)
 {
     DrawRectangle(x, y, w, h, PLOT_BG);
     if (lo < 0.0 && hi > 0.0) {
-        int zy = (int) strip_y(0.0, y, h, lo, hi, down);
+        int zy = (int) strip_y(0.0, y, h, lo, hi);
         DrawRectangle(x, zy, w, 1, PLOT_ZERO);
     }
     DrawRectangleLines(x - 1, y - 1, w + 2, h + 2, PLOT_FRAME);
     draw_text(name, x + 4, y + 2, 11, LIGHTGRAY);
     if (h < 2 * 12) return;
-    const char *top = TextFormat("%.2f", down ? lo : hi);
+    const char *top = TextFormat("%.2f", hi);
     draw_text(top, x + w - 4 - text_width(top, 11), y + 2, 11, GRAY);
-    const char *bot = TextFormat("%.2f", down ? hi : lo);
+    const char *bot = TextFormat("%.2f", lo);
     draw_text(bot, x + w - 4 - text_width(bot, 11), y + h - 13, 11, GRAY);
 }
 
-// The first-moment strip: a dot for each frame on show at its own slot.
+// The first-moment strip: a dot for each frame on show at its own slot, over
+// the fixed range the wheel sets, larger values higher. A dot past either
+// edge is cut off by the frame.
 static void plot_moment(const view_t *v, const experiment_t *s, const double *mom,
                         int x, int y, int w, int h, long q0, long span)
 {
-    double *val = (double *) malloc((size_t) s->nframes * sizeof *val);
-    long n = 0;
-    if (val != NULL)
-        for (int k = 0; k < s->nframes; k++) {
-            long q = s->fr_off[k] / s->stride;
-            if (q >= q0 && q < q0 + span && !isnan(mom[k])) val[n++] = mom[k];
-        }
-    // The 1st to 99th percentile, as the colour scales take: a frame with
-    // only a pixel or two over the threshold puts its moment anywhere on
-    // the strip, and a handful of those would set the scale for the rest.
-    double lo = -1.0, hi = 1.0;
-    if (n > 0) {
-        qsort(val, (size_t) n, sizeof *val, cmp_double);
-        strip_range(val[(n - 1) / 100], val[(n - 1) * 99 / 100], 1.0, &lo, &hi);
-    }
-    free(val);
+    double lo = -v->mom_range, hi = v->mom_range;
     draw_strip(x, y, w, h,
-               TextFormat("first moment, px from the middle  (threshold %d DN, [ ])", v->mom_thr),
-               lo, hi, 1);
+               TextFormat("first moment, px from the middle  (threshold %d DN, [ ];"
+                          "  wheel zooms, right click back to +-%g)",
+                          v->mom_thr, MOMENT_RANGE_DEFAULT),
+               lo, hi);
     BeginScissorMode(x, y, w, h);
     for (int k = 0; k < s->nframes; k++) {
         long q = s->fr_off[k] / s->stride;
         if (q < q0 || q >= q0 + span || isnan(mom[k])) continue;
         float px = (float) x + (float) (((double) (q - q0) + 0.5) * w / (double) span);
-        float py = strip_y(mom[k], y, h, lo, hi, 1);
+        float py = strip_y(mom[k], y, h, lo, hi);
         DrawRectangle((int) px, (int) py - 1, 2, 2, PLOT_MOMENT);
     }
     EndScissorMode();
@@ -4188,7 +4188,7 @@ static void plot_angle(const experiment_t *s, const timeline_t *tl, const double
     double lo = -1.0, hi = 1.0;
     if (have) strip_range(mn, mx, 1.0, &lo, &hi);
     draw_strip(x, y, w, h, have ? name : TextFormat("%s: no attitude in this stretch", name),
-               lo, hi, 0);
+               lo, hi);
     if (!have) return;
 
     BeginScissorMode(x, y, w, h);
@@ -4197,7 +4197,7 @@ static void plot_angle(const experiment_t *s, const timeline_t *tl, const double
         double a = which == 0 ? att[i].roll_deg : which == 1 ? att[i].pitch_deg : att[i].yaw_deg;
         double slot = timeline_map(tl, tl->ts, tl->byte, ts[i]) / s->stride;
         float px = (float) x + (float) ((slot - (double) q0) * w / (double) span);
-        float py = strip_y(a, y, h, lo, hi, 0);
+        float py = strip_y(a, y, h, lo, hi);
         if (i > 0 && ts[i] - ts[i - 1] <= gap_ms)
             DrawLineEx((Vector2){ px0, py0 }, (Vector2){ px, py }, 1.0f, col);
         DrawRectangle((int) px - 1, (int) py - 1, 3, 3, col);
@@ -4549,6 +4549,11 @@ static void load_state(view_t *v, char *sel_utc, size_t utc_cap, geom_t *g,
             v->hide_aux = n != 0;
         else if (strcmp(key, "moment_threshold") == 0)
             v->mom_thr = clamp_int(n, 0, 65535);
+        else if (strcmp(key, "moment_range") == 0) {
+            double r = atof(val);
+            v->mom_range = r < MOMENT_RANGE_MIN ? MOMENT_RANGE_MIN
+                         : r > MOMENT_RANGE_MAX ? MOMENT_RANGE_MAX : r;
+        }
         // The globe's view. keep_view says the file carried one at all, which
         // is what stops the resumed experiment framing itself over the top of
         // it; the caller drops it again if the experiment is not the same one.
@@ -4611,6 +4616,7 @@ static int save_state(const view_t *v, const experiment_t *s, const geom_t *g,
     fprintf(f, "plots = %d\n", v->plots);
     fprintf(f, "hide_aux = %d\n", v->hide_aux);
     fprintf(f, "moment_threshold = %d\n", v->mom_thr);
+    fprintf(f, "moment_range = %g\n", v->mom_range);
     fprintf(f, "frames_per_sweep = %d\n", v->fpi_override);
     fprintf(f, "zoom = %d\n", v->zoom);
     fprintf(f, "colour_map = %d\n", v->cmap);
@@ -4798,6 +4804,8 @@ static int parse_args(mv_args_t *a, int argc, char **argv, int help)
                "             the recording has an attitude\n"
                "  [ and ]    move the threshold the first moment is taken over (2000 DN\n"
                "             to start), 50 DN a press, 500 with shift\n"
+               "  wheel      over the first-moment strip, zoom its range in and out about\n"
+               "             zero (+-10 px to start); a right click on it puts that back\n"
                "  h          hide the aux panel, giving its height to the whereogram and\n"
                "             the plots\n"
                "  d          write the selected experiment's missing data as re-download\n"
@@ -4934,6 +4942,7 @@ int main(int argc, char **argv)
     v.clean_step = CLEAN_FULL;
     v.cur_col = -1;
     v.mom_thr = MOMENT_THR_DEFAULT;
+    v.mom_range = MOMENT_RANGE_DEFAULT;
 
     // What the last session left, over those defaults. The view settings have
     // to be in place before the experiment is selected, since the scan period
@@ -6030,6 +6039,23 @@ int main(int argc, char **argv)
                 draw_text("plots: the window is too short for them", ax,
                           ay + ch + PLOT_UNDER_WG, 13, GRAY);
             } else if (nstrip > 0) {
+                // The wheel over the first-moment strip zooms its vertical
+                // range about zero, the same way the wheel zooms the
+                // whereogram, and a right click on it puts the range back.
+                {
+                    Vector2 m = GetMousePosition();
+                    int sy = ay + ch + PLOT_UNDER_WG;
+                    int over = !help_open && m.x >= ax && m.x < ax + cw
+                            && m.y >= sy && m.y < sy + strip_h;
+                    float wheel = over ? GetMouseWheelMove() : 0.0f;
+                    if (wheel != 0.0f) {
+                        v.mom_range *= exp(-WG_ZOOM_RATE * (double) wheel);
+                        if (v.mom_range < MOMENT_RANGE_MIN) v.mom_range = MOMENT_RANGE_MIN;
+                        if (v.mom_range > MOMENT_RANGE_MAX) v.mom_range = MOMENT_RANGE_MAX;
+                    }
+                    if (over && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT))
+                        v.mom_range = MOMENT_RANGE_DEFAULT;
+                }
                 unsigned msig = (unsigned) v.sel;
                 msig = msig * 31u + (unsigned) v.clean_stage;
                 msig = msig * 31u + (unsigned) v.clean_win;
