@@ -79,6 +79,21 @@ int cam_jpeg_is_camera_file(const uint8_t *buf, long len);
 uint8_t *cam_jpeg_decode(const uint8_t *file, long len, uint8_t fill,
                          cam_jpeg_stats_t *stats, long *out_len);
 
+// Repair the header of a JPEG the satellite made on board. From 2026-11-17
+// the capture blob (camera_capture_v2) also writes each picture as an
+// ordinary JPEG, camera/....jpg beside the .img: the start-of-image marker,
+// an EXIF segment of varying length (the blob, the capture time, the
+// attitude), and then exactly the standard header above without its own
+// first two bytes -- every picture's tables, frame and scan headers. When
+// what arrived of those tables agrees with them (the same tolerance as
+// above), they go in whole, and so do the start-of-image and EXIF markers
+// and the EXIF length that leads to them, so a picture whose header came
+// down damaged or with holes still decodes. The tables are found where the
+// bytes that arrived match them best, or, when too few of them arrived to
+// tell, where the EXIF length says. `present` flags the bytes that arrived.
+// Returns the number of bytes changed, 0 when the tables are not found.
+long cam_jpeg_repair_onboard(uint8_t *jpg, long len, const uint8_t *present);
+
 // Histogram-equalize a decoded picture's brightness in place, leaving its
 // colours alone. `rgb` holds `npix` pixels of 8-bit red, green, blue.
 // Brightness is the luma the JPEG itself codes (0.299 R + 0.587 G + 0.114 B,

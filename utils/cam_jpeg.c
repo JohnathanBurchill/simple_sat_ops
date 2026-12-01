@@ -268,6 +268,73 @@ uint8_t *cam_jpeg_decode(const uint8_t *file, long len, uint8_t fill,
     return img;
 }
 
+// How far into an on-board JPEG its tables are looked for: past an EXIF
+// segment of up to this many bytes (they run 365 to 475 in November 2026).
+#define ONBOARD_TABLES_SEARCH 4096
+// Fewer of the tables' bytes than this having arrived at an alignment is no
+// evidence that the tables sit there.
+#define ONBOARD_TABLES_MIN_SEEN 64
+
+long cam_jpeg_repair_onboard(uint8_t *jpg, long len, const uint8_t *present)
+{
+    // The tables: the standard header without its start-of-image marker.
+    const uint8_t *tables = standard_header + 2;
+    const long ntab = STANDARD_HEADER_BYTES - 2;
+
+    // Where what arrived matches the tables best. They follow the
+    // start-of-image marker directly (t = 2) or an EXIF segment, whose marker
+    // and length take four bytes (t >= 6).
+    long best_t = -1;
+    double best_frac = 2.0;
+    for (long t = 2; t + ntab <= len && t <= ONBOARD_TABLES_SEARCH; t++) {
+        if (t > 2 && t < 6) continue;
+        long have = 0, differ = 0;
+        for (long b = 0; b < ntab; b++) {
+            if (!present[t + b]) continue;
+            have++;
+            if (jpg[t + b] != tables[b]) differ++;
+        }
+        if (have < ONBOARD_TABLES_MIN_SEEN) continue;
+        double frac = (double) differ / (double) have;
+        if (frac < best_frac) { best_frac = frac; best_t = t; }
+    }
+    if (best_t < 0 || best_frac > STANDARD_HEADER_MAX_MISMATCH) {
+        // Too little of the tables arrived to place them by content: take
+        // the EXIF length's word for where they start.
+        best_t = -1;
+        if (len >= 6 && present[2] && present[3] && present[4] && present[5]
+            && jpg[2] == 0xff && jpg[3] == 0xe1) {
+            long t = 4 + ((long) jpg[4] << 8 | jpg[5]);
+            long have = 0, differ = 0;
+            for (long b = 0; t >= 6 && t + ntab <= len && b < ntab; b++) {
+                if (!present[t + b]) continue;
+                have++;
+                if (jpg[t + b] != tables[b]) differ++;
+            }
+            if (t >= 6 && t + ntab <= len
+                && differ <= STANDARD_HEADER_MAX_MISMATCH * (double) have)
+                best_t = t;
+        }
+        if (best_t < 0) return 0;
+    }
+
+    long changed = 0;
+    uint8_t lead[6] = { 0xff, 0xd8, 0xff, 0xe1,
+                        (uint8_t) ((best_t - 4) >> 8), (uint8_t) (best_t - 4) };
+    long nlead = best_t == 2 ? 2 : 6;
+    for (long b = 0; b < nlead; b++) {
+        if (present[b] && jpg[b] == lead[b]) continue;
+        jpg[b] = lead[b];
+        changed++;
+    }
+    for (long b = 0; b < ntab; b++) {
+        if (present[best_t + b] && jpg[best_t + b] == tables[b]) continue;
+        jpg[best_t + b] = tables[b];
+        changed++;
+    }
+    return changed;
+}
+
 // BT.601 luma in integers. The weights 77, 150 and 29 add up to 256, so a grey
 // pixel's luma is its own level.
 static int luma601(const uint8_t *p)
