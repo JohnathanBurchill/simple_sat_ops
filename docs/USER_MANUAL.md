@@ -3285,8 +3285,9 @@ whereogram shows, raw or cleaned; the threshold starts at 2000 DN, the pedestal
 both sit on, and `[`/`]` move it. A frame with nothing above the threshold has
 no moment and no dot. The strip is drawn the usual way up, larger values higher
 (so a ridge low in the whereogram plots high), over a fixed ±10 px to start;
-**the wheel over the strip zooms that range** in and out about zero, and a right
-click on it puts ±10 back. When an extended beacon or an
+**the wheel over the strip zooms that range** in and out about the value under
+the pointer, which stays under it, and a right click on it puts ±10 about zero
+back. When an extended beacon or an
 ADCS SD-card log record falls within the recording (or two minutes either side),
 three more strips show the **roll, pitch and yaw**, a dot at each record and a
 line between records two minutes apart or less. Those are scaled to what they
