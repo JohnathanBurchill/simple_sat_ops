@@ -39,6 +39,31 @@
     Merging matters: on the current store it takes seven of the nine pictures
     to every byte recovered, where the best single pass had left holes.
 
+    Pictures made into JPEGs on board: from 2026-11-17 the capture is run by
+    a stored blob (blobs/camera_capture_v2.blob) that, besides the .img file
+    above, writes the same picture as an ordinary JPEG beside it --
+    camera/2026-11/2026-11-29_080016Z.jpg next to ...080016Z.img -- with an
+    EXIF header naming the blob, the capture time and the attitude. From
+    2026-11-19 that .jpg is what the team downloads. Its bytes are binary, so
+    nothing in a packet says which picture it belongs to, and these packets
+    are given to a file by when they arrived instead: each goes to the newest
+    logged download command, of any file, that could have sent it by then --
+    begun no more than a few seconds before its @tsexec (the satellite's
+    clock runs fast), and not yet as far into its file as the packet is,
+    the firmware sending about five packets a second. The satellite's reply
+    to each download states the file's length, which bounds the offsets a
+    packet may claim. Every download of one file is merged by its name, and
+    each byte takes the value most of its copies carry, the clean copies
+    outvoting the damaged ones. The tables after the EXIF segment are the
+    same standard header the .img pictures carry, and are put back the same
+    way when they came down damaged.
+
+    Of the nine pictures downloaded this way to 2026-12-01, the six this
+    rebuilds whole and undamaged match, byte for byte, the SHA-256 checksum
+    the satellite reported for each -- the test that corroborates the
+    timing rule. Two more are whole but their EXIF text or one block of the
+    picture came down only damaged, and one is only 58% downloaded.
+
     A picture whose first sentences never arrived has no JPEG header, but
     every picture so far has had the same one, so the decoder (cam_jpeg.c)
     puts that standard header in and the picture still shows. The info line
@@ -134,6 +159,7 @@
 #include <rlgl.h>
 
 #include "beacon_attitude.h"
+#include "bulk_size.h"
 #include "cam_jpeg.h"
 #include "packet_db.h"
 #include "sat_globe.h"
@@ -219,6 +245,34 @@ extern void  sso_install_pinch_monitor(void);
 // still be taken as the command that triggered it.
 #define CMD_LOOKBACK_MS (3.0 * 60.0 * 60.0 * 1000.0)
 
+// Which download a packet of a JPEG made on board came in. The satellite's
+// reply to a download arrived 0 to 6 s before the command's logged @tsexec
+// through November 2026 (its clock runs fast), so a download may have begun
+// DL_LEAD_MS before its run time. The firmware then sends the file in order,
+// a packet every 0.21 s at the quickest, so packet k of a download cannot
+// arrive sooner than k * DL_MIN_PACKET_MS after the download began, give or
+// take DL_STATION_MS for the clocks of the stations that heard it. A packet
+// goes to the newest download that could have sent it by then: one further
+// into its file than a download just begun could have reached is the tail
+// of the download before. A JPEG's download is over once the file has had
+// time to come down -- DL_PACKET_MS a packet, allowing for other traffic in
+// between, and DL_SLACK_MS for a late start; DL_UNSIZED_MS, and offsets up
+// to JPG_MAX_PLAUSIBLE, when no reply gave the file's length. No download
+// more than DL_MAX_BACK_MS old is considered.
+#define DL_LEAD_MS        (8.0 * 1000.0)
+#define DL_MIN_PACKET_MS  200.0
+#define DL_STATION_MS     (2.0 * 1000.0)
+#define DL_PACKET_MS      350.0
+#define DL_SLACK_MS       (15.0 * 1000.0)
+#define DL_UNSIZED_MS     (120.0 * 1000.0)
+#define DL_MAX_BACK_MS    (10.0 * 60.0 * 1000.0)
+#define JPG_MAX_PLAUSIBLE (256L * 1024L)
+
+// At most this many different values of one byte are told apart in the vote
+// that reassembles a JPEG made on board; more copies than that disagreeing
+// is noise, and the extra values are not counted.
+#define VOTE_MAX_VALUES 32
+
 // A merged capture must have at least this many camera sentences to be worth
 // listing, which drops the odd stray packet that matched the layout by chance.
 #define MIN_SENTENCES 4
@@ -261,6 +315,7 @@ typedef struct {
     long     dlen;
     uint8_t *data;
     long     total;             // sentence count its sentences declare, -1 if unreadable
+    int      file;              // the on-board JPEG it is part of, -1 for camera sentences
 } chunk_t;
 
 // One download session: the camera packets received in one uninterrupted run,
@@ -283,6 +338,7 @@ typedef struct {
     // the same stamp its exported JPEG is named with.
     char     id[24];
     int      fav;                      // tagged as a favourite
+    int      onboard_jpeg;             // a .jpg made on board, not camera sentences
     char     sat_path[MAX_PATH_LEN];   // "camera/2026-08-20.img", or ""
     double   t_capture_ms;             // when the camera took it, -1 if unknown
     double   t_first_ms;               // when the first pass downloaded it
@@ -411,15 +467,81 @@ static long chunk_declared_total(long off, const uint8_t *d, long n)
     return tied ? -1 : best;
 }
 
+// ---- the JPEGs made on board: which download a packet arrived in ----------
+//
+// The downloads are read from the command log further down
+// (load_jpg_downloads); load_camera_chunks only asks which one, if any, sent
+// a packet.
+
+typedef struct {
+    char path[MAX_PATH_LEN];    // "camera/2026-11/2026-11-29_080016Z.jpg"
+    long size;                  // its length as the satellite reported it, 0 if never
+} jpgfile_t;
+
+// One download command of any file.
+typedef struct {
+    double t0;                  // the earliest it may have begun (unix ms)
+    double t1;                  // a JPEG's: when it must be over
+    int    file;                // index into jpgdl_t.files, -1 for any other file
+    long   start;               // the file offset it was asked to start from
+} jpgwin_t;
+
+typedef struct {
+    jpgfile_t *files;
+    int        nfiles;
+    jpgwin_t  *wins;            // every download, in time order
+    int        nwins;
+} jpgdl_t;
+
+// Whether download `w` could have sent the packet of `dlen` bytes at file
+// offset `off` that arrived at ts_ms: on its 195-byte grid from where it
+// started, not further into the file than it could have reached by then,
+// and, for a JPEG, inside the file and before the download was over.
+static int jpg_could_send(const jpgdl_t *dl, const jpgwin_t *w, double ts_ms, long off)
+{
+    if (off < w->start || (off - w->start) % BULK_FILE_MAX_DATA != 0) return 0;
+    long k = (off - w->start) / BULK_FILE_MAX_DATA;
+    if ((double) k * DL_MIN_PACKET_MS > ts_ms - w->t0 + DL_STATION_MS) return 0;
+    if (w->file < 0) return 1;
+    long size = dl->files[w->file].size;
+    return ts_ms < w->t1 && off < (size > 0 ? size : JPG_MAX_PLAUSIBLE);
+}
+
+// The JPEG made on board that a packet received at ts_ms, `dlen` bytes at
+// file offset `off`, is part of: the file of the newest download that could
+// have sent it, with *keep set to how many of its bytes fall inside the file.
+// -1 when that download fetched some other file, or none could have.
+static int jpg_file_of(const jpgdl_t *dl, double ts_ms, long off, long dlen, long *keep)
+{
+    int lo = 0, hi = dl->nwins - 1, m = -1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        if (dl->wins[mid].t0 <= ts_ms) { m = mid; lo = mid + 1; }
+        else hi = mid - 1;
+    }
+    for (; m >= 0 && ts_ms - dl->wins[m].t0 <= DL_MAX_BACK_MS; m--) {
+        const jpgwin_t *w = &dl->wins[m];
+        if (!jpg_could_send(dl, w, ts_ms, off)) continue;
+        if (w->file < 0) return -1;
+        long size = dl->files[w->file].size;
+        long end = size > 0 ? size : JPG_MAX_PLAUSIBLE;
+        *keep = off + dlen > end ? end - off : dlen;
+        return w->file;
+    }
+    return -1;
+}
+
 // ---- DB load / reassembly --------------------------------------------------
 
-// Load every bulk_file packet that looks like camera data, oldest first.
-// Returns 0 on success; the caller frees each chunk's data and the array.
-// The camera packets among every bulk_file packet, or with `since` (an ISO
-// time as ts_received writes it) among those received from then on plus every
-// row newer than after_id -- the part a start with a cache has to rebuild.
+// Load every bulk_file packet that is camera data, oldest first: the camera
+// sentences, recognised by their layout, and the packets a download of a
+// JPEG made on board sent (`dl`). Returns 0 on success; the
+// caller frees each chunk's data and the array. The camera packets among
+// every bulk_file packet, or with `since` (an ISO time as ts_received writes
+// it) among those received from then on plus every row newer than after_id
+// -- the part a start with a cache has to rebuild.
 static int load_camera_chunks(sqlite3 *db, const char *since, long long after_id,
-                              chunk_t **out, int *out_n)
+                              const jpgdl_t *dl, chunk_t **out, int *out_n)
 {
     const char *sql = since == NULL
         ? "SELECT (julianday(ts_received) - 2440587.5) * 86400000.0, payload, rs_errs, id "
@@ -448,7 +570,12 @@ static int load_camera_chunks(sqlite3 *db, const char *since, long long after_id
         long dlen = pl_len - BULK_FILE_HEADER_SIZE;
         if (dlen > BULK_FILE_MAX_DATA) dlen = BULK_FILE_MAX_DATA;
         if (off + dlen > BULK_FILE_MAX_PLAUSIBLE) continue;
-        if (!chunk_is_camera(off, pl + BULK_FILE_HEADER_SIZE, dlen)) continue;
+        double ts_ms = sqlite3_column_double(st, 0);
+        int file = -1;
+        if (!chunk_is_camera(off, pl + BULK_FILE_HEADER_SIZE, dlen)) {
+            file = jpg_file_of(dl, ts_ms, off, dlen, &dlen);
+            if (file < 0) continue;
+        }
 
         if (n == cap) {
             int ncap = cap ? cap * 2 : 256;
@@ -459,11 +586,12 @@ static int load_camera_chunks(sqlite3 *db, const char *since, long long after_id
         chunk_t *c = &cs[n];
         memset(c, 0, sizeof *c);
         c->id    = sqlite3_column_int64(st, 3);
-        c->ts_ms = sqlite3_column_double(st, 0);
+        c->ts_ms = ts_ms;
         c->off   = off;
         c->rs    = sqlite3_column_int(st, 2);
         c->dlen  = dlen;
-        c->total = chunk_declared_total(off, pl + BULK_FILE_HEADER_SIZE, dlen);
+        c->file  = file;
+        c->total = file < 0 ? chunk_declared_total(off, pl + BULK_FILE_HEADER_SIZE, dlen) : -1;
         c->data  = (uint8_t *) malloc((size_t) dlen);
         if (c->data == NULL) { fprintf(stderr, "out of memory\n"); goto fail; }
         memcpy(c->data, pl + BULK_FILE_HEADER_SIZE, (size_t) dlen);
@@ -483,11 +611,13 @@ fail:
 // Reassemble the chunks named by idx[0..nidx) by absolute file offset. Bytes
 // never received stay at the '?' gap fill, matching what packet_browser and
 // cam_reconstruct write. RS-clean packets are placed first so an uncorrectable
-// packet only ever fills bytes still missing.
-static long reassemble(const chunk_t *cs, const int *idx, int nidx,
+// packet only ever fills bytes still missing. The file is `known_size` long
+// when the satellite said so (a missing tail then counts as missing), and
+// otherwise as long as its chunks reach.
+static long reassemble(const chunk_t *cs, const int *idx, int nidx, long known_size,
                        uint8_t **out_buf, uint8_t **out_present)
 {
-    long size = 0;
+    long size = known_size > 0 ? known_size : 0;
     for (int j = 0; j < nidx; j++) {
         const chunk_t *c = &cs[idx[j]];
         if (c->off + c->dlen > size) size = c->off + c->dlen;
@@ -512,6 +642,78 @@ static long reassemble(const chunk_t *cs, const int *idx, int nidx,
             }
         }
     }
+    *out_buf = buf; *out_present = present;
+    return size;
+}
+
+// Chunks in file-offset order, the earlier arrival first at one offset.
+static int by_offset_then_time(const void *a, const void *b)
+{
+    const chunk_t *x = *(const chunk_t *const *) a, *y = *(const chunk_t *const *) b;
+    if (x->off != y->off) return (x->off > y->off) - (x->off < y->off);
+    if (x->ts_ms != y->ts_ms) return (x->ts_ms > y->ts_ms) - (x->ts_ms < y->ts_ms);
+    return (x->id > y->id) - (x->id < y->id);
+}
+
+// Reassemble a JPEG made on board from the chunks named by idx[0..nidx), at
+// its reported length `known_size` (or as far as its chunks reach), by vote.
+// A file is fetched many times over, so most of its bytes arrive in several
+// copies. Each byte takes the value most of its clean copies carry. Where no
+// clean copy arrived it takes the value most of its damaged copies carry:
+// a packet Reed-Solomon could not correct typically has 12 to 40 of its 195
+// bytes wrong, but in different places in each copy, so three copies or
+// more usually outvote the errors. A tie goes to the copy that arrived
+// first. Bytes never received are left at the '?' gap fill.
+static long reassemble_voted(const chunk_t *cs, const int *idx, int nidx, long known_size,
+                             uint8_t **out_buf, uint8_t **out_present)
+{
+    long size = known_size > 0 ? known_size : 0;
+    if (known_size <= 0)
+        for (int j = 0; j < nidx; j++)
+            if (cs[idx[j]].off + cs[idx[j]].dlen > size) size = cs[idx[j]].off + cs[idx[j]].dlen;
+    if (size <= 0) return -1;
+
+    uint8_t *buf     = (uint8_t *) malloc((size_t) size);
+    uint8_t *present = (uint8_t *) calloc((size_t) size, 1);
+    const chunk_t **by = (const chunk_t **) malloc((size_t) (nidx > 0 ? nidx : 1) * sizeof *by);
+    if (buf == NULL || present == NULL || by == NULL) {
+        free(buf); free(present); free(by);
+        return -1;
+    }
+    memset(buf, '?', (size_t) size);
+    for (int j = 0; j < nidx; j++) by[j] = &cs[idx[j]];
+    qsort(by, (size_t) nidx, sizeof *by, by_offset_then_time);
+
+    // The chunks covering byte b start between b - 194 and b; `first` walks
+    // up to the earliest of them as b does.
+    int first = 0;
+    for (long b = 0; b < size; b++) {
+        while (first < nidx && by[first]->off + BULK_FILE_MAX_DATA <= b) first++;
+        uint8_t vals[2][VOTE_MAX_VALUES];
+        int cnt[2][VOTE_MAX_VALUES], nv[2] = { 0, 0 };
+        for (int j = first; j < nidx && by[j]->off <= b; j++) {
+            const chunk_t *c = by[j];
+            if (b >= c->off + c->dlen) continue;
+            int q = c->rs >= 0 ? 0 : 1;            // 0 clean, 1 damaged
+            uint8_t v = c->data[b - c->off];
+            int i = 0;
+            while (i < nv[q] && vals[q][i] != v) i++;
+            if (i == nv[q]) {
+                if (nv[q] == VOTE_MAX_VALUES) continue;
+                vals[q][i] = v;
+                cnt[q][i] = 0;
+                nv[q]++;
+            }
+            cnt[q][i]++;
+        }
+        int q = nv[0] > 0 ? 0 : 1;
+        if (nv[q] == 0) continue;
+        int best = 0;
+        for (int i = 1; i < nv[q]; i++) if (cnt[q][i] > cnt[q][best]) best = i;
+        buf[b] = vals[q][best];
+        present[b] = 1;
+    }
+    free(by);
     *out_buf = buf; *out_present = present;
     return size;
 }
@@ -559,11 +761,15 @@ static int same_picture(const uint8_t *abuf, const uint8_t *apresent, long asize
 //   CTS1+comms_bulk_file_downlink_start(camera/2026-07-08_cam.img,0,0)@...
 //   CTS1+exec_blob_from_fs(blobs/bulk_downlink_start_v2.blob,0,camera/...img;0;0)@...
 //   CTS1+camera_capture(camera/2026-08-20.img,...)@...
+//   CTS1+exec_blob_from_fs(blobs/camera_capture_v2.blob,0,camera/2026-11/...img;d)@...
 //
-// so the file on the satellite is just the "camera/....img" token in the text,
-// and the command is a capture rather than a download when "camera_capture("
-// appears. Everything here is best-effort: a download commanded elsewhere, or
-// a store with no sent_tcmd table at all, simply leaves the labels blank.
+// so the file on the satellite is just the "camera/....img" (or, for the
+// JPEGs made on board, "camera/....jpg") token in the text, and the command
+// is a capture rather than a download when "camera_capture" appears. A
+// capture names the .img; the .jpg made from it has the same name but for
+// the extension. Everything here is best-effort: a download commanded
+// elsewhere, or a store with no sent_tcmd table at all, simply leaves the
+// labels blank.
 //
 // Each command's time is when it ran on board: its @tsexec (tsexec_ms), or
 // the send time when it had none and so ran on arrival. Until 2026-10-26 the
@@ -575,21 +781,38 @@ typedef struct {
     double ts_ms;               // when the command ran on board (unix ms)
     char   path[MAX_PATH_LEN];
     int    is_capture;
+    int    is_jpg;              // names a JPEG made on board
 } camcmd_t;
 
-// Copy the "camera/....img" token out of a command into `path`. Returns 1 on
-// success. The token ends at the argument separator (',' in the direct form,
-// ';' in the blob form) or the closing parenthesis.
+static int ends_with(const char *s, const char *suffix)
+{
+    size_t n = strlen(s), m = strlen(suffix);
+    return n >= m && strcmp(s + n - m, suffix) == 0;
+}
+
+// Copy the "camera/....img" or "camera/....jpg" token out of a command into
+// `path`. Returns 1 on success. The token ends at the argument separator (','
+// in the direct form, ';' in the blob form) or the closing parenthesis.
 static int extract_camera_path(const char *text, char *path, size_t n)
 {
     const char *s = strstr(text, "camera/");
     if (s == NULL) return 0;
     size_t k = 0;
     while (s[k] != '\0' && s[k] != ',' && s[k] != ';' && s[k] != ')' && k < n - 1) k++;
-    if (k < 5 || strncmp(s + k - 4, ".img", 4) != 0) return 0;   // not a picture file
+    if (k < 5) return 0;
     memcpy(path, s, k);
     path[k] = '\0';
-    return 1;
+    return ends_with(path, ".img") || ends_with(path, ".jpg");   // a picture file
+}
+
+// Whether two satellite paths name the same picture: equal but for the
+// extension, as a capture's .img and the .jpg made from it are.
+static int same_picture_file(const char *a, const char *b)
+{
+    const char *da = strrchr(a, '.'), *db = strrchr(b, '.');
+    size_t la = da ? (size_t) (da - a) : strlen(a);
+    size_t lb = db ? (size_t) (db - b) : strlen(b);
+    return la == lb && strncmp(a, b, la) == 0;
 }
 
 // Load every camera-related telecommand, in the order they ran. Returns the
@@ -619,7 +842,8 @@ static int load_camera_commands(sqlite3 *db, camcmd_t **out)
         }
         cmds[n].ts_ms = (double) sqlite3_column_int64(st, 0);
         snprintf(cmds[n].path, sizeof cmds[n].path, "%s", path);
-        cmds[n].is_capture = (strstr(text, "camera_capture(") != NULL);
+        cmds[n].is_capture = (strstr(text, "camera_capture") != NULL);
+        cmds[n].is_jpg = ends_with(path, ".jpg");
         n++;
     }
     sqlite3_finalize(st);
@@ -629,12 +853,13 @@ static int load_camera_commands(sqlite3 *db, camcmd_t **out)
 
 // The file this session was downloading, from the last download command run
 // before the session ended (and no longer than CMD_LOOKBACK_MS before it
-// started). Leaves sat_path empty when nothing matches.
+// started). Leaves sat_path empty when nothing matches. A session is camera
+// sentences, so a download of a JPEG made on board is never its file.
 static void label_session(session_t *s, const camcmd_t *cmds, int ncmds)
 {
     double best = -1;
     for (int k = 0; k < ncmds; k++) {
-        if (cmds[k].is_capture) continue;
+        if (cmds[k].is_capture || cmds[k].is_jpg) continue;
         if (cmds[k].ts_ms > s->t1) break;                    // sorted by time
         if (cmds[k].ts_ms < s->t0 - CMD_LOOKBACK_MS) continue;
         best = cmds[k].ts_ms;
@@ -643,15 +868,162 @@ static void label_session(session_t *s, const camcmd_t *cmds, int ncmds)
     if (best < 0) s->sat_path[0] = '\0';
 }
 
-// When the camera took `path`: when the camera_capture command that made it
-// ran. Returns -1 if the command log doesn't have it.
+// When the camera took `path`: when the capture command that made it (or, for
+// a .jpg, the .img it was made from) ran. Returns -1 if the command log
+// doesn't have it.
 static double capture_time_of(const char *path, const camcmd_t *cmds, int ncmds)
 {
     if (path == NULL || path[0] == '\0') return -1;
     for (int k = 0; k < ncmds; k++)
-        if (cmds[k].is_capture && strcmp(cmds[k].path, path) == 0)
+        if (cmds[k].is_capture && same_picture_file(cmds[k].path, path))
             return cmds[k].ts_ms;
     return -1;
+}
+
+// ---- the JPEGs made on board: their downloads --------------------------------
+//
+// Every download command in the log, of any file, in the order they ran.
+// The satellite sends one file at a time, so a download of another file --
+// science data, logs, the ADCS SD-log blobs, which send bulk_file packets
+// too -- takes the packets it could have sent away from the camera files
+// (jpg_file_of).
+
+static void free_jpg_downloads(jpgdl_t *dl)
+{
+    free(dl->files);
+    free(dl->wins);
+    memset(dl, 0, sizeof *dl);
+}
+
+// The file a download command fetches, and the offset it starts from: the
+// arguments "path;start;count" after the blob's own name and first argument,
+// or "path,start,count" in the direct form. Returns 1 when there is a path
+// (an SD-log blob's lone argument reads as one, harmlessly); *start is 0
+// when none is given.
+static int download_args(const char *text, char *path, size_t n, long *start)
+{
+    const char *a;
+    char sep;
+    const char *b = strstr(text, ".blob,");
+    if (b != NULL) {
+        a = strchr(b + strlen(".blob,"), ',');
+        if (a == NULL) return 0;
+        a++;
+        sep = ';';
+    } else if ((a = strstr(text, "downlink_start(")) != NULL) {
+        a += strlen("downlink_start(");
+        sep = ',';
+    } else {
+        return 0;
+    }
+    size_t k = 0;
+    while (a[k] != '\0' && a[k] != sep && a[k] != ')' && k + 1 < n) k++;
+    memcpy(path, a, k);
+    path[k] = '\0';
+    *start = a[k] == sep ? strtol(a + k + 1, NULL, 10) : 0;
+    if (*start < 0) *start = 0;
+    return k > 0;
+}
+
+// Feed every CRC-checked reply that names a camera file to the size table:
+// the reply to a download states the file's length ("file_size"). A flipped
+// digit would read like a real length, hence CRC-checked replies only.
+// instr() rather than LIKE, which would stop at the reply header's first zero
+// byte.
+static void load_jpg_sizes(sqlite3 *db, bulk_size_table_t *sizes)
+{
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(db,
+            "SELECT (julianday(ts_received) - 2440587.5) * 86400000.0, payload "
+            "FROM packet WHERE packet_type = 4 AND crc_status = 1 "
+            "AND instr(payload, CAST('\"file\":\"camera/' AS BLOB)) > 0 "
+            "ORDER BY ts_received, id",
+            -1, &st, NULL) != SQLITE_OK)
+        return;
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        const void *pl = sqlite3_column_blob(st, 1);
+        int pl_len = sqlite3_column_bytes(st, 1);
+        if (pl == NULL || pl_len <= 0) continue;
+        // The reply's binary header holds zero bytes; blank them so the JSON
+        // after it can be searched as text.
+        char text[512];
+        int m = pl_len < (int) sizeof text - 1 ? pl_len : (int) sizeof text - 1;
+        memcpy(text, pl, (size_t) m);
+        for (int i = 0; i < m; i++)
+            if (text[i] == '\0') text[i] = ' ';
+        text[m] = '\0';
+        bulk_size_feed(sizes, text, sqlite3_column_double(st, 0));
+    }
+    sqlite3_finalize(st);
+}
+
+// The index of `path` among dl's files, adding it (with its reported length)
+// if it is new. -1 if out of memory.
+static int jpg_file_index(jpgdl_t *dl, const char *path, const bulk_size_table_t *sizes)
+{
+    for (int f = 0; f < dl->nfiles; f++)
+        if (strcmp(dl->files[f].path, path) == 0) return f;
+    jpgfile_t *t = (jpgfile_t *) realloc(dl->files, (size_t) (dl->nfiles + 1) * sizeof *t);
+    if (t == NULL) return -1;
+    dl->files = t;
+    jpgfile_t *f = &dl->files[dl->nfiles];
+    memset(f, 0, sizeof *f);
+    snprintf(f->path, sizeof f->path, "%s", path);
+    f->size = bulk_size_lookup(sizes, path, NULL);
+    return dl->nfiles++;
+}
+
+// Read every download command in the log, and the JPEGs made on board they
+// fetched, into *dl. Leaves it empty when the log has no JPEG downloads, or
+// there is no sent_tcmd table.
+static void load_jpg_downloads(sqlite3 *db, jpgdl_t *dl)
+{
+    memset(dl, 0, sizeof *dl);
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(db,
+            "SELECT DISTINCT COALESCE(tsexec_ms, ts_sent_ms) AS t_run, command_text "
+            "FROM sent_tcmd WHERE command_text LIKE '%downlink_start%' "
+            "OR command_text LIKE '%get_latest_sd_file%' ORDER BY t_run",
+            -1, &st, NULL) != SQLITE_OK)
+        return;
+
+    bulk_size_table_t sizes = {0};
+    load_jpg_sizes(db, &sizes);
+
+    int cap = 0, any_jpg = 0;
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        const char *text = (const char *) sqlite3_column_text(st, 1);
+        if (text == NULL) continue;
+        char path[MAX_PATH_LEN];
+        long start = 0;
+        if (!download_args(text, path, sizeof path, &start)) continue;
+        if (dl->nwins == cap) {
+            cap = cap ? cap * 2 : 256;
+            jpgwin_t *t = (jpgwin_t *) realloc(dl->wins, (size_t) cap * sizeof *t);
+            if (t == NULL) break;
+            dl->wins = t;
+        }
+        double t_run = (double) sqlite3_column_int64(st, 0);
+        jpgwin_t *w = &dl->wins[dl->nwins];
+        memset(w, 0, sizeof *w);
+        w->t0 = t_run - DL_LEAD_MS;
+        w->start = start;
+        w->file = -1;
+        if (strncmp(path, "camera/", 7) == 0 && ends_with(path, ".jpg")) {
+            w->file = jpg_file_index(dl, path, &sizes);
+            if (w->file < 0) break;
+            long size = dl->files[w->file].size;
+            long packets = (size - start + BULK_FILE_MAX_DATA - 1) / BULK_FILE_MAX_DATA;
+            w->t1 = size > 0 ? t_run + (double) (packets > 0 ? packets : 0) * DL_PACKET_MS
+                                     + DL_SLACK_MS
+                             : t_run + DL_UNSIZED_MS;
+            any_jpg = 1;
+        }
+        dl->nwins++;
+    }
+    sqlite3_finalize(st);
+    bulk_size_free(&sizes);
+    if (!any_jpg) free_jpg_downloads(dl);
 }
 
 // ---- building the capture list ---------------------------------------------
@@ -729,7 +1101,7 @@ static int build_captures(const chunk_t *cs, int n, const camcmd_t *cmds, int nc
         s->idx = (int *) malloc((size_t) s->n * sizeof(int));
         if (s->idx == NULL) { free_sessions(ss, ns); return 0; }
         for (int k = 0; k < s->n; k++) s->idx[k] = i + k;
-        s->size = reassemble(cs, s->idx, s->n, &s->buf, &s->present);
+        s->size = reassemble(cs, s->idx, s->n, 0, &s->buf, &s->present);
         s->t0 = cs[i].ts_ms;
         s->t1 = cs[j].ts_ms;
         s->grp = ns;
@@ -777,7 +1149,7 @@ static int build_captures(const chunk_t *cs, int n, const camcmd_t *cmds, int nc
         c.chunks = nidx;
         for (int q = 0; q < nidx; q++)
             if (cs[idx[q]].id > c.max_id) c.max_id = cs[idx[q]].id;
-        c.size = reassemble(cs, idx, nidx, &c.buf, &c.present);
+        c.size = reassemble(cs, idx, nidx, 0, &c.buf, &c.present);
         if (c.size <= 0) { free(c.buf); free(c.present); continue; }
         for (long b = 0; b < c.size; b++) if (c.present[b]) c.recovered++;
 
@@ -802,22 +1174,113 @@ static int build_captures(const chunk_t *cs, int n, const camcmd_t *cmds, int nc
     return nout;
 }
 
+// One capture per JPEG made on board that any packet arrived for: every
+// download of the file merged by its name, at the length the satellite
+// reported. `cs` holds only that kind of packet, in time order. Returns the
+// count and fills *out (caller frees via free_captures).
+static int build_jpg_captures(const chunk_t *cs, int n, const jpgdl_t *dl,
+                              const camcmd_t *cmds, int ncmds, capture_t **out)
+{
+    *out = NULL;
+    if (n == 0) return 0;
+    capture_t *caps = (capture_t *) malloc((size_t) dl->nfiles * sizeof *caps);
+    int *idx = (int *) malloc((size_t) n * sizeof(int));
+    if (caps == NULL || idx == NULL) { free(caps); free(idx); return 0; }
+
+    int nout = 0;
+    for (int f = 0; f < dl->nfiles; f++) {
+        int nidx = 0;
+        for (int k = 0; k < n; k++) if (cs[k].file == f) idx[nidx++] = k;
+        if (nidx == 0) continue;
+
+        capture_t c = {0};
+        c.onboard_jpeg = 1;
+        c.t_capture_ms = -1;
+        snprintf(c.sat_path, sizeof c.sat_path, "%s", dl->files[f].path);
+        // The passes that brought it down: runs of its packets no further
+        // apart than SESSION_GAP_MS.
+        for (int q = 0; q < nidx; q++) {
+            const chunk_t *ch = &cs[idx[q]];
+            if (q == 0 || ch->ts_ms - cs[idx[q - 1]].ts_ms > SESSION_GAP_MS) {
+                if (c.n_sessions < MAX_SESSIONS_SHOWN) c.sess_ms[c.n_sessions] = ch->ts_ms;
+                c.n_sessions++;
+            }
+            if (ch->id > c.max_id) c.max_id = ch->id;
+        }
+        c.t_first_ms = cs[idx[0]].ts_ms;
+        c.chunks = nidx;
+        c.size = reassemble_voted(cs, idx, nidx, dl->files[f].size, &c.buf, &c.present);
+        if (c.size <= 0) { free(c.buf); free(c.present); continue; }
+
+        // The JPEG is the file itself, any byte still missing set to 0, and
+        // its header made whole from the standard one when it came down
+        // damaged (the info line then says "standard header").
+        c.jpg = (uint8_t *) malloc((size_t) c.size);
+        if (c.jpg == NULL) { free(c.buf); free(c.present); continue; }
+        for (long b = 0; b < c.size; b++) {
+            if (c.present[b]) c.recovered++;
+            c.jpg[b] = c.present[b] ? c.buf[b] : 0x00;
+        }
+        c.jpg_len = c.size;
+        c.st.header_supplied = cam_jpeg_repair_onboard(c.jpg, c.jpg_len, c.present);
+
+        c.t_capture_ms = capture_time_of(c.sat_path, cmds, ncmds);
+        if (c.t_capture_ms > 0) fmt_utc_s(c.t_capture_ms, c.capture_utc, sizeof c.capture_utc);
+        fmt_utc_s(c.t_first_ms, c.first_utc, sizeof c.first_utc);
+        fmt_stamp(capture_moment(&c), c.id, sizeof c.id);
+        caps[nout++] = c;
+    }
+    free(idx);
+    *out = caps;
+    return nout;
+}
+
 // Build the capture list from an open DB: every picture, or with `since` the
 // ones the packets load_camera_chunks picks out make. Returns the count.
 static int captures_from_db(sqlite3 *db, const char *since, long long after_id,
                             capture_t **out)
 {
     *out = NULL;
+    jpgdl_t dl;
+    load_jpg_downloads(db, &dl);
     chunk_t *cs = NULL;
     int n = 0, ncaps = 0;
-    if (load_camera_chunks(db, since, after_id, &cs, &n) == 0 && n > 0) {
+    if (load_camera_chunks(db, since, after_id, &dl, &cs, &n) == 0 && n > 0) {
         camcmd_t *cmds = NULL;
         int ncmds = load_camera_commands(db, &cmds);
-        ncaps = build_captures(cs, n, cmds, ncmds, out);
+        // The camera sentences and the JPEGs made on board are put together
+        // apart, each from its own packets in time order.
+        chunk_t *sent = (chunk_t *) malloc((size_t) n * sizeof *sent);
+        chunk_t *jpgs = (chunk_t *) malloc((size_t) n * sizeof *jpgs);
+        if (sent != NULL && jpgs != NULL) {
+            int ns = 0, nj = 0;
+            for (int k = 0; k < n; k++) {
+                if (cs[k].file < 0) sent[ns++] = cs[k];
+                else jpgs[nj++] = cs[k];
+            }
+            capture_t *a = NULL, *b = NULL;
+            int na = build_captures(sent, ns, cmds, ncmds, &a);
+            int nb = build_jpg_captures(jpgs, nj, &dl, cmds, ncmds, &b);
+            capture_t *all = (capture_t *) realloc(a, (size_t) (na + nb > 0 ? na + nb : 1)
+                                                      * sizeof *all);
+            if (all != NULL) {
+                if (nb > 0) memcpy(all + na, b, (size_t) nb * sizeof *b);
+                ncaps = na + nb;
+                qsort(all, (size_t) ncaps, sizeof *all, by_newest_first);
+                *out = all;
+                free(b);
+            } else {
+                free_captures(a, na);
+                free_captures(b, nb);
+            }
+        }
+        free(sent);
+        free(jpgs);
         free(cmds);
     }
     for (int k = 0; k < n; k++) free(cs[k].data);
     free(cs);
+    free_jpg_downloads(&dl);
     return ncaps;
 }
 
@@ -1906,9 +2369,14 @@ int main(int argc, char **argv)
             else
                 draw_text(TextFormat("%s UTC (downlink)", cc->first_utc), 10, y + 4, 15,
                           si == sel ? RAYWHITE : LIGHTGRAY);
-            draw_text(TextFormat("%.1f KB  %.0f%%  %ld sentences",
-                                 cc->jpg_len / 1024.0, pct, cc->st.sentences_present),
-                      10, y + 23, 12, GRAY);
+            if (cc->onboard_jpeg)
+                draw_text(TextFormat("%.1f KB  %.0f%%  jpeg made on board",
+                                     cc->jpg_len / 1024.0, pct),
+                          10, y + 23, 12, GRAY);
+            else
+                draw_text(TextFormat("%.1f KB  %.0f%%  %ld sentences",
+                                     cc->jpg_len / 1024.0, pct, cc->st.sentences_present),
+                          10, y + 23, 12, GRAY);
             if (cc->fav) draw_star(LEFT_W - 22, y + row_h / 2, 8, FAV_GOLD);
         }
         EndScissorMode();
@@ -1999,12 +2467,15 @@ int main(int argc, char **argv)
         double pct = 100.0 * (double) c->recovered / (double) c->size;
         draw_text(TextFormat("file bytes   : %ld of %ld  (%.1f%%)", c->recovered, c->size, pct),
                   rx, iy, 15, LIGHTGRAY);
-        draw_text(TextFormat("sentences    : %ld of %ld%s%s",
-                             c->st.sentences_present, c->st.n_sentences,
-                             c->st.partial_sentences ? TextFormat("  (%ld partial)",
-                                                                 c->st.partial_sentences) : "",
-                             c->st.saw_end_sentinel ? ", end marker" : ""),
-                  rx, iy + 20, 15, LIGHTGRAY);
+        if (c->onboard_jpeg)
+            draw_text("sentences    : none, a JPEG file made on board", rx, iy + 20, 15, LIGHTGRAY);
+        else
+            draw_text(TextFormat("sentences    : %ld of %ld%s%s",
+                                 c->st.sentences_present, c->st.n_sentences,
+                                 c->st.partial_sentences ? TextFormat("  (%ld partial)",
+                                                                     c->st.partial_sentences) : "",
+                                 c->st.saw_end_sentinel ? ", end marker" : ""),
+                      rx, iy + 20, 15, LIGHTGRAY);
         draw_text(TextFormat("jpeg         : %ld bytes%s%s", c->jpg_len,
                              c->tex_ok ? TextFormat("  %d x %d", c->img_w, c->img_h)
                                        : "  (does not decode)",

@@ -23,7 +23,12 @@
     or damaged is checked against a real picture's header (the first 22
     sentences of the 2026-06-01 picture, below): restored byte for byte when
     sentences 0-20 are lost, a wrong byte corrected, never counted as received,
-    and a header mostly unlike it left as it came.
+    and a header mostly unlike it left as it came. The same tables open the
+    JPEGs the satellite makes on board, after an EXIF segment, and
+    cam_jpeg_repair_onboard is checked on one built around that header: a
+    whole one left alone, a wrong EXIF length and table bytes put right, a
+    lost start found by the tables that arrived or by the EXIF length, and a
+    file nothing like it left as it came.
 
     It also covers cam_jpeg_equalize_rgb8, the viewer's histogram
     equalization, against values worked by hand from the textbook mapping:
@@ -266,6 +271,86 @@ int main(void)
                 st3.header_supplied);
         free(o3);
         free(ref);
+    }
+
+    // --- the header of a JPEG made on board ---------------------------------
+    // From 2026-11-17 the satellite also writes each picture as a JPEG file:
+    // start of image, an EXIF segment, then the standard header's tables
+    // without their start-of-image marker. The fixture is built that way
+    // around the 2026-06-01 picture's own header, decoded from real_head: a
+    // 405-byte EXIF body of varied values, so the EXIF length field reads 407
+    // and the tables start at byte 411, followed by the 27 image bytes
+    // real_head carries. A table restored one byte off, or an EXIF length
+    // that does not lead to the tables, fails the byte-for-byte comparisons.
+    {
+        enum { EXIF_BODY = 405, T = 6 + EXIF_BODY, NTAB = REAL_HEAD_HEADER_BYTES - 2 };
+        long rjlen = 0;
+        uint8_t *ref = cam_jpeg_decode((const uint8_t *) real_head, (long) strlen(real_head),
+                                       0x00, NULL, &rjlen);
+        long after = 22 * DB - 2;               // tables and image bytes after SOI
+        long olen = T + after;
+        uint8_t *orig = (uint8_t *) malloc((size_t) olen);
+        uint8_t *jpg = (uint8_t *) malloc((size_t) olen);
+        uint8_t *present = (uint8_t *) malloc((size_t) olen);
+        int built = ref != NULL && rjlen >= 22 * DB && orig && jpg && present;
+        tap_ok(built, "on-board fixture built from the real header");
+        if (built) {
+            const uint8_t lead[6] = { 0xFF, 0xD8, 0xFF, 0xE1, 0x01, 0x97 };   // 407
+            memcpy(orig, lead, sizeof lead);
+            for (int b = 0; b < EXIF_BODY; b++) orig[6 + b] = (uint8_t) (0x20 + b % 90);
+            memcpy(orig + T, ref + 2, (size_t) after);
+
+            // Everything arrived: nothing to do.
+            memcpy(jpg, orig, (size_t) olen);
+            memset(present, 1, (size_t) olen);
+            long n0 = cam_jpeg_repair_onboard(jpg, olen, present);
+            tap_okf(n0 == 0 && memcmp(jpg, orig, (size_t) olen) == 0,
+                    "a whole on-board header is left alone (changed %ld)", n0);
+
+            // Damaged copies won the vote over the EXIF length (now 0x0123)
+            // and five table bytes: all seven put right, nothing else touched.
+            memcpy(jpg, orig, (size_t) olen);
+            jpg[4] = 0x01; jpg[5] = 0x23;
+            for (int k = 0; k < 5; k++) jpg[T + 40 + 97 * k] ^= 0x5A;
+            long n1 = cam_jpeg_repair_onboard(jpg, olen, present);
+            tap_okf(n1 == 6 && memcmp(jpg, orig, (size_t) olen) == 0,
+                    "a wrong EXIF length and five wrong table bytes are put right "
+                    "(changed %ld; the length's high byte was right)", n1);
+
+            // The first 711 bytes never arrived (held at 0): the tables are
+            // found from the 287 of theirs that did, and the start-of-image
+            // marker, EXIF marker and length go back in front of them. The
+            // EXIF body has no standard to come from and stays missing.
+            memcpy(jpg, orig, (size_t) olen);
+            memset(jpg, 0, T + 300);
+            memset(present, 0, T + 300);
+            long n2 = cam_jpeg_repair_onboard(jpg, olen, present);
+            int body_left = 1;
+            for (int b = 6; b < T; b++) if (jpg[b] != 0) body_left = 0;
+            tap_okf(n2 == 6 + 300 && memcmp(jpg, orig, 6) == 0
+                    && memcmp(jpg + T, orig + T, (size_t) after) == 0 && body_left,
+                    "lost header found by the tables that arrived (changed %ld)", n2);
+
+            // None of the tables arrived, so nothing places them by content,
+            // but the EXIF length did: it says where they go.
+            memcpy(jpg, orig, (size_t) olen);
+            memset(present, 1, (size_t) olen);
+            memset(jpg + T - 10, 0, NTAB + 10);
+            memset(present + T - 10, 0, NTAB + 10);
+            long n3 = cam_jpeg_repair_onboard(jpg, olen, present);
+            tap_okf(n3 == NTAB && memcmp(jpg + T, orig + T, (size_t) after) == 0,
+                    "tables placed by the EXIF length when too few arrived (changed %ld)", n3);
+
+            // A file whose bytes are nothing like the tables anywhere is not
+            // an on-board JPEG to repair, and comes through as it arrived.
+            memset(jpg, 0x11, (size_t) olen);
+            memset(present, 1, (size_t) olen);
+            long n4 = cam_jpeg_repair_onboard(jpg, olen, present);
+            int same = 1;
+            for (long b = 0; b < olen; b++) if (jpg[b] != 0x11) same = 0;
+            tap_okf(n4 == 0 && same, "bytes unlike the tables are left alone (changed %ld)", n4);
+        }
+        free(orig); free(jpg); free(present); free(ref);
     }
 
     // --- histogram equalization ---------------------------------------

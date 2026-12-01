@@ -592,7 +592,9 @@ if (RAYLIB_FOUND)
     # pictures. Picks the camera packets out of the packet DB by the camera
     # file's sentence layout, merges every pass that downloaded the same
     # picture, decodes the JPEG (cam_jpeg.c, shared with cam_reconstruct and
-    # packet_browser) and shows it. Needs sqlite3 via packet_db.
+    # packet_browser) and shows it. The JPEGs made on board are picked out by
+    # the downloads in the command log instead, sized by the satellite's
+    # replies (bulk_size.c reads those). Needs sqlite3 via packet_db.
     # The globe under the capture list is utils/sat_globe.c, shared with
     # mpi_viewer: it propagates the DB's own TLEs with SGP4 and asks sgp4sdp4
     # where the Sun was, hence prediction.c (and oem.c, which it calls into),
@@ -600,7 +602,7 @@ if (RAYLIB_FOUND)
     set(CAMERA_VIEWER_SRCS utils/frontiersat_camera_viewer.c utils/cam_jpeg.c
                            utils/sat_globe.c utils/sat_model.c utils/viewer_cache.c
                            utils/beacon_attitude.c src/proto/adcs_sdlog.c
-                           src/proto/adcs_mag.c
+                           src/proto/adcs_mag.c src/proto/bulk_size.c
                            src/orbit/prediction.c src/orbit/oem.c
                            src/orbit/attitude.c src/beacon/beacon_cts1.c src/orbit/bestxyz.c)
     if (APPLE)
