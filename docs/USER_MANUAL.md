@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on the `planner` branch, commit
-`817d774` (2026-12-01). This is a working draft.
+`6389d81` (2026-12-01). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -3071,10 +3071,42 @@ command log settles the case content cannot - a follow-up pass that re-fetched
 only the ranges the first pass missed shares no bytes at all with it, but both
 commands name the same file on the satellite.
 
+**Pictures made into JPEGs on board.** From 2026-11-17 the camera is run by a
+stored blob, `blobs/camera_capture_v2.blob`, which writes each picture twice:
+the `.img` file above, and the same picture as an ordinary JPEG beside it
+(`camera/2026-11/2026-11-29_080016Z.jpg` next to `...080016Z.img`), with an
+EXIF header naming the blob, the capture time and the attitude. From
+2026-11-19 the `.jpg` is what the team downloads. Its bytes are binary, so the
+sentence-layout test cannot pick its packets out, and until 2026-12-01 the
+viewer showed none of these pictures. Their packets are now given to a file by
+when they arrived: each goes to the newest download command in the log, of any
+file, that could have sent it by then. A download begins up to a few seconds
+before its `@tsexec`, because the satellite's clock runs fast, and the firmware
+sends about five packets a second, so a packet further into its file than a
+download just begun could have reached is the tail of the download before. The
+satellite's reply to each download gives the file's length, which bounds the
+offsets a packet may claim. Every download of one file is merged by its name.
+Where copies of a byte disagree, the value most of the clean copies carry
+wins, and where no clean copy came down, the value most of the damaged copies
+carry: a packet Reed-Solomon could not correct usually has 12 to 40 of its 195
+bytes wrong, but in different places in each copy. The tables after the EXIF
+header are the standard header every camera picture shares, and are put back
+the same way when they came down damaged. These rows read `jpeg made on board`
+in the list, and the panel's `sentences` line says the same.
+
+Of the nine pictures downloaded this way by 2026-12-01, the six that came
+down whole and undamaged match, byte for byte, the SHA-256 checksum the
+satellite sent with each - which corroborates the timing rule. Nov 22 07:00:49
+is whole but its EXIF text came down damaged. Nov 22 07:00:03 is clean down to
+about four fifths of the picture, where a block that never arrived undamaged
+(file offset 21450) scrambles the rest, and a re-download of that block would
+mend it. Nov 29 08:09:43 is only 58% downloaded and does not decode.
+
 The command log (the `sent_tcmd` table) also supplies the two labels the file
 itself does not carry: the satellite path, shown as the title, and **when the
-picture was taken**, read off the `camera_capture` command that made it and
-shown in green. Both are best-effort - a download commanded from another
+picture was taken**, read off the `camera_capture` command (or
+`camera_capture_v2` blob) that made it and shown in green; a `.jpg` takes the
+time of the `.img` it was made from. Both are best-effort - a download commanded from another
 ground station leaves the row labelled by its download time instead. The
 times are when each command was set to run on board (its `@tsexec`), not when
 it went up: agendas are uploaded hours ahead, and before 2026-11-01 the
