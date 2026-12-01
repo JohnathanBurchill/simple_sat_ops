@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on the `planner` branch, commit
-`a0bfd16` (2026-11-29). This is a working draft.
+`817d774` (2026-12-01). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -3808,13 +3808,15 @@ sum C_y (y - 32.5) / sum C_y, where y is the pixel's row in the whereogram
 (0 at the top) and C_y = max(counts - threshold, 0). The counts are whatever the
 whereogram shows, raw or cleaned; the threshold starts at 2000 DN, the pedestal
 both sit on, and `[`/`]` move it. A frame with nothing above the threshold has
-no moment and no dot. The strip runs the way the whereogram does, larger values
-lower, so the trace follows the ridge it measures. When an extended beacon or an
+no moment and no dot. The strip is drawn the usual way up, larger values higher
+(so a ridge low in the whereogram plots high), over a fixed ±10 px to start;
+**the wheel over the strip zooms that range** in and out about zero, and a right
+click on it puts ±10 back. When an extended beacon or an
 ADCS SD-card log record falls within the recording (or two minutes either side),
 three more strips show the **roll, pitch and yaw**, a dot at each record and a
-line between records two minutes apart or less. Each strip is scaled to what it
-shows, with its range at the right-hand end, and the UTC times of the stretch's
-two ends are under the last one. The whereogram keeps its width and gives up a
+line between records two minutes apart or less. Those are scaled to what they
+show; every strip has its range at the right-hand end, and the UTC times of the
+stretch's two ends are under the last one. The whereogram keeps its width and gives up a
 third of its height to make room; in a window too short for them a line says so.
 **`h` hides the aux panel**, and the whereogram and the plots move up into the
 room it leaves.
@@ -3981,7 +3983,8 @@ the cleaned imagery and `shift-B` moves between its steps, `k` switches it to
 the night reference background, `n` sets how many
 images its background is taken over and `e` switches that between median and
 mean, `p` turns the plots under the whereogram on and off and `[`/`]` move the
-first moment's threshold (50 DN a press, 500 with `Shift`), `h` hides the aux
+first moment's threshold (50 DN a press, 500 with `Shift`), the wheel over the
+moment strip zooms its range (right click: back to ±10 px), `h` hides the aux
 panel,
 `t` tags a favourite and `shift-T` shows the favourites only,
 `d` writes
