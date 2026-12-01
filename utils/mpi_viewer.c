@@ -231,7 +231,8 @@
     and never below zero: 2000 DN to start, the pedestal the counts sit on,
     moved with [ and ]. Its strip is drawn the usual way up, larger values
     higher, over a fixed +-10 px to start; the wheel over it zooms that range
-    in and out about zero, and a right click on it puts it back. The attitudes
+    in and out about the value under the pointer, and a right click on it
+    puts it back. The attitudes
     are the extended beacons' and the ADCS SD-card logs', a dot at each record
     and a line between records two minutes apart or less. The attitude strips
     are scaled to what they show; every strip's range is printed at its
@@ -2058,7 +2059,8 @@ typedef struct {
     int    plots;          // the plots under the whereogram are on (p)
     int    hide_aux;       // the aux panel is hidden, the whereogram moved up (h)
     int    mom_thr;        // DN taken off every pixel before the first moment ([ and ])
-    double mom_range;      // the first-moment strip runs -mom_range .. +mom_range px (wheel)
+    double mom_range;      // the first-moment strip runs mom_mid -/+ mom_range px (wheel)
+    double mom_mid;        // the value at its middle, 0 to start
 } view_t;
 
 // Column of frame k within its image, from the inner-dome TARGET voltage (the
@@ -3424,7 +3426,7 @@ static const help_row_t g_help[] = {
     { "h",                 "hide the aux panel: more room for them" },
     { "[ / ]",             "first-moment threshold -/+ 50 DN" },
     { "shift-[ / ]",       "the same, 500 DN" },
-    { "wheel moment strip", "zoom its range (right click: +-10 px)" },
+    { "wheel moment strip", "zoom about the pointer (right click: +-10 px)" },
     { NULL, NULL },
     { NULL, "Cleaning" },
     { "b",                 "cleaning on / off" },
@@ -3961,13 +3963,15 @@ static int image_nearest_byte(const view_t *v, const experiment_t *s, long byte)
 // it counts.
 #define MOMENT_THR_DEFAULT  2000
 
-// The first-moment strip's vertical range, in pixels either side of zero: a
-// fixed +-10 to start, so one recording reads against another, and the wheel
-// over the strip zooms it between these limits. The strip is 65 pixels, so
-// no moment is ever further out than 32.5.
+// The first-moment strip's vertical range, in pixels either side of its
+// middle: a fixed +-10 about zero to start, so one recording reads against
+// another, and the wheel over the strip zooms it between these limits about
+// the value under the pointer. The strip is 65 pixels, so no moment is ever
+// further out than 32.5, and the middle stays within that.
 #define MOMENT_RANGE_DEFAULT  10.0
 #define MOMENT_RANGE_MIN       0.5
 #define MOMENT_RANGE_MAX      40.0
+#define MOMENT_MID_MAX        32.5
 
 // The strips' geometry: the room left under the whereogram for its two lines
 // of text, the gap between strips, the most a strip is drawn tall and the
@@ -4135,7 +4139,7 @@ static void draw_strip(int x, int y, int w, int h, const char *name,
 static void plot_moment(const view_t *v, const experiment_t *s, const double *mom,
                         int x, int y, int w, int h, long q0, long span)
 {
-    double lo = -v->mom_range, hi = v->mom_range;
+    double lo = v->mom_mid - v->mom_range, hi = v->mom_mid + v->mom_range;
     draw_strip(x, y, w, h,
                TextFormat("first moment, px from the middle  (threshold %d DN, [ ];"
                           "  wheel zooms, right click back to +-%g)",
@@ -4552,6 +4556,11 @@ static void load_state(view_t *v, char *sel_utc, size_t utc_cap, geom_t *g,
             v->mom_range = r < MOMENT_RANGE_MIN ? MOMENT_RANGE_MIN
                          : r > MOMENT_RANGE_MAX ? MOMENT_RANGE_MAX : r;
         }
+        else if (strcmp(key, "moment_middle") == 0) {
+            double c = atof(val);
+            v->mom_mid = c < -MOMENT_MID_MAX ? -MOMENT_MID_MAX
+                       : c > MOMENT_MID_MAX ? MOMENT_MID_MAX : c;
+        }
         // The globe's view. keep_view says the file carried one at all, which
         // is what stops the resumed experiment framing itself over the top of
         // it; the caller drops it again if the experiment is not the same one.
@@ -4615,6 +4624,7 @@ static int save_state(const view_t *v, const experiment_t *s, const geom_t *g,
     fprintf(f, "hide_aux = %d\n", v->hide_aux);
     fprintf(f, "moment_threshold = %d\n", v->mom_thr);
     fprintf(f, "moment_range = %g\n", v->mom_range);
+    fprintf(f, "moment_middle = %g\n", v->mom_mid);
     fprintf(f, "frames_per_sweep = %d\n", v->fpi_override);
     fprintf(f, "zoom = %d\n", v->zoom);
     fprintf(f, "colour_map = %d\n", v->cmap);
@@ -4803,7 +4813,8 @@ static int parse_args(mv_args_t *a, int argc, char **argv, int help)
                "  [ and ]    move the threshold the first moment is taken over (2000 DN\n"
                "             to start), 50 DN a press, 500 with shift\n"
                "  wheel      over the first-moment strip, zoom its range in and out about\n"
-               "             zero (+-10 px to start); a right click on it puts that back\n"
+               "             the pointer (+-10 px about zero to start); a right click on\n"
+               "             it puts that back\n"
                "  h          hide the aux panel, giving its height to the whereogram and\n"
                "             the plots\n"
                "  d          write the selected experiment's missing data as re-download\n"
@@ -6033,8 +6044,9 @@ int main(int argc, char **argv)
                           ay + ch + PLOT_UNDER_WG, 13, GRAY);
             } else if (nstrip > 0) {
                 // The wheel over the first-moment strip zooms its vertical
-                // range about zero, the same way the wheel zooms the
-                // whereogram, and a right click on it puts the range back.
+                // range about the value under the pointer, which stays under
+                // it, at the rate the wheel zooms the whereogram; a right
+                // click on it puts the range back to +-10 about zero.
                 {
                     Vector2 m = GetMousePosition();
                     int sy = ay + ch + PLOT_UNDER_WG;
@@ -6042,12 +6054,22 @@ int main(int argc, char **argv)
                             && m.y >= sy && m.y < sy + strip_h;
                     float wheel = over ? GetMouseWheelMove() : 0.0f;
                     if (wheel != 0.0f) {
-                        v.mom_range *= exp(-WG_ZOOM_RATE * (double) wheel);
-                        if (v.mom_range < MOMENT_RANGE_MIN) v.mom_range = MOMENT_RANGE_MIN;
-                        if (v.mom_range > MOMENT_RANGE_MAX) v.mom_range = MOMENT_RANGE_MAX;
+                        double r = v.mom_range * exp(-WG_ZOOM_RATE * (double) wheel);
+                        if (r < MOMENT_RANGE_MIN) r = MOMENT_RANGE_MIN;
+                        if (r > MOMENT_RANGE_MAX) r = MOMENT_RANGE_MAX;
+                        // The value under the pointer, larger values higher.
+                        double at = v.mom_mid + v.mom_range
+                                  * (1.0 - 2.0 * (double) (m.y - (float) sy) / (double) strip_h);
+                        double mid = at + (v.mom_mid - at) * r / v.mom_range;
+                        if (mid < -MOMENT_MID_MAX) mid = -MOMENT_MID_MAX;
+                        if (mid > MOMENT_MID_MAX) mid = MOMENT_MID_MAX;
+                        v.mom_range = r;
+                        v.mom_mid = mid;
                     }
-                    if (over && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT))
+                    if (over && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) {
                         v.mom_range = MOMENT_RANGE_DEFAULT;
+                        v.mom_mid = 0.0;
+                    }
                 }
                 unsigned msig = (unsigned) v.sel;
                 msig = msig * 31u + (unsigned) v.clean_stage;
