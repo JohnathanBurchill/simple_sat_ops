@@ -2660,13 +2660,15 @@ static const refbg_t *ref_model_for(const refset_t *rs, const experiment_t *s,
     return NULL;
 }
 
-// How far the MPI face (+X body) was turned from ram, degrees. Under the 3-2-1
-// sequence (attitude.h) the body X axis is (cos p cos y, cos p sin y, -sin p)
-// in the orbit frame, whose X is very nearly the direction of flight; roll
-// turns about that axis and does not enter.
+// How far the MPI face (+X body) was turned from ram, degrees. Under the 2-1-3
+// sequence (attitude.h) the body X axis has the orbit-frame X component
+// cos p cos y + sin r sin p sin y, and the orbit frame's X is very nearly the
+// direction of flight.
 static double face_from_ram_deg(const globe_attitude_t *a)
 {
-    double c = cos(a->pitch_deg * M_PI / 180.0) * cos(a->yaw_deg * M_PI / 180.0);
+    const double d2r = M_PI / 180.0;
+    const double r = a->roll_deg * d2r, p = a->pitch_deg * d2r, y = a->yaw_deg * d2r;
+    double c = cos(p) * cos(y) + sin(r) * sin(p) * sin(y);
     if (c > 1.0) c = 1.0;
     if (c < -1.0) c = -1.0;
     return acos(c) * 180.0 / M_PI;

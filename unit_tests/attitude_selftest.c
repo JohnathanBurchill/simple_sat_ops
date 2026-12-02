@@ -22,6 +22,13 @@
       - attitude_body_axes at zero angles lands exactly on the orbit
         frame, and one axis at a time under 90 degrees of yaw, pitch and
         roll, each checked against the axis it must become.
+      - the order of the three turns (2-1-3: pitch, roll, then yaw about
+        the body's own Z): yaw 90 with pitch 90 worked out by hand, and
+        yaw leaving the nadir face's look alone at any roll and pitch.
+      - the order against the satellite itself: ADCS SD-card log records
+        where the 2-1-3 and 3-2-1 readings of the angles part by 42 to
+        155 degrees, checked against the ADCS's measured field and its
+        IGRF model, and against its own estimated quaternion.
       - the body set stays orthonormal and right-handed at an arbitrary
         set of angles.
       - attitude_ray_sphere: straight down gives exactly the altitude,
@@ -169,8 +176,9 @@ static void test_body_axes_zero(void)
 }
 
 // One 90-degree rotation at a time. The expected axis in each case comes
-// from the 3-2-1 matrix written out by hand with two of the three angles
-// zero, so a transposed matrix or a swapped rotation order fails here.
+// from the rotation matrix written out by hand with two of the three angles
+// zero, so a transposed matrix or a wrong sign fails here. The order of the
+// turns cannot show with one angle; the next two tests are for that.
 static void test_body_axes_single_rotations(void)
 {
     double ox[3], oy[3], oz[3], bx[3], by[3], bz[3];
@@ -200,6 +208,115 @@ static void test_body_axes_single_rotations(void)
     tap_ok(veq(bz, neg_oy, 1e-12),
            "roll 90: nadir face swings sideways onto minus orbit Y");
     tap_ok(veq(bx, ox, 1e-12), "roll 90: body X is untouched by roll");
+}
+
+// The order of the turns. With yaw zero the 2-1-3 and 3-2-1 sequences are
+// the same matrix -- both pitch, then roll -- so the order only shows when
+// yaw is combined with another angle: 2-1-3 yaws last, about the body's own
+// Z, where 3-2-1 yaws first, about the orbit's.
+static void test_body_axes_order(void)
+{
+    double ox[3], oy[3], oz[3], bx[3], by[3], bz[3];
+    attitude_orbit_frame(r_eq, v_eq, ox, oy, oz);
+
+    // Pitch 90 swings the nadir face forward onto the flight direction
+    // and body X up to the zenith; yaw 90 then turns about that face's
+    // own axis, taking body X onto orbit Y and body Y down onto nadir.
+    // (Yawing first, the 3-2-1 way, would leave the face on orbit Y.)
+    attitude_rpy_t yp = { .pitch_deg = 90.0, .yaw_deg = 90.0 };
+    attitude_body_axes(ox, oy, oz, &yp, bx, by, bz);
+    tap_ok(veq(bz, ox, 1e-12),
+           "yaw 90 after pitch 90: the nadir face still looks along the flight direction");
+    tap_ok(veq(bx, oy, 1e-12), "yaw 90 after pitch 90: body X turns onto orbit Y");
+    tap_ok(veq(by, oz, 1e-12), "yaw 90 after pitch 90: body Y turns down onto nadir");
+
+    // So yaw never moves the look, at any roll and pitch: the camera sees
+    // the same ground whatever the yaw, turned about the middle of the
+    // picture.
+    attitude_rpy_t a = { .roll_deg = -23.0, .pitch_deg = 131.0, .yaw_deg = 0.0 };
+    attitude_rpy_t b = a;
+    b.yaw_deg = -117.0;
+    double az[3];
+    attitude_body_axes(ox, oy, oz, &a, bx, by, az);
+    attitude_body_axes(ox, oy, oz, &b, bx, by, bz);
+    tap_ok(veq(az, bz, 1e-12),
+           "yaw leaves the nadir face's look where roll and pitch put it");
+}
+
+// Records of the ADCS's SD-card logs, read out of the packet database (the
+// logs reassembled from bulk_file packets as utils/beacon_attitude.c does
+// it), as raw log integers: frame 28 the estimated roll, pitch and yaw in
+// hundredths of a degree; frame 9 the measured field in body axes and frame
+// 35 the IGRF field in orbit axes, both in hundredths of a microtesla; frame
+// 29 the estimated quaternion's vector part in thousandths. They are the
+// satellite's own word for what the angles mean, which no hand calculation
+// here can stand in for (GitHub issue #78). Each is an attitude where the
+// 2-1-3 and 3-2-1 readings of the angles part by the angle given.
+static void test_body_axes_flight(void)
+{
+    // Orbit axes as the coordinate axes, so the body axes come out in
+    // orbit-frame components.
+    const double ox[3] = { 1, 0, 0 }, oy[3] = { 0, 1, 0 }, oz[3] = { 0, 0, 1 };
+    double bx[3], by[3], bz[3];
+
+    // The IGRF field turned into body axes has to point where the
+    // magnetometer says the field was. 2 degrees allows for the
+    // magnetometer's calibration and the model's error; each record fits
+    // to under 1, and the 3-2-1 reading misses each by 39 or more.
+    const struct {
+        const char *when;
+        int rpy[3], b[3], igrf[3];
+        double parted;
+    } fld[] = {
+        { "2026-09-24 08:05:32", {  5653, -14752,  -7510 },
+          {  1543,  2711,  -401 }, { -2092,  -113,  2380 }, 125.8 },
+        { "2026-10-03 07:42:53", { -5319,  16156,  -7088 },
+          { -3796, -1170, -1785 }, {  1022,   489,  4142 }, 123.6 },
+        { "2026-10-05 08:05:48", { -4102,  -8282,  13687 },
+          {  2221,  1580, -1627 }, {  1092,  -794, -2837 }, 155.0 },
+        { "2026-10-05 08:15:49", { -3458,  -2061,   6578 },
+          {  1763,  -514, -1880 }, {  1899,    45, -1741 },  42.4 },
+    };
+    for (size_t i = 0; i < sizeof fld / sizeof fld[0]; i++) {
+        attitude_rpy_t rpy = { .roll_deg = fld[i].rpy[0] / 100.0,
+                               .pitch_deg = fld[i].rpy[1] / 100.0,
+                               .yaw_deg = fld[i].rpy[2] / 100.0 };
+        attitude_body_axes(ox, oy, oz, &rpy, bx, by, bz);
+        const double g[3] = { fld[i].igrf[0], fld[i].igrf[1], fld[i].igrf[2] };
+        const double m[3] = { fld[i].b[0], fld[i].b[1], fld[i].b[2] };
+        const double p[3] = { vdot3(bx, g), vdot3(by, g), vdot3(bz, g) };
+        double c = vdot3(p, m) / sqrt(vdot3(p, p) * vdot3(m, m));
+        if (c > 1.0) c = 1.0;
+        const double miss = acos(c) * (180.0 / M_PI);
+        tap_okf(miss < 2.0,
+                "flight %s (orders part by %.0f deg): the model field meets the "
+                "measured one to %.2f deg", fld[i].when, fld[i].parted, miss);
+    }
+
+    // The ADCS's own quaternion of the same rotation, at roll 88 where
+    // pitch and yaw nearly cancel. Read as an attitude matrix (scalar
+    // last, the fourth component the positive root, rows the body axes in
+    // orbit axes), it has to be the matrix the angles make. 0.5 degrees
+    // allows for the thousandths the quaternion is logged in; it fits to
+    // 0.1, and the 3-2-1 reading misses by 106.
+    const int rpy_q[3] = { 8799, 7877, 7829 };
+    const double q1 = 0.704, q2 = 0.015, q3 = 0.009;
+    const double q4 = sqrt(1.0 - q1 * q1 - q2 * q2 - q3 * q3);
+    const double s = q4 * q4 - q1 * q1 - q2 * q2 - q3 * q3;
+    const double A[3][3] = {
+        { s + 2 * q1 * q1,       2 * (q1 * q2 + q4 * q3), 2 * (q1 * q3 - q4 * q2) },
+        { 2 * (q1 * q2 - q4 * q3), s + 2 * q2 * q2,       2 * (q2 * q3 + q4 * q1) },
+        { 2 * (q1 * q3 + q4 * q2), 2 * (q2 * q3 - q4 * q1), s + 2 * q3 * q3       },
+    };
+    attitude_rpy_t rq = { .roll_deg = rpy_q[0] / 100.0, .pitch_deg = rpy_q[1] / 100.0,
+                          .yaw_deg = rpy_q[2] / 100.0 };
+    attitude_body_axes(ox, oy, oz, &rq, bx, by, bz);
+    double c = (vdot3(A[0], bx) + vdot3(A[1], by) + vdot3(A[2], bz) - 1.0) / 2.0;
+    if (c > 1.0) c = 1.0;
+    const double miss = acos(c) * (180.0 / M_PI);
+    tap_okf(miss < 0.5,
+            "flight 2026-10-23 06:33:39 (orders part by 106 deg): the angles make "
+            "the ADCS's own quaternion to %.2f deg", miss);
 }
 
 static void test_body_axes_orthonormal(void)
@@ -234,14 +351,14 @@ static void test_body_axes_orthonormal(void)
     attitude_rpy_t undo_roll  = { .roll_deg  = -rpy.roll_deg };
     attitude_rpy_t undo_pitch = { .pitch_deg = -rpy.pitch_deg };
     attitude_rpy_t undo_yaw   = { .yaw_deg   = -rpy.yaw_deg };
-    // The body frame reached by the full 3-2-1 rotation, then undone one
-    // axis at a time in the opposite order: roll first, then pitch, then
-    // yaw, each applied in the frame the last one left.
-    attitude_body_axes(bx, by, bz, &undo_roll,  cx, cy, cz);
-    attitude_body_axes(cx, cy, cz, &undo_pitch, bx, by, bz);
+    // The body frame reached by the full 2-1-3 rotation, then undone one
+    // axis at a time in the opposite order: yaw first, then roll, then
+    // pitch, each applied in the frame the last one left.
     attitude_body_axes(bx, by, bz, &undo_yaw,   cx, cy, cz);
+    attitude_body_axes(cx, cy, cz, &undo_roll,  bx, by, bz);
+    attitude_body_axes(bx, by, bz, &undo_pitch, cx, cy, cz);
     tap_ok(veq(cx, ox, 1e-10) && veq(cy, oy, 1e-10) && veq(cz, oz, 1e-10),
-           "arbitrary attitude: undoing roll, pitch then yaw returns the orbit frame");
+           "arbitrary attitude: undoing yaw, roll then pitch returns the orbit frame");
 }
 
 static void test_ray_sphere(void)
@@ -563,6 +680,8 @@ int main(void)
     test_orbit_frame_degenerate();
     test_body_axes_zero();
     test_body_axes_single_rotations();
+    test_body_axes_order();
+    test_body_axes_flight();
     test_body_axes_orthonormal();
     test_ray_sphere();
     test_solve();

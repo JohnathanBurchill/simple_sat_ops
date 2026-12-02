@@ -22,17 +22,26 @@
       CubeSpace ADCS notes in the flight-firmware repo: "Camera 2: Nadir
       sensor. Pointed at earth. Has a clear view of the boom.").
 
-      The rotation from orbit to body is the aerospace 3-2-1 sequence:
-      yaw about Z, then pitch about the new Y, then roll about the new X.
+      The rotation from orbit to body is a 2-1-3 sequence: pitch about
+      the orbit Y axis, then roll about the new X, then yaw about the new
+      Z -- which is the body's own Z, so yaw spins the satellite about
+      wherever the nadir face is looking and never moves that look.
 
-    A caveat worth keeping in mind: the 3-2-1 order and the orbit frame's
-    handedness are CubeSpace's documented convention, but we have not
-    confirmed them against flight data (doing so needs an independent
-    attitude source -- the magnetometer against a field model would be
-    the way). Every viewer that draws a pointing direction says on
-    screen that it is derived from the ADCS estimate, and the estimate is
-    only filled in estimation modes 3 through 6. If the convention later
-    turns out to differ, attitude_body_axes is the one function to fix.
+    CubeSpace's manuals do not say which order the angles follow; the
+    satellite does (GitHub issue #78). The ADCS's SD-card logs record its
+    estimated quaternion beside the angles, and over 551 records of the
+    2026-10-23 log where the two orders differ by more than 5 degrees,
+    2-1-3 rebuilds the quaternion to 0.13 degrees (median) and 3-2-1
+    misses by about 120. The logs of 2026-09-24, 10-03 and 10-05 record the
+    measured field in body axes and the on-board IGRF field in orbit
+    axes: turned by the 2-1-3 matrix the model meets the measurement to
+    1.2-2.8 degrees, and by 3-2-1 to 26-60 -- which bears out the senses
+    of roll and yaw as well as the order. And in every logged record roll
+    stays inside +-90 degrees while pitch and yaw go all the way round,
+    the mark of roll being the middle angle. Every viewer that draws a
+    pointing direction says on screen that it is derived from the ADCS
+    estimate, and the estimate is only filled in estimation modes 3
+    through 6.
 
     Copyright (C) 2026  Johnathan K Burchill
 
@@ -98,7 +107,8 @@ void attitude_orbit_frame(const double r[3], const double v[3],
                           double ox[3], double oy[3], double oz[3]);
 
 // The body axes in the inertial frame, given the orbit frame's axes and
-// the three angles. This is the one place the 3-2-1 convention lives.
+// the three angles. This is where the 2-1-3 convention lives (the
+// quaternions behind attitude_slerp_rpy follow it too).
 void attitude_body_axes(const double ox[3], const double oy[3],
                         const double oz[3], const attitude_rpy_t *rpy,
                         double bx[3], double by[3], double bz[3]);
@@ -107,8 +117,8 @@ void attitude_body_axes(const double ox[3], const double oy[3],
 // gives b), turning at a steady rate about one fixed axis by the shorter way
 // round: the two rotations as quaternions, spherically interpolated, and
 // read back out as angles. Interpolating the three angles one by one
-// instead goes wrong where yaw or roll wraps through 180 degrees, and
-// near pitch +-90 where they trade off against each other.
+// instead goes wrong where pitch or yaw wraps through 180 degrees, and
+// near roll +-90 where they trade off against each other.
 void attitude_slerp_rpy(const attitude_rpy_t *a, const attitude_rpy_t *b,
                         double f, attitude_rpy_t *out);
 
