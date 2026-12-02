@@ -79,15 +79,18 @@ void attitude_body_axes(const double ox[3], const double oy[3],
     const double cp = cos(rpy->pitch_deg * d2r), sp = sin(rpy->pitch_deg * d2r);
     const double cy = cos(rpy->yaw_deg   * d2r), sy = sin(rpy->yaw_deg   * d2r);
 
-    // The 3-2-1 rotation matrix M taking a vector's orbit-frame
-    // components to its body-frame ones, M = Rx(roll) Ry(pitch) Rz(yaw).
-    // A body axis expressed in the orbit frame is then a row of M: body
-    // +X is M's first row, +Y its second, +Z its third. (Because
-    // e_orbit = M^T e_body, and M^T's columns are M's rows.)
+    // The 2-1-3 rotation matrix M taking a vector's orbit-frame
+    // components to its body-frame ones, M = Rz(yaw) Rx(roll) Ry(pitch):
+    // pitch about the orbit Y axis first, then roll about the X axis that
+    // leaves, then yaw about the body's own Z. A body axis expressed in
+    // the orbit frame is then a row of M: body +X is M's first row, +Y its
+    // second, +Z its third. (Because e_orbit = M^T e_body, and M^T's
+    // columns are M's rows.) Body +Z has no yaw in it: yaw turns the
+    // satellite about the nadir face's own look.
     const double m[3][3] = {
-        { cp * cy,                cp * sy,               -sp     },
-        { sr * sp * cy - cr * sy, sr * sp * sy + cr * cy, sr * cp },
-        { cr * sp * cy + sr * sy, cr * sp * sy - sr * cy, cr * cp },
+        { cy * cp + sy * sr * sp,  sy * cr, -cy * sp + sy * sr * cp },
+        { -sy * cp + cy * sr * sp, cy * cr,  sy * sp + cy * sr * cp },
+        { cr * sp,                 -sr,      cr * cp                },
     };
 
     // Each row, read back out into the inertial frame through the orbit
@@ -101,9 +104,9 @@ void attitude_body_axes(const double ox[3], const double oy[3],
     }
 }
 
-// The quaternion of the same 3-2-1 rotation attitude_body_axes builds as a
-// matrix, w first: the product of the half-angle rotations about Z, then Y,
-// then X.
+// The quaternion of the same 2-1-3 rotation attitude_body_axes builds as a
+// matrix, w first: the product of the half-angle rotations about Y, then X,
+// then Z.
 static void rpy_to_quat(const attitude_rpy_t *rpy, double q[4])
 {
     const double h = M_PI / 360.0;
@@ -111,21 +114,24 @@ static void rpy_to_quat(const attitude_rpy_t *rpy, double q[4])
     const double cp = cos(rpy->pitch_deg * h), sp = sin(rpy->pitch_deg * h);
     const double cy = cos(rpy->yaw_deg   * h), sy = sin(rpy->yaw_deg   * h);
     q[0] = cr * cp * cy + sr * sp * sy;
-    q[1] = sr * cp * cy - cr * sp * sy;
-    q[2] = cr * sp * cy + sr * cp * sy;
+    q[1] = sr * cp * cy + cr * sp * sy;
+    q[2] = cr * sp * cy - sr * cp * sy;
     q[3] = cr * cp * sy - sr * sp * cy;
 }
 
+// And back. Roll is the middle angle of the sequence, so it is the one
+// that comes out of an arcsine, inside +-90 degrees -- as it does in the
+// ADCS's own reports -- while pitch and yaw take the whole circle.
 static void quat_to_rpy(const double q[4], attitude_rpy_t *rpy)
 {
     const double r2d = 180.0 / M_PI;
     const double w = q[0], x = q[1], y = q[2], z = q[3];
-    double s = 2.0 * (w * y - z * x);
+    double s = 2.0 * (w * x - y * z);
     if (s > 1.0) s = 1.0;
     if (s < -1.0) s = -1.0;
-    rpy->roll_deg  = atan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y)) * r2d;
-    rpy->pitch_deg = asin(s) * r2d;
-    rpy->yaw_deg   = atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z)) * r2d;
+    rpy->roll_deg  = asin(s) * r2d;
+    rpy->pitch_deg = atan2(2.0 * (x * z + w * y), 1.0 - 2.0 * (x * x + y * y)) * r2d;
+    rpy->yaw_deg   = atan2(2.0 * (x * y + w * z), 1.0 - 2.0 * (x * x + z * z)) * r2d;
 }
 
 void attitude_slerp_rpy(const attitude_rpy_t *a, const attitude_rpy_t *b,

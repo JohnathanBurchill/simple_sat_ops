@@ -15,7 +15,7 @@ Applies to `simple_sat_ops` and friends on the `planner` branch, commit
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
 
-A tool-by-tool reference for the Calgary-to-Space FrontierSat ground
+A tool-by-tool reference for the CalgaryToSpace FrontierSat ground
 station software (`simple_sat_ops` and friends), written for the team
 members who run passes and the developers who extend the code.
 
@@ -638,6 +638,20 @@ fields the built-in beacon leaves out:
   when the ADCS is in an estimation mode that computes one - the
   satellite's **attitude**, as roll, pitch and yaw of the body frame with
   respect to the orbit frame.
+
+The three angles are turns taken one after another, and the order
+matters once yaw is combined with either of the others. The ADCS uses
+**pitch first** (about the orbit frame's Y, the negative orbit normal),
+**then roll** (about the X axis that leaves), **then yaw** (about the
+body's own Z). Yaw last means it spins the satellite about wherever the
+nadir face is looking without moving that look: at pitch -60 a yaw of
+30 keeps the camera on the same ground and turns the MPI face 30 degrees
+across track. CubeSpace's manuals do not say which order they use. The
+satellite's own SD-card logs settle it (GitHub issue #78). The order
+above rebuilds the ADCS's estimated quaternion to a tenth of a degree,
+and turns its IGRF field onto the magnetometer's to 1-3 degrees, where
+yawing first misses by tens of degrees or more. Roll, the middle turn,
+stays within ±90 degrees; pitch and yaw go all the way round.
 
 The ground station reads both. An extended beacon is stored as type
 `beacon_ext`, shows in `packet_browser` as its own kind with every field
@@ -5909,7 +5923,7 @@ satellite.
 | **B210** | Ettus USRP B210 software-defined radio. Two-channel, 70 MHz to 6 GHz; receives on `RX2` and transmits on `TX/RX`, with receive running continuously through a transmit burst. |
 | **CAT** | Computer-Aided Transceiver. The serial control protocol on the FT-991A (see [Appendix A](#appendix-a-what-didnt-stick---the-ft-991a-and-ic-9700-radio-path)). |
 | **CSP** | Cubesat Space Protocol. The frame inside the AX100 wrapper. |
-| **CTS-SAT-1 / FrontierSat** | Calgary-to-Space's first satellite. Often called "FrontierSat" in this codebase. |
+| **CTS-SAT-1 / FrontierSat** | CalgaryToSpace's first satellite. Often called "FrontierSat" in this codebase. |
 | **Doppler** | The frequency shift from line-of-sight velocity. Computed each tick from the SGP4 range-rate. |
 | **Flip mode** | Tracking mode for high-elevation passes ($>75^\circ$ peak). The boom swings through zenith on the back hemisphere instead of slewing $180^\circ$ in azimuth at apex. |
 | **HMAC** | Hash-based Message Authentication Code. Every uplink frame carries one; the satellite drops unsigned frames. |
