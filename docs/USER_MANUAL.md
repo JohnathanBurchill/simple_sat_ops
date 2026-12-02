@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on `main`, commit
-`7526e3f` (2026-11-23). This is a working draft.
+`36d2bc8` (2026-12-02). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -629,6 +629,20 @@ fields the built-in beacon leaves out:
   when the ADCS is in an estimation mode that computes one - the
   satellite's **attitude**, as roll, pitch and yaw of the body frame with
   respect to the orbit frame.
+
+The three angles are turns taken one after another, and the order
+matters once yaw is combined with either of the others. The ADCS uses
+**pitch first** (about the orbit frame's Y, the negative orbit normal),
+**then roll** (about the X axis that leaves), **then yaw** (about the
+body's own Z). Yaw last means it spins the satellite about wherever the
+nadir face is looking without moving that look: at pitch -60 a yaw of
+30 keeps the camera on the same ground and turns the MPI face 30 degrees
+across track. CubeSpace's manuals do not say which order they use. The
+satellite's own SD-card logs settle it (GitHub issue #78). The order
+above rebuilds the ADCS's estimated quaternion to a tenth of a degree,
+and turns its IGRF field onto the magnetometer's to 1-3 degrees, where
+yawing first misses by tens of degrees or more. Roll, the middle turn,
+stays within ±90 degrees; pitch and yaw go all the way round.
 
 The ground station reads both. An extended beacon is stored as type
 `beacon_ext`, shows in `packet_browser` as its own kind with every field
