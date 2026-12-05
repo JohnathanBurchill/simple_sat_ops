@@ -400,17 +400,18 @@ static const char *origin_filter(void)
 // string in SQLite however alike they look.
 //
 //   198 bytes, or 202 with the CSP CRC32 trailer left on
-//   byte 1        = 0x20               (COMMS_PACKET_TYPE_BEACON_EXTENDED)
+//   byte 1        = 0x20 or 0x21       (COMMS_PACKET_TYPE_BEACON_EXTENDED,
+//                                       _V5PLUS from blob v5)
 //   bytes 2..5    = "CTS1"             (satellite_name), or
-//   bytes 127,128 = " X"               (end_message's blob version tag)
+//   bytes 127,128 = " X" or " S"       (end_message's blob version tag)
 //
 // fill_row relabels those rows as beacon_ext once they are loaded, so
 // everything downstream -- the colour, the type column, the decoded
 // text -- sees them as what they are.
 #define BEACON_EXT_PREDICATE \
     "(packet_type_name = 'beacon_ext' OR (" \
-    "length(payload) IN (198, 202) AND substr(payload, 1, 1) = x'20' AND (" \
-    "substr(payload, 2, 4) = x'43545331' OR substr(payload, 127, 2) = x'2058'" \
+    "length(payload) IN (198, 202) AND substr(payload, 1, 1) IN (x'20', x'21') AND (" \
+    "substr(payload, 2, 4) = x'43545331' OR substr(payload, 127, 2) IN (x'2058', x'2053')" \
     ")))"
 
 // The column list every row query selects, in the order fill_row()
@@ -510,7 +511,7 @@ static void fill_row(sqlite3_stmt *stmt, row_t *r)
     // per row and gives the reader the same text a freshly received
     // extended beacon carries.
     if (beacon_is_extended(r->payload, (size_t) r->payload_len)) {
-        r->packet_type = COMMS_PACKET_TYPE_BEACON_EXTENDED;
+        r->packet_type = r->payload[0];
         snprintf(r->type_name, sizeof r->type_name, "beacon_ext");
         if (r->satellite[0] == '\0')
             snprintf(r->satellite, sizeof r->satellite, "CTS1");

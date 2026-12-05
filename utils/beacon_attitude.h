@@ -26,7 +26,10 @@
     (packet.ts_received), not the satellite's own clock. The beacon
     carries that clock too, but it runs off the EPS real-time clock and
     drifts -- tens of seconds at a time have been seen -- whereas the
-    ground clock is good to well under a second. A log record's moment
+    ground clock is good to well under a second. The exception is a
+    stored beacon that blob v5 and later send back as history, hours
+    after it was made: its moment is the satellite's clock, and it is
+    dropped when the same beacon was also heard live. A log record's moment
     is the ADCS's own clock, because nothing on the ground saw it. The
     team sets that clock from the OBC's (adcs_synchronize_unix_time, most
     days since 2026-10-17), and the OBC's is what the MPI's and the

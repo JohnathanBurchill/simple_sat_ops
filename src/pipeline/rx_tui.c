@@ -214,6 +214,7 @@ static struct {
     uint64_t total;
     uint64_t beacon;
     uint64_t beacon_ext;   // of those: sent by the extended-beacon blob
+    uint64_t beacon_hist;  // stored beacons the blob sends back (not in beacon)
     uint64_t tcmd;
     uint64_t other;
     uint64_t rs_uncorrectable;
@@ -618,8 +619,11 @@ static int draw_beacon_panel(int top, int left, int rows, int cols)
         }
     }
 
-    if (row < max) put_label(row++, left + 2, right, "Message");
-    if (row < max) {
+    // From blob v5 the message's bytes hold other fields.
+    const int has_msg = !(g_beacon_is_ext
+                          && g_beacon_ext.packet_type == COMMS_PACKET_TYPE_BEACON_EXTENDED_V5PLUS);
+    if (has_msg && row < max) put_label(row++, left + 2, right, "Message");
+    if (has_msg && row < max) {
         char msg[COMMS_BEACON_FRIENDLY_MESSAGE_SIZE + 1];
         size_t mlen = strnlen(g_beacon.friendly_message,
                               COMMS_BEACON_FRIENDLY_MESSAGE_SIZE);
@@ -973,10 +977,11 @@ static void render(void)
     mvhline(rows - 1, 0, ' ', cols);
     char foot[300];
     snprintf(foot, sizeof foot,
-             " beacons=%llu (%llu ext)  tcmd=%llu  other=%llu  uncorr=%llu"
-             "  crc_mismatch=%llu",
+             " beacons=%llu (%llu ext)  history=%llu  tcmd=%llu  other=%llu"
+             "  uncorr=%llu  crc_mismatch=%llu",
              (unsigned long long)g_counters.beacon,
              (unsigned long long)g_counters.beacon_ext,
+             (unsigned long long)g_counters.beacon_hist,
              (unsigned long long)g_counters.tcmd,
              (unsigned long long)g_counters.other,
              (unsigned long long)g_counters.rs_uncorrectable,
@@ -1133,7 +1138,12 @@ void rx_tui_observe_frame(const char *ts,
     // beside it and drawn as two more lines when the beacon on screen is
     // an extended one.
     int is_ext = csp_ok && beacon_is_extended(payload, payload_len);
-    if (csp_ok && (beacon_is_basic(payload, payload_len) || is_ext)) {
+    if (is_ext && beacon_ext_is_history(payload, payload_len)) {
+        // A beacon stored on board hours ago and sent back after the live
+        // one: counted, but kept off the panel and out of the beacon
+        // cadence, which are about the satellite as it is now.
+        g_counters.beacon_hist++;
+    } else if (csp_ok && (beacon_is_basic(payload, payload_len) || is_ext)) {
         memcpy(&g_beacon, payload, sizeof g_beacon);
         g_beacon_is_ext = is_ext;
         if (is_ext) memcpy(&g_beacon_ext, payload, sizeof g_beacon_ext);

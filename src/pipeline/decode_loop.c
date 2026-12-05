@@ -680,6 +680,7 @@ void decode_loop_record_packet(const char *ts,
         switch (ptype) {
             case 0x01: g_stats.beacon++;        break;
             case COMMS_PACKET_TYPE_BEACON_EXTENDED:
+            case COMMS_PACKET_TYPE_BEACON_EXTENDED_V5PLUS:
                        g_stats.beacon_ext++;    break;
             case 0x04: g_stats.tcmd_response++; break;
             case 0x03: g_stats.log_message++;   break;
@@ -705,7 +706,7 @@ void decode_loop_record_packet(const char *ts,
     // 700 chars, tcmd_response adds ~200 for the data preview, and the
     // extended beacon's twenty-odd lines come to about 1550 -- 1900 in
     // the worst case, where every ADCS fault flag is set and each one
-    // gets named. Unknown/unparsed frames have no firmware rendering,
+    // gets named, and some 250 more from blob v5 on. Unknown/unparsed frames have no firmware rendering,
     // so the column stays NULL.
     char summary_buf[3072];
     const char *summary = NULL;

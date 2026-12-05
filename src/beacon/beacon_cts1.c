@@ -249,9 +249,12 @@ static void fmt_epoch_ms(uint64_t ms_in, char *out, size_t outn)
 // label is the word each line is tagged with -- "beacon" or
 // "beacon_ext" -- so an extended beacon's block reads as its own rather
 // than as a basic beacon with extra lines after it.
+// show_msg is 0 for a v5+ extended beacon, whose friendly message bytes
+// hold other fields.
 static void beacon_print_common(FILE *fp, const char *prefix,
                                 const char *label,
-                                const COMMS_beacon_basic_packet_t *bp)
+                                const COMMS_beacon_basic_packet_t *bp,
+                                int show_msg)
 {
     const COMMS_beacon_basic_packet_t b = *bp;
     char eps_mode_buf[8], state_buf[8];
@@ -333,6 +336,8 @@ static void beacon_print_common(FILE *fp, const char *prefix,
             mpi_stop_reason_str(b.mpi_last_reason_for_stopping_enum,
                                 mpi_stop_buf, sizeof mpi_stop_buf));
 
+    if (!show_msg) return;
+
     // friendly_message may not be NUL-terminated, and on a corrupted frame
     // can carry control bytes that would otherwise reach the terminal raw (a
     // stray 0x0E flips it into line-drawing mode). Sanitise non-printables to
@@ -363,7 +368,7 @@ void beacon_print(FILE *fp, const char *ts,
     memcpy(&b, payload, sizeof b);
     char prefix[64];
     beacon_prefix(ts, prefix, sizeof prefix);
-    beacon_print_common(fp, prefix, "beacon", &b);
+    beacon_print_common(fp, prefix, "beacon", &b, 1);
 }
 
 int beacon_basic_summary(const uint8_t *payload, size_t len,
@@ -616,6 +621,7 @@ void cts1_rx_panel_summary(const uint8_t *packet, size_t len,
             beacon_basic_summary(packet, len, out, out_size);
             break;
         case COMMS_PACKET_TYPE_BEACON_EXTENDED:
+        case COMMS_PACKET_TYPE_BEACON_EXTENDED_V5PLUS:
             beacon_ext_summary(packet, len, out, out_size);
             break;
         case COMMS_PACKET_TYPE_TCMD_RESPONSE:
@@ -680,13 +686,15 @@ int beacon_is_extended(const uint8_t *payload, size_t len)
     if (len != sizeof(COMMS_beacon_extended_packet_t)
      && len != sizeof(COMMS_beacon_extended_packet_t)
               + COMMS_CSP_CRC32_TRAILER_BYTES) return 0;
-    if (payload[0] != COMMS_PACKET_TYPE_BEACON_EXTENDED) return 0;
+    if (payload[0] != COMMS_PACKET_TYPE_BEACON_EXTENDED
+     && payload[0] != COMMS_PACKET_TYPE_BEACON_EXTENDED_V5PLUS) return 0;
     // One of the two magic fields has to be intact. Requiring both would
     // throw away a beacon rescued with a single bad byte; requiring
     // neither would let 198 bytes of anything starting with 0x20 in.
     const int name_ok = (memcmp(payload + 1, "CTS1", 4) == 0);
     const size_t end_off = offsetof(COMMS_beacon_extended_packet_t, end_message);
-    const int end_ok = (payload[end_off] == ' ' && payload[end_off + 1] == 'X');
+    const int end_ok = payload[end_off] == ' '
+                    && (payload[end_off + 1] == 'X' || payload[end_off + 1] == 'S');
     return name_ok || end_ok;
 }
 
@@ -701,9 +709,16 @@ int beacon_magic_intact(const uint8_t *payload, size_t len)
     if (!is_ext && !is_basic) return 0;
     if (memcmp(payload + 1, "CTS1", 4) != 0) return 0;
     if (is_ext) {
-        // " X" and then a digit: the blob version. beacon_ext_version
-        // returns 0 for anything else.
-        return beacon_ext_version(payload, len) > 0;
+        // " X" or " S" and then a digit: the blob version.
+        // beacon_ext_version returns 0 for anything else. The version
+        // has to agree with the packet type, which a single bit flip
+        // turns from one into the other: read with the wrong one, a v4
+        // beacon's friendly message would come out as v5's numbers.
+        const int v = beacon_ext_version(payload, len);
+        if (v == 0) return 0;
+        if (payload[0] == COMMS_PACKET_TYPE_BEACON_EXTENDED)
+            return v < 5 && !beacon_ext_is_history(payload, len);
+        return v >= 5;
     }
     return memcmp(payload + end_off, "END", 3) == 0;
 }
@@ -712,10 +727,18 @@ int beacon_ext_version(const uint8_t *payload, size_t len)
 {
     if (!beacon_is_extended(payload, len)) return 0;
     const size_t end_off = offsetof(COMMS_beacon_extended_packet_t, end_message);
-    if (payload[end_off] != ' ' || payload[end_off + 1] != 'X') return 0;
+    if (payload[end_off] != ' ') return 0;
+    if (payload[end_off + 1] != 'X' && payload[end_off + 1] != 'S') return 0;
     const uint8_t d = payload[end_off + 2];
     if (d < '0' || d > '9') return 0;
     return d - '0';
+}
+
+int beacon_ext_is_history(const uint8_t *payload, size_t len)
+{
+    if (!beacon_is_extended(payload, len)) return 0;
+    const size_t end_off = offsetof(COMMS_beacon_extended_packet_t, end_message);
+    return payload[end_off] == ' ' && payload[end_off + 1] == 'S';
 }
 
 void beacon_ext_adcs_state(const uint8_t p[6], beacon_ext_adcs_state_t *out)
@@ -847,10 +870,12 @@ static const char *adcs_run_mode_str(uint8_t v, char *buf, size_t bufn)
 }
 
 // The MPI temperature field carries three sentinels in place of a
-// reading: -99 when the MPI was not active, -98 and -97 for errors.
-static const char *fmt_mpi_temp(char *buf, size_t cap, int8_t v)
+// reading: -99 when the MPI was not active, -98 for an error, and -97 for
+// an error up to v4 but from v5 for MPI data over 30 minutes old.
+static const char *fmt_mpi_temp(char *buf, size_t cap, int8_t v, int v5plus)
 {
     if (v == -99)                  snprintf(buf, cap, "inactive");
+    else if (v == -97 && v5plus)   snprintf(buf, cap, "stale");
     else if (v == -98 || v == -97) snprintf(buf, cap, "err%d", (int)v);
     else                           snprintf(buf, cap, "%dC", (int)v);
     return buf;
@@ -879,35 +904,63 @@ void beacon_ext_print(FILE *fp, const char *ts,
 
     // The shared 130 bytes, read exactly as a basic beacon. Safe to
     // alias: the two structs are asserted to agree up to end_message.
+    // From v5 the friendly message's bytes are fields of their own.
+    const int v5 = payload[0] == COMMS_PACKET_TYPE_BEACON_EXTENDED_V5PLUS;
+    COMMS_beacon_ext_v5_fields_t f5;
+    memcpy(&f5, payload + offsetof(COMMS_beacon_extended_packet_t, friendly_message),
+           sizeof f5);
+
     COMMS_beacon_basic_packet_t basic;
     memcpy(&basic, payload, sizeof basic);
-    beacon_print_common(fp, prefix, "beacon_ext", &basic);
+    beacon_print_common(fp, prefix, "beacon_ext", &basic, !v5);
 
+    // A stored beacon sent back later says so, since the uptime, counts and
+    // clock above are then from when it was stored.
     const int ver = beacon_ext_version(payload, len);
     char mpi_t[16];
     fprintf(fp,
-            "%sbeacon_ext: blob=v%d osc=%uMHz obc_adc_batt=%.3fV "
+            "%sbeacon_ext: blob=v%d%s osc=%uMHz obc_adc_batt=%.3fV "
             "mpi_last_temp=%s\n",
             prefix, ver,
+            beacon_ext_is_history(payload, len) ? " history" : "",
             (unsigned)b.obc_active_oscillator_MHz,
             b.obc_adc_battery_voltage_mV / 1000.0,
-            fmt_mpi_temp(mpi_t, sizeof mpi_t, b.mpi_last_temperature_C));
+            fmt_mpi_temp(mpi_t, sizeof mpi_t, b.mpi_last_temperature_C, v5));
 
-    // The four solar-panel conditioning channels, one line each, so a
-    // channel that has stopped producing is easy to pick out.
-    const int16_t chv[4] = { b.eps_pcu_ch0_volt_in_mppt_mV,
+    if (v5) {
+        const unsigned s = f5.duration_since_last_time_sync_sec;
+        const uint8_t *h = f5.bulk_downlink_file_path_sha256_prefix;
+        char bulk[8];
+        if (h[0] == 0 && h[1] == 0 && h[2] == 0) snprintf(bulk, sizeof bulk, "none");
+        else snprintf(bulk, sizeof bulk, "%02x%02x%02x", h[0], h[1], h[2]);
+        fprintf(fp,
+                "%sbeacon_ext: tcmd distinct_pending=%u since_time_sync=%u:%02u:%02u%s "
+                "gnss_power=%.2fW bulk_file_sha256=%s\n",
+                prefix, (unsigned)f5.distinct_tcmds_pending,
+                s / 3600, (s / 60) % 60, s % 60, s == UINT16_MAX ? "+" : "",
+                f5.gnss_power_consumed_cW / 100.0, bulk);
+    }
+
+    // The solar-panel conditioning channels, one line each, so a channel
+    // that has stopped producing is easy to pick out. From v5 there is a
+    // fifth.
+    const int nch = v5 ? 5 : 4;
+    const int16_t chv[5] = { b.eps_pcu_ch0_volt_in_mppt_mV,
                              b.eps_pcu_ch1_volt_in_mppt_mV,
                              b.eps_pcu_ch2_volt_in_mppt_mV,
-                             b.eps_pcu_ch3_volt_in_mppt_mV };
-    const int16_t chi[4] = { b.eps_pcu_ch0_curr_in_mppt_mA,
+                             b.eps_pcu_ch3_volt_in_mppt_mV,
+                             f5.eps_pcu_ch4_volt_in_mppt_mV };
+    const int16_t chi[5] = { b.eps_pcu_ch0_curr_in_mppt_mA,
                              b.eps_pcu_ch1_curr_in_mppt_mA,
                              b.eps_pcu_ch2_curr_in_mppt_mA,
-                             b.eps_pcu_ch3_curr_in_mppt_mA };
-    const int16_t cho[4] = { b.eps_pcu_ch0_curr_ou_mppt_mA,
+                             b.eps_pcu_ch3_curr_in_mppt_mA,
+                             f5.eps_pcu_ch4_curr_in_mppt_mA };
+    const int16_t cho[5] = { b.eps_pcu_ch0_curr_ou_mppt_mA,
                              b.eps_pcu_ch1_curr_ou_mppt_mA,
                              b.eps_pcu_ch2_curr_ou_mppt_mA,
-                             b.eps_pcu_ch3_curr_ou_mppt_mA };
-    for (int i = 0; i < 4; i++) {
+                             b.eps_pcu_ch3_curr_ou_mppt_mA,
+                             f5.eps_pcu_ch4_curr_ou_mppt_mA };
+    for (int i = 0; i < nch; i++) {
         char v[16], ci[16], co[16];
         fprintf(fp, "%sbeacon_ext: solar ch%d in=%s cur_in=%s cur_out=%s\n",
                 prefix, i,
@@ -1022,6 +1075,27 @@ void beacon_ext_print(FILE *fp, const char *ts,
             b.adcs_estimated_rate_y_cdeg_per_sec / 100.0,
             b.adcs_estimated_rate_z_cdeg_per_sec / 100.0);
 
+    if (v5) {
+        fprintf(fp,
+                "%sbeacon_ext: adcs wheels=%d %d %d rpm pointing_error=%.2f deg "
+                "power=%.2fW\n",
+                prefix,
+                f5.adcs_wheel_speed_x_rpm, f5.adcs_wheel_speed_y_rpm,
+                f5.adcs_wheel_speed_z_rpm,
+                f5.adcs_pointing_error_cdeg / 100.0,
+                f5.adcs_total_power_consumed_cW / 100.0);
+        fprintf(fp,
+                "%sbeacon_ext: adcs innovation=%.4f %.4f %.4f "
+                "gyro_bias=%.3f %.3f %.3f deg/s\n",
+                prefix,
+                f5.adcs_innovation_vector_x_en4 / 10000.0,
+                f5.adcs_innovation_vector_y_en4 / 10000.0,
+                f5.adcs_innovation_vector_z_en4 / 10000.0,
+                f5.adcs_estimated_gyro_bias_x_mdeg_per_sec / 1000.0,
+                f5.adcs_estimated_gyro_bias_y_mdeg_per_sec / 1000.0,
+                f5.adcs_estimated_gyro_bias_z_mdeg_per_sec / 1000.0);
+    }
+
     if (beacon_ext_attitude_is_valid(payload, len)) {
         fprintf(fp,
                 "%sbeacon_ext: attitude roll=%.2f pitch=%.2f yaw=%.2f deg "
@@ -1082,10 +1156,12 @@ int beacon_ext_summary(const uint8_t *payload, size_t len,
                                           est, sizeof est));
     }
 
+    // " S" for a stored beacon sent back as history, as on the wire.
     int n = snprintf(out, out_size,
-        "%s X%d st=%s eps=%s batt=%.2fV/%u%% obc=%s up=%s cnt=%u %s "
+        "%s %c%d st=%s eps=%s batt=%.2fV/%u%% obc=%s up=%s cnt=%u %s "
         "rate=%.2fdeg/s",
-        name, beacon_ext_version(payload, len), state_str, eps_str,
+        name, beacon_ext_is_history(payload, len) ? 'S' : 'X',
+        beacon_ext_version(payload, len), state_str, eps_str,
         b.eps_battery_voltage_mV / 1000.0,
         (unsigned) b.eps_battery_percent,
         obc_buf, up_buf,
@@ -1159,7 +1235,8 @@ int cts1_classify(const uint8_t *payload, size_t len,
     } else if (beacon_is_basic(payload, len)) {
         type = COMMS_PACKET_TYPE_BEACON_BASIC; n = "beacon"; sat = "CTS1";
     } else if (beacon_is_extended(payload, len)) {
-        type = COMMS_PACKET_TYPE_BEACON_EXTENDED; n = "beacon_ext"; sat = "CTS1";
+        // 0x20 or 0x21 as sent; one name for both, one decoder reads them.
+        type = payload[0]; n = "beacon_ext"; sat = "CTS1";
     } else if (tcmd_response_is(payload, len)) {
         type = COMMS_PACKET_TYPE_TCMD_RESPONSE; n = "tcmd_response";
     } else if (log_message_is(payload, len)) {
@@ -1181,7 +1258,8 @@ void cts1_packet_print(FILE *fp, const char *ts,
 {
     switch (cts1_classify(payload, len, NULL, NULL)) {
         case COMMS_PACKET_TYPE_BEACON_BASIC:   beacon_print(fp, ts, payload, len);        break;
-        case COMMS_PACKET_TYPE_BEACON_EXTENDED: beacon_ext_print(fp, ts, payload, len);   break;
+        case COMMS_PACKET_TYPE_BEACON_EXTENDED:
+        case COMMS_PACKET_TYPE_BEACON_EXTENDED_V5PLUS: beacon_ext_print(fp, ts, payload, len); break;
         case COMMS_PACKET_TYPE_TCMD_RESPONSE:  tcmd_response_print(fp, ts, payload, len); break;
         case COMMS_PACKET_TYPE_LOG_MESSAGE:    log_message_print(fp, ts, payload, len);   break;
         case COMMS_PACKET_TYPE_BULK_FILE_DOWNLINK: bulk_file_print(fp, ts, payload, len); break;

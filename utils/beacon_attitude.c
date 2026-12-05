@@ -38,6 +38,10 @@ typedef struct {
     double ts_ms;
     float  roll_deg, pitch_deg, yaw_deg;
     int    from_log;
+    // A v5+ beacon's own clock (unix ms), live or stored, by which a stored
+    // copy is matched to the live beacon it repeats; 0 for anything else.
+    double obc_ms;
+    int    history;
 } att_row_t;
 
 static att_row_t *g_rows = NULL;
@@ -93,13 +97,13 @@ static int load_beacons(sqlite3 *db, const char *since, long long after_id)
     // knew the type are stored as "unknown", so the type name alone
     // would miss nearly all of them -- see packet_browser's
     // BEACON_EXT_PREDICATE, which this mirrors. The blob literals are
-    // "CTS1" and " X"; a blob never compares equal to a text string in
-    // SQLite, so they have to be written as hex.
+    // "CTS1", " X" and " S"; a blob never compares equal to a text string
+    // in SQLite, so they have to be written as hex.
 #define BEACON_SHAPE \
         "WHERE length(payload) IN (198, 202) " \
-        "  AND substr(payload, 1, 1) = x'20' " \
+        "  AND substr(payload, 1, 1) IN (x'20', x'21') " \
         "  AND (substr(payload, 2, 4) = x'43545331' " \
-        "       OR substr(payload, 127, 2) = x'2058') " \
+        "       OR substr(payload, 127, 2) IN (x'2058', x'2053')) " \
         "  AND rs_errs != -2 AND crc_status != 0 "
     const char *sql = since == NULL
         ? "SELECT (julianday(ts_received) - 2440587.5) * 86400000.0, payload "
@@ -131,15 +135,60 @@ static int load_beacons(sqlite3 *db, const char *since, long long after_id)
         COMMS_beacon_extended_packet_t b;
         memcpy(&b, pl, sizeof b);
 
+        // A stored beacon sent back as history was made hours before it
+        // was heard, so its time is the satellite's clock -- the only one
+        // it has -- and one made before that clock was ever set has none.
+        const int hist = beacon_ext_is_history(pl, (size_t) pln);
+        if (hist && b.last_time_sync_source_enum == 0) continue;
+
         att_row_t *r = new_row();
         if (r == NULL) break;
-        r->ts_ms     = sqlite3_column_double(st, 0);
+        r->ts_ms     = hist ? (double) b.unix_epoch_time_ms
+                            : sqlite3_column_double(st, 0);
+        r->obc_ms    = b.packet_type == COMMS_PACKET_TYPE_BEACON_EXTENDED_V5PLUS
+                     ? (double) b.unix_epoch_time_ms : 0.0;
+        r->history   = hist;
         r->roll_deg  = b.adcs_estimated_roll_angle_cdeg  / 100.0f;
         r->pitch_deg = b.adcs_estimated_pitch_angle_cdeg / 100.0f;
         r->yaw_deg   = b.adcs_estimated_yaw_angle_cdeg   / 100.0f;
     }
     sqlite3_finalize(st);
     return 0;
+}
+
+static int cmp_double(const void *a, const void *b)
+{
+    const double p = *(const double *) a, q = *(const double *) b;
+    return (p > q) - (p < q);
+}
+
+// A stored beacon sent back as history has the bytes of a beacon that may
+// also have been heard live, bar end_message, and is dated differently --
+// by the satellite's clock rather than its reception. Both name the same
+// moment on the satellite's clock, so drop the stored copy of any beacon
+// heard live. g_rows stays in order.
+static void drop_history_heard_live(void)
+{
+    int nl = 0;
+    for (int k = 0; k < g_n; k++)
+        if (g_rows[k].obc_ms > 0.0 && !g_rows[k].history) nl++;
+    if (nl == 0) return;
+    double *live = (double *) malloc((size_t) nl * sizeof *live);
+    if (live == NULL) return;
+    nl = 0;
+    for (int k = 0; k < g_n; k++)
+        if (g_rows[k].obc_ms > 0.0 && !g_rows[k].history) live[nl++] = g_rows[k].obc_ms;
+    qsort(live, (size_t) nl, sizeof *live, cmp_double);
+
+    int m = 0;
+    for (int k = 0; k < g_n; k++) {
+        if (g_rows[k].history
+            && bsearch(&g_rows[k].obc_ms, live, (size_t) nl, sizeof *live, cmp_double) != NULL)
+            continue;
+        g_rows[m++] = g_rows[k];
+    }
+    g_n = m;
+    free(live);
 }
 
 // ---- the ADCS's own SD-card logs ---------------------------------------
@@ -481,10 +530,10 @@ int beacon_attitude_load(const char *db_path, const char *cache_name, int rebuil
     load_sd_logs(db, window, ci.max_id, &logs, &nlogs);
     sqlite3_close(db);
 
-    // The beacons come out of the query in time order, the logs one log at a
-    // time and the cache's rows ahead of both; the lookup bisects, so they
-    // are put in one order, and the copies the window shares with the cache
-    // are dropped.
+    // The beacons come out of the query in reception order, the logs one
+    // log at a time and the cache's rows ahead of both; the lookup bisects,
+    // so they are put in one order, and the copies the window shares with
+    // the cache, or a stored beacon sent back more than once, are dropped.
     if (g_n > 1) qsort(g_rows, (size_t) g_n, sizeof *g_rows, cmp_row);
     int m = 0;
     for (int k = 0; k < g_n; k++) {
@@ -492,6 +541,7 @@ int beacon_attitude_load(const char *db_path, const char *cache_name, int rebuil
         g_rows[m++] = g_rows[k];
     }
     g_n = m;
+    drop_history_heard_live();
 
     // Written afresh after a full read, and once the cutoff has fallen a day
     // behind a week ago, to move it up.

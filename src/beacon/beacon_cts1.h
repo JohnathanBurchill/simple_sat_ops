@@ -66,7 +66,15 @@
 //
 // The blob reschedules itself, so once started it beacons at its own
 // interval until a reboot or agenda_delete_by_name(exec_blob_from_fs).
+//
+// Blob versions 2 to 4 send type 0x20. From version 5 (2026-11-03) the
+// blob sends type 0x21 instead, with new fields where the friendly
+// message was (COMMS_beacon_ext_v5_fields_t), and it also keeps every
+// beacon in a ring of files on board and sends a stretch of them back
+// after each live one. Those stored beacons arrive hours after they were
+// made; beacon_ext_is_history picks them out.
 #define COMMS_PACKET_TYPE_BEACON_EXTENDED   0x20
+#define COMMS_PACKET_TYPE_BEACON_EXTENDED_V5PLUS 0x21
 
 // A GNSS fix from the GNSS ring blob (gnss_bestxyzb_ring_blob in the same
 // misc_tools/exec_blob directory), which samples the receiver and keeps the
@@ -265,14 +273,19 @@ _Static_assert(sizeof(COMMS_bulk_file_downlink_packet_t) == 200,
 // end_message carries " X2", " X3" or " X4" in place of the basic
 // beacon's "END", which is how the blob version shows on the wire.
 //
-// Every version of the blob so far has this same layout; v3 and v4
-// only fixed how the satellite works out the values it puts in it (v4
-// corrects the MPI temperature average for negative temperatures, and
-// counts the running telecommand in pending_queued_tcmd_count). So one
-// decoder reads all three, and beacon_ext_version tells them apart for
-// the operator's benefit rather than to pick a layout.
+// Versions 2 to 4 have this same layout; v3 and v4 only fixed how the
+// satellite works out the values it puts in it (v4 corrects the MPI
+// temperature average for negative temperatures, and counts the running
+// telecommand in pending_queued_tcmd_count). Versions 5 and 6 (type
+// 0x21) keep every field at the same offset but one: the 42 bytes of
+// friendly_message hold COMMS_beacon_ext_v5_fields_t instead. Their
+// end_message is " X5" or " X6" on a live beacon and " S5" or " S6" on
+// a stored one sent back as history. In v5+, mpi_last_temperature_C's
+// -97 means the last MPI data is over 30 minutes old rather than an
+// error. So one decoder reads them all, and beacon_ext_version tells
+// them apart for the operator's benefit rather than to pick a layout.
 typedef struct {
-    uint8_t packet_type; // Always COMMS_PACKET_TYPE_BEACON_EXTENDED
+    uint8_t packet_type; // COMMS_PACKET_TYPE_BEACON_EXTENDED, or _V5PLUS
 
     char satellite_name[4]; // 4 bytes: "CTS1" :)
 
@@ -322,9 +335,10 @@ typedef struct {
 
     uint8_t gnss_rx_mode_enum; // Enum: GNSS_rx_mode_enum_t
 
+    // In v5+, COMMS_beacon_ext_v5_fields_t.
     char friendly_message[COMMS_BEACON_FRIENDLY_MESSAGE_SIZE];
 
-    char end_message[4]; // " X2", " X3" or " X4" (the blob version)
+    char end_message[4]; // " X2" to " X6", or " S5"/" S6" (the blob version)
 
     // ====== END OF BASIC BEACON PACKET (DUPLICATED) ========
 
@@ -425,6 +439,68 @@ _Static_assert(offsetof(COMMS_beacon_extended_packet_t, obc_active_oscillator_MH
                "the extended beacon's extra fields must begin exactly where "
                "the basic beacon ends");
 
+#pragma pack(push, 1)
+
+// What a v5+ extended beacon (type 0x21) carries in place of the friendly
+// message. Verbatim from COMMS_beacon_extended_packet_v5plus_t in the blob
+// (extended_beacon_blob_main.c, the same in v5 and v6), which pads it to
+// exactly the message's size so nothing after it moves.
+typedef struct {
+    // Distinct (telecommand, arguments) pairs pending, counting the one
+    // running. Equal to pending_queued_tcmd_count when none is duplicated.
+    uint8_t distinct_tcmds_pending;
+
+    // Seconds since the OBC's clock was last set, clamped at 65535.
+    uint16_t duration_since_last_time_sync_sec;
+
+    // Reaction wheel speeds (ADCS telemetry 156), rpm.
+    int16_t adcs_wheel_speed_x_rpm;
+    int16_t adcs_wheel_speed_y_rpm;
+    int16_t adcs_wheel_speed_z_rpm;
+
+    // Angle between the commanded and estimated attitude (from telemetry
+    // 163), hundredths of a degree, 0 to 18000. Only meaningful in control
+    // modes that command an attitude.
+    uint16_t adcs_pointing_error_cdeg;
+
+    // Estimation innovation vector (telemetry 162), units of 0.0001. Only
+    // meaningful in the Kalman-filter estimation modes.
+    int16_t adcs_innovation_vector_x_en4;
+    int16_t adcs_innovation_vector_y_en4;
+    int16_t adcs_innovation_vector_z_en4;
+
+    // The Kalman filter's estimate of the rate sensor bias (telemetry
+    // 161), thousandths of a degree per second.
+    int16_t adcs_estimated_gyro_bias_x_mdeg_per_sec;
+    int16_t adcs_estimated_gyro_bias_y_mdeg_per_sec;
+    int16_t adcs_estimated_gyro_bias_z_mdeg_per_sec;
+
+    // GNSS receiver power (EPS channel 8), centiwatts, clamped to 0..255.
+    uint8_t gnss_power_consumed_cW;
+
+    // The ADCS's units' power from its own current telemetry (195),
+    // centiwatts. Leaves out the CubeComputer, which it does not measure.
+    uint16_t adcs_total_power_consumed_cW;
+
+    // The fifth solar-panel conditioning channel, which only the PIU
+    // housekeeping reports; same units and -9999 placeholder as
+    // eps_pcu_ch0..3 in the main struct.
+    int16_t eps_pcu_ch4_volt_in_mppt_mV;
+    int16_t eps_pcu_ch4_curr_in_mppt_mA;
+    int16_t eps_pcu_ch4_curr_ou_mppt_mA;
+
+    // First 3 bytes of SHA-256 of the path of the file being bulk
+    // downlinked, all zero when no download is running.
+    uint8_t bulk_downlink_file_path_sha256_prefix[3];
+
+    uint8_t reserved_v5[7]; // Always 0.
+} COMMS_beacon_ext_v5_fields_t;
+
+#pragma pack(pop)
+
+_Static_assert(sizeof(COMMS_beacon_ext_v5_fields_t) == COMMS_BEACON_FRIENDLY_MESSAGE_SIZE,
+               "the v5+ fields must fill exactly the friendly message they replace");
+
 // The unpacked form of adcs_current_state_1. Field names and bit
 // positions from ADCS_current_state_1_struct_t and
 // ADCS_pack_to_current_state_1_struct in the flight firmware
@@ -469,14 +545,17 @@ typedef struct {
 
 // Sniff test: 1 if the bytes look like an extended beacon. Anchors are
 // the length (198, or 202 with the CSP CRC32 trailer), the packet-type
-// byte, and either "CTS1" in satellite_name or " X" leading
-// end_message -- one of the two magic fields is enough, so a bit error
-// in either still routes the packet to this decoder.
+// byte (0x20 or 0x21), and either "CTS1" in satellite_name or " X" or
+// " S" leading end_message -- one of the two magic fields is enough, so
+// a bit error in either still routes the packet to this decoder.
 int beacon_is_extended(const uint8_t *payload, size_t len);
 
 // 1 if the beacon's two magic fields are exactly what they should be:
-// "CTS1" in satellite_name, and "END" or " X<n>" in end_message
-// according to which beacon it is. Works on either kind.
+// "CTS1" in satellite_name, and "END" or " X<n>" (" S<n>") in
+// end_message according to which beacon it is. Works on either kind. An
+// extended beacon's version has to agree with its packet type as well
+// (0x20 for v2-v4, 0x21 for v5 on, and " S" only on 0x21): the two
+// types differ by a single bit.
 //
 // This is a stricter test than the sniffs, and deliberately a separate
 // one. The sniffs are length-anchored on purpose, so that a beacon
@@ -489,10 +568,17 @@ int beacon_is_extended(const uint8_t *payload, size_t len);
 // a spike of 20 million degrees through a temperature curve.
 int beacon_magic_intact(const uint8_t *payload, size_t len);
 
-// Which version of the blob sent it: 2, 3 or 4 from end_message's
-// " X<n>", or 0 if that field says something else. The layout is the
-// same either way; this is for the operator.
+// Which version of the blob sent it: the digit in end_message's " X<n>"
+// or " S<n>", or 0 if that field says something else. The packet type,
+// not this, says whether the v5+ fields are there; this is for the
+// operator.
 int beacon_ext_version(const uint8_t *payload, size_t len);
+
+// 1 if it is a stored beacon the satellite sent back as history (" S<n>"),
+// rather than one it made just now (" X<n>"). Its bytes are the ones it
+// was stored with, so its time is its own unix_epoch_time_ms, which can be
+// hours before it was received.
+int beacon_ext_is_history(const uint8_t *payload, size_t len);
 
 // Unpack adcs_current_state_1 into named fields. `packed` is the six
 // bytes out of the packet.

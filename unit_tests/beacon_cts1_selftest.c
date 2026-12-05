@@ -1160,6 +1160,212 @@ static void test_cts1_classify(void)
            "summary: empty for an unknown packet");
 }
 
+// ---- the v5+ extended beacon (type 0x21) ---------------------------------
+//
+// Two real v6 beacons out of the operational packet database, both with no
+// Reed-Solomon errors and a good CSP CRC32. The expected values were read
+// out of the bytes by an awk script walking the blob's own struct
+// (COMMS_beacon_extended_packet_v5plus_t, extended_beacon_blob_main.c at
+// firmware commit 719891f) before the decoder was pointed at them.
+//
+// V6_LIVE_HEX is row 1903302, received 2026-11-30T17:31:20.911Z, a live
+// " X6" beacon. Its bulk-download field reads 61 97 ab, and the first
+// three bytes of SHA-256("mpi_data/2026-11/2026-11-29_071301Z.mpi") -- the
+// file our own uplink of 17:01Z that day asked bulk_downlink_start_v3 to
+// send -- are 61 97 ab, which pins the v5 fields' layout from outside.
+static const char V6_LIVE_HEX[] =
+    "214354533102009BCE1C000E14160014F4822DA201000001012900250059000000"
+    "010205380500040BAE3D5E2807A106C60E0000A3000000000000000000000000000"
+    "0000000000002080000040201020000000204AC04BCFB02FEEB033100ACFFA3FF48"
+    "FFC7FF58FF2400003C000000000000006197AB000000000000002058360019E43C9D"
+    "0000000000000000000000000000000000000000000000000080FBFEFC0066310700"
+    "0020040404040404040405F47D01B5041700FFFF030003000600FCFFD1FF";
+
+// V6_HIST_HEX is row 1925692, received 2026-12-01T07:32:27.695Z: a stored
+// " S6" beacon made at 06:46:41Z, during the MPI run that morning, and sent
+// back 46 minutes later. Its pitch of -59.92 degrees in XYZ wheel control
+// is the -60 the run was flown at.
+static const char V6_HIST_HEX[] =
+    "214354533102003FE3F40291CF260084065B30A20100000101A5006C0029090000"
+    "010218F20500040B2B3B4C1708EF08C60E0000B3110000C1010000D0010000A301"
+    "0000B5010000A50A000004020101020000020F770016FF69FE01F9EF0977FFF400"
+    "B6FFDAFF74FFFDFFC969006F1AF9FF03000000000000000000000020533600194C"
+    "3A0C841C41001D00471C4E002700471CAE01D000321A3B001D00008043FE490356"
+    "31870000101D1F0E19655D1156B4F899F830F51E00FEFFFDFF1400530098E813F6";
+
+static void test_v5_is_and_version(void)
+{
+    uint8_t live[256], hist[256], v4[256], t[256];
+    const size_t n = unhex(V6_LIVE_HEX, live, sizeof live);
+    tap_okf(n == sizeof(COMMS_beacon_extended_packet_t),
+            "v5: live fixture decodes to %zu bytes", n);
+    tap_okf(unhex(V6_HIST_HEX, hist, sizeof hist) == n,
+            "v5: history fixture decodes to %zu bytes", n);
+    ext_fixture(v4, sizeof v4);
+
+    tap_ok(beacon_is_extended(live, n) == 1 && beacon_is_extended(hist, n) == 1,
+           "v5: both type-0x21 beacons are recognised");
+    tap_ok(beacon_ext_version(live, n) == 6 && beacon_ext_version(hist, n) == 6,
+           "v5: both read as blob v6");
+    tap_ok(beacon_ext_is_history(live, n) == 0,
+           "v5: \" X6\" is a live beacon");
+    tap_ok(beacon_ext_is_history(hist, n) == 1,
+           "v5: \" S6\" is a stored one sent back as history");
+    tap_ok(beacon_ext_is_history(v4, n) == 0,
+           "v5: a v4 beacon is not history");
+    tap_ok(beacon_magic_intact(live, n) == 1 && beacon_magic_intact(hist, n) == 1,
+           "v5: both pass the strict magic test");
+
+    uint8_t withcrc[256];
+    memcpy(withcrc, hist, n);
+    memcpy(withcrc + n, "\xde\xad\xbe\xef", 4);
+    tap_ok(beacon_ext_version(withcrc, n + 4) == 6
+           && beacon_ext_is_history(withcrc, n + 4) == 1,
+           "v5: version and history read through a CRC32 trailer");
+
+    // " S" stands in for " X" as the end magic: a history beacon with its
+    // name hit still reaches the decoder, but not with both gone.
+    memcpy(t, hist, n);
+    memcpy(t + 1, "XXXX", 4);
+    tap_ok(beacon_is_extended(t, n) == 1,
+           "v5: a corrupted name still passes on \" S\"");
+    t[126] = 'Z';
+    tap_ok(beacon_is_extended(t, n) == 0,
+           "v5: both magic fields gone is rejected");
+
+    // 0x20 and 0x21 are one bit apart. The sniff lets either through, as
+    // it does any one-byte hit, but the strict test does not: read with
+    // the wrong type, a v4 beacon's message would come out as v5 numbers.
+    memcpy(t, live, n);
+    t[0] = COMMS_PACKET_TYPE_BEACON_EXTENDED;
+    tap_ok(beacon_is_extended(t, n) == 1 && beacon_magic_intact(t, n) == 0,
+           "v5: a v6 beacon with its type bit flipped to 0x20 fails the magic test");
+    memcpy(t, hist, n);
+    t[0] = COMMS_PACKET_TYPE_BEACON_EXTENDED;
+    tap_ok(beacon_magic_intact(t, n) == 0,
+           "v5: \" S\" on a 0x20 beacon fails the magic test");
+    memcpy(t, v4, n);
+    t[0] = COMMS_PACKET_TYPE_BEACON_EXTENDED_V5PLUS;
+    tap_ok(beacon_is_extended(t, n) == 1 && beacon_magic_intact(t, n) == 0,
+           "v5: a v4 beacon with its type bit flipped to 0x21 fails the magic test");
+
+    tap_ok(beacon_ext_attitude_is_valid(live, n) == 1
+           && beacon_ext_attitude_is_valid(hist, n) == 1,
+           "v5: both estimate an attitude (GYRO_EKF)");
+
+    const char *name = NULL, *sat = NULL;
+    tap_ok(cts1_classify(hist, n, &name, &sat) == COMMS_PACKET_TYPE_BEACON_EXTENDED_V5PLUS
+           && name && strcmp(name, "beacon_ext") == 0 && sat && strcmp(sat, "CTS1") == 0,
+           "v5: classified as 0x21 beacon_ext, CTS1");
+}
+
+static int print_into(char *out, size_t cap, const uint8_t *p, size_t n)
+{
+    memset(out, 0, cap);
+    FILE *fp = fmemopen(out, cap, "w");
+    if (fp == NULL) return 0;
+    cts1_packet_print(fp, NULL, p, n);
+    fclose(fp);
+    return 1;
+}
+
+static void test_v5_print_fields(void)
+{
+    uint8_t live[256], hist[256];
+    const size_t n = unhex(V6_LIVE_HEX, live, sizeof live);
+    unhex(V6_HIST_HEX, hist, sizeof hist);
+    char out[4096];
+
+    tap_ok(print_into(out, sizeof out, live, n), "v5 print: fmemopen for capture");
+    const struct { const char *want; const char *what; } lw[] = {
+        { "beacon_ext: name=\"CTS1\"",          "satellite name" },
+        { "count=89",                           "beacon count" },
+        { "epoch=2026-11-30T17:31:26Z",         "satellite clock" },
+        { "batt=15.790V 94%",                   "battery" },
+        { "tcmd queued=41 pending=37",          "telecommand counts" },
+        { "blob=v6 osc=25MHz",                  "blob version, and no history tag" },
+        { "obc_adc_batt=15.588V",               "the OBC's battery reading" },
+        { "mpi_last_temp=inactive",             "MPI never active (-99)" },
+        { "tcmd distinct_pending=4 since_time_sync=0:19:56 ", "the v5 command and clock fields" },
+        { "gnss_power=0.00W bulk_file_sha256=6197ab", "GNSS power and the file being sent" },
+        { "solar ch4 in=0.00V cur_in=0mA cur_out=0mA", "the fifth solar channel" },
+        { "control=SUN_TRACK estimation=GYRO_EKF", "the ADCS modes" },
+        { "adcs wheels=-1092 -510 1003 rpm pointing_error=0.49 deg power=0.60W",
+          "wheel speeds, pointing error, ADCS power" },
+        { "adcs innovation=-0.0084 -0.0093 -0.0184 gyro_bias=-0.057 -0.168 0.036 deg/s",
+          "the Kalman filter's innovation and gyro bias" },
+        { "attitude roll=0.06 pitch=-0.04 yaw=-0.47 deg", "the attitude" },
+    };
+    for (size_t i = 0; i < sizeof lw / sizeof lw[0]; i++)
+        tap_okf(strstr(out, lw[i].want) != NULL,
+                "v5 print (live): %s -- \"%s\"", lw[i].what, lw[i].want);
+    tap_ok(strstr(out, "msg=") == NULL,
+           "v5 print: no friendly message, its bytes being fields now");
+
+    print_into(out, sizeof out, hist, n);
+    const struct { const char *want; const char *what; } hw[] = {
+        { "epoch=2026-12-01T06:46:41Z",         "when it was made, not received" },
+        { "count=2345",                         "beacon count" },
+        { "blob=v6 history osc=25MHz",          "tagged as history" },
+        { "mpi_last_temp=12C",                  "MPI temperature during the run" },
+        { "tcmd distinct_pending=15 since_time_sync=0:01:59 ", "the v5 command and clock fields" },
+        { "gnss_power=2.01W bulk_file_sha256=none", "GNSS power, and no download running" },
+        { "solar ch0 in=7.30V cur_in=65mA cur_out=29mA", "solar channel 0" },
+        { "solar ch4 in=6.77V cur_in=-7mA cur_out=3mA", "the fifth solar channel" },
+        { "control=XYZ_WHEEL estimation=GYRO_EKF", "the ADCS modes" },
+        { "adcs wheels=-234 -407 -1791 rpm pointing_error=25.43 deg power=1.05W",
+          "wheel speeds, pointing error, ADCS power" },
+        { "adcs innovation=-0.0137 0.0244 -0.0074 gyro_bias=-0.038 -0.140 -0.003 deg/s",
+          "the Kalman filter's innovation and gyro bias" },
+        { "attitude roll=0.83 pitch=-59.92 yaw=-25.41 deg", "the attitude" },
+    };
+    for (size_t i = 0; i < sizeof hw / sizeof hw[0]; i++)
+        tap_okf(strstr(out, hw[i].want) != NULL,
+                "v5 print (history): %s -- \"%s\"", hw[i].what, hw[i].want);
+
+    // -97 is stale MPI data from v5, but still an error code in v4.
+    uint8_t t[256];
+    const size_t mt = offsetof(COMMS_beacon_extended_packet_t, mpi_last_temperature_C);
+    memcpy(t, hist, n);
+    t[mt] = (uint8_t) -97;
+    print_into(out, sizeof out, t, n);
+    tap_ok(strstr(out, "mpi_last_temp=stale") != NULL, "v5 print: -97 reads as stale");
+    ext_fixture(t, sizeof t);
+    t[mt] = (uint8_t) -97;
+    print_into(out, sizeof out, t, n);
+    tap_ok(strstr(out, "mpi_last_temp=err-97") != NULL, "v5 print: but as an error in v4");
+
+    // The clock field saturates at 65535 s, and says so.
+    const size_t sync = offsetof(COMMS_beacon_extended_packet_t, friendly_message)
+                      + offsetof(COMMS_beacon_ext_v5_fields_t, duration_since_last_time_sync_sec);
+    memcpy(t, hist, n);
+    t[sync] = 0xFF;
+    t[sync + 1] = 0xFF;
+    print_into(out, sizeof out, t, n);
+    tap_ok(strstr(out, "since_time_sync=18:12:15+ ") != NULL,
+           "v5 print: a saturated time-since-sync is marked");
+}
+
+static void test_v5_summary(void)
+{
+    uint8_t live[256], hist[256];
+    const size_t n = unhex(V6_LIVE_HEX, live, sizeof live);
+    unhex(V6_HIST_HEX, hist, sizeof hist);
+    char out[256];
+
+    beacon_ext_summary(live, n, out, sizeof out);
+    tap_okf(strstr(out, "CTS1 X6 ") == out, "v5 summary: live leads \"CTS1 X6\": %.40s", out);
+    beacon_ext_summary(hist, n, out, sizeof out);
+    tap_okf(strstr(out, "CTS1 S6 ") == out, "v5 summary: history leads \"CTS1 S6\": %.40s", out);
+    tap_ok(strstr(out, "XYZ_WHEEL rpy=0.8/-59.9/-25.4") != NULL,
+           "v5 summary: carries the control mode and attitude");
+
+    // And through the RX panel's dispatcher, which switches on the type.
+    cts1_rx_panel_summary(hist, n, COMMS_PACKET_TYPE_BEACON_EXTENDED_V5PLUS, 0,
+                          out, sizeof out);
+    tap_ok(strstr(out, "CTS1 S6 ") == out, "v5 summary: the RX panel shows a 0x21 beacon");
+}
+
 static void test_gnss_ring_summary(void)
 {
     uint8_t buf[256];
@@ -1211,6 +1417,9 @@ int main(void)
     test_ext_print_fields();
     test_ext_print_faults_and_sentinels();
     test_ext_summary();
+    test_v5_is_and_version();
+    test_v5_print_fields();
+    test_v5_summary();
     test_gnss_ring_is();
     test_cts1_classify();
     test_gnss_ring_summary();

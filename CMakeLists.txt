@@ -629,6 +629,25 @@ if (RAYLIB_FOUND)
     endif()
     list(APPEND SSO_TARGETS frontiersat_camera_viewer)
 
+    # beacon_attitude selftest: the two viewers' attitude loader over a
+    # scratch packet DB of real beacons -- above all that a stored beacon
+    # blob v5+ sends back as history is dated when it was made, and that a
+    # copy of one also heard live is dropped. Here because the loader's
+    # header reaches raylib's through sat_globe.h.
+    if (SQLITE3_FOUND)
+        add_executable(beacon_attitude_selftest unit_tests/beacon_attitude_selftest.c
+                       utils/beacon_attitude.c utils/viewer_cache.c src/ipc/sso_paths.c
+                       src/proto/adcs_sdlog.c src/proto/bulk_size.c src/orbit/attitude.c
+                       src/beacon/beacon_cts1.c src/orbit/bestxyz.c)
+        target_include_directories(beacon_attitude_selftest PRIVATE
+            ${UNIT_TESTS_INCLUDE} ${CMAKE_SOURCE_DIR}/utils ${RAYLIB_INCLUDE_DIRS}
+            ${SQLITE3_INCLUDE_DIRS})
+        target_link_directories(beacon_attitude_selftest PRIVATE ${SQLITE3_LIBRARY_DIRS})
+        target_link_libraries(beacon_attitude_selftest PRIVATE ${SQLITE3_LIBRARIES}
+                              ${SGP4SDP4_LIB} m)
+        list(APPEND SSO_TARGETS beacon_attitude_selftest)
+    endif()
+
     # telemetry_browser — raylib-backed time-series plotter over the
     # beacons in the packet DB, the satellite's own and the extended
     # (blob) one. beacon_series.c is the catalogue of which telemetry
