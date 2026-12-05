@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on `main`, commit
-`e7131bd` (2026-12-05). This is a working draft.
+`5ed557c` (2026-12-05). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -602,14 +602,15 @@ voltage and charge, the battery and computer temperatures, solar power in
 and out, uptime, the telecommand queue, and a configurable friendly
 message.
 
-The **extended beacon** is 198 bytes, packet type `0x20`, and does not
+The **extended beacon** is 198 bytes, packet type `0x20` (`0x21` from
+version 5 of the blob), and does not
 come from the flight firmware at all. It is sent by a small program - a
 *blob* - uplinked into the satellite's filesystem and started with
 `exec_blob_from_fs`, which reschedules itself and so keeps beaconing at
 whatever interval it was given until a reboot or an
 `agenda_delete_by_name(exec_blob_from_fs)`. Its first 130 bytes are the
-basic beacon field for field, with `"END"` replaced by `" X2"`, `" X3"` or
-`" X4"` to say which version of the blob sent it; after that come the
+basic beacon field for field, with `"END"` replaced by `" X2"` to `" X6"`
+to say which version of the blob sent it; after that come the
 fields the built-in beacon leaves out:
 
 * the computer's own reading of the battery voltage, which is the one to
@@ -630,6 +631,23 @@ fields the built-in beacon leaves out:
   satellite's **attitude**, as roll, pitch and yaw of the body frame with
   respect to the orbit frame.
 
+**Version 5** (from 2026-11-03) and **version 6** (from 2026-11-30) send
+packet type `0x21`. Every field stays where it was except the friendly
+message, whose 42 bytes now hold the reaction wheel speeds, the pointing
+error, the Kalman filter's innovation and gyro bias, the ADCS's and the GNSS
+receiver's power, the fifth solar-panel channel, the time since the clock
+was last set, the number of distinct telecommands pending, and the first
+three bytes of the SHA-256 of the path of any file being bulk-downlinked.
+The MPI temperature's `-97` now means the last MPI data is over half an hour
+old. These versions also keep every beacon in a ring of files on board
+(about nine hours of them at a 9 s interval) and, after each live beacon,
+send back a few stored ones as **history**, marked `" S5"` or `" S6"`
+instead of `" X5"` or `" X6"`. A history beacon is one the satellite made
+hours earlier, so its uptime, counts and clock are from then. Version 6
+also stores a beacon every 1.5 s while the MPI is sensing and sends those
+back first, which gives the attitude through MPI runs that no ground
+station hears.
+
 The three angles are turns taken one after another, and the order
 matters once yaw is combined with either of the others. The ADCS uses
 **pitch first** (about the orbit frame's Y, the negative orbit normal),
@@ -646,12 +664,15 @@ stays within ±90 degrees; pitch and yaw go all the way round.
 
 The ground station reads both. An extended beacon is stored as type
 `beacon_ext`, shows in `packet_browser` as its own kind with every field
-named, feeds `telemetry_browser`'s plots, and is where the two raylib
+named, feeds `telemetry_browser`'s plots (versions 2 to 4 only, so far),
+and is where the two raylib
 viewers get the pointing direction they draw on the globe. Live during a
 pass, the receiver's `BEACON` panel fills from whichever beacon arrived
-last - its heading reads `BEACON (blob v4)` for an extended one, with two
+last - its heading reads `BEACON (blob v6)` for an extended one, with two
 extra lines for the ADCS modes, the field strength, the body rate and the
 attitude - and the footer counts them separately (`beacons=41 (17 ext)`).
+History beacons are counted on their own (`history=12`) and never fill the
+panel, which shows the satellite as it is now.
 The rest of an extended beacon is for looking over afterwards rather than
 during a pass, which is what `packet_browser` and `telemetry_browser` are
 for.
@@ -2201,7 +2222,8 @@ the rates, and the attitude. `t` cycles to them like any other type.
 Two details are worth knowing about that. The extended beacons received
 before the ground station knew the packet type - which is most of them,
 seventeen thousand and counting - are in the database as type `unknown`
-with no decoded text, because nothing recognised a `0x20` at the time.
+with no decoded text, because nothing recognised a `0x20` (or, from
+November 2026, a `0x21`) at the time.
 This tool never writes to the database, so rather than rewrite those rows
 it **decodes them as it loads them**, off their stored bytes: they are
 relabelled `beacon_ext` in the list and read the same as a freshly
@@ -2293,8 +2315,9 @@ doesn't recognize is stored as type 0, `unknown`, with no decoded text. When
 the ground station learns a new type, the rows stored before that stay
 `unknown`. Decoding the old recordings again doesn't change them either,
 because the DB keeps the first row it stored for each payload. The extended
-beacon (`0x20`, from July 2026) and the GNSS ring samples (`0x30`, from
-August) were both stored this way until the decoder learned them.
+beacon (`0x20`, from July 2026, and `0x21`, from November) and the GNSS ring
+samples (`0x30`, from August) were all stored this way until the decoder
+learned them.
 
 `packet_refile` runs the decoder's own classifier over every `unknown` row.
 For each row it now recognizes, it sets what a fresh decode would store: the
@@ -2613,9 +2636,13 @@ attitude the ray goes straight down and the picture is of the ground below.
 No ray is drawn when there is no attitude to draw, which is the common case: it
 needs an extended beacon or a log record within two minutes of the moment
 **and** the ADCS to have been in an estimation mode that computes an attitude.
-A beacon is only heard while the satellite is over a ground station; a log
-covers whatever stretch the team asked the ADCS to log, and only once its file
-has been downloaded. The satellite turns at a few tenths of a degree a second in
+A beacon is only heard while the satellite is over a ground station, except the
+history beacons blob version 5 and later send back, which fill in the rest of
+the orbit a stretch at a time; a log covers whatever stretch the team asked the
+ADCS to log, and only once its file has been downloaded. A history beacon is
+placed at the moment the satellite's own clock gave it, which is usually a few
+seconds off; every other beacon is placed at the moment it was heard, and a
+history copy of a beacon that was also heard live is dropped. The satellite turns at a few tenths of a degree a second in
 those modes, so an attitude a minute away is still worth using - the first line
 adds the offset, `+45s`, whenever it was more than half a minute off, so you can
 judge it. The frames the geometry works in, and the one assumption in it we have
@@ -3321,11 +3348,16 @@ look went past the limb; the word in brackets names the source. Because the head
 moves through the recording, the ray moves with it - which is how you see
 whether the satellite held its attitude across the sweep or was still turning.
 
-The MPI is run out of sight of the ground stations, so a beacon almost never
-falls within two minutes of a recording, and **an SD-card log spanning the
-recording is the only way to get its attitude**. Of the recordings to date only
-the 2026-10-05 10:23 run has one: the team's 08:01-10:30 UTC log, every 10 s,
-covers all of it. For future runs, have the agenda start a log a minute before
+The MPI is run out of sight of the ground stations, so a live beacon almost
+never falls within two minutes of a recording. From 2026-11-03 the history
+beacons of blob version 5 and later fill that in once they come down, and
+version 6 (from 2026-11-30) stores one every 1.5 s while the MPI is sensing and
+sends those back first: the runs of Nov 5, 6, 12, 14, 29, Dec 1 and Dec 4 all
+have an attitude from them. Before November, **an SD-card log spanning the
+recording is the only way to get its attitude**; the 2026-10-05 10:23 run has
+one, the team's 08:01-10:30 UTC log, every 10 s. A log still gives a record
+every second, and covers a run whose history beacons have not come down. For
+runs where that matters, have the agenda start a log a minute before
 the run and stop it a minute after, then download it; a mask with the estimated
 angles, estimated rates, ADCS state, measured field and model field
 (`00 02 00 58 08 00 00 00 00 00`) at one record a second is about 6.5 KB for a
