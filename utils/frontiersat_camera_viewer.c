@@ -1566,7 +1566,7 @@ int main(int argc, char **argv)
     int range_unsaved = 0;
     char status[160] = "";
     float status_left = 0.0f;
-    float rep_up = 0, rep_down = 0;
+    float rep_up = 0, rep_down = 0, rep_j = 0, rep_k = 0;
     float rep_z = 0, rep_x = 0, rep_c = 0, rep_v = 0;
     // Where the capture list is scrolled to, in pixels. The reader's, not
     // the selection's: it is pulled back only far enough to keep the
@@ -1621,11 +1621,13 @@ int main(int argc, char **argv)
                 if (r >= 0 && r < nrows && rows[r] != sel) { sel = rows[r]; moved = 1; }
             }
         }
-        // Up and Down step through the rows on show, so with the
-        // favourites filter on they skip from favourite to favourite.
+        // Up and Down (or j and k) step through the rows on show, so with
+        // the favourites filter on they skip from favourite to favourite.
         int srow = row_of(rows, nrows, sel);
-        if (key_repeat(KEY_DOWN, &rep_down) && srow < nrows - 1) { sel = rows[srow + 1]; moved = 1; }
-        if (key_repeat(KEY_UP, &rep_up)     && srow > 0)         { sel = rows[srow - 1]; moved = 1; }
+        int go_down = key_repeat(KEY_DOWN, &rep_down) | key_repeat(KEY_J, &rep_j);
+        int go_up   = key_repeat(KEY_UP, &rep_up)     | key_repeat(KEY_K, &rep_k);
+        if (go_down && srow < nrows - 1) { sel = rows[srow + 1]; moved = 1; }
+        if (go_up   && srow > 0)         { sel = rows[srow - 1]; moved = 1; }
 
         // f tags or untags the picture on show. With only the favourites
         // on show, untagging one takes it off the list, so the selection
@@ -2045,7 +2047,7 @@ int main(int argc, char **argv)
         }
 
         // help footer
-        draw_text("Up/Down capture   scroll or pinch zoom   drag to move   e equalize   t stretch colours   "
+        draw_text("Up/Down or k/j capture   scroll or pinch zoom   drag to move   e equalize   t stretch colours   "
                   "a brightness   z/x darkest  c/v brightest   "
                   "globe: drag turns, scroll zooms, g resets, p outlines picture   "
                   "f favourite   F favourites only   o open   s save jpeg   F5 refresh   shift-F5 rebuild   q quit",

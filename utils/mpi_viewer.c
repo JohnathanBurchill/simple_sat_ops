@@ -185,9 +185,9 @@
     cleaning is on, stops after step 1 or step 2 instead of running all three,
     which is how you see what each step did rather than only the end of it.
 
-    Night reference (k): the inner dome does not sweep in flight, so the MPI
-    is a fixed-voltage analyser, and both the instrument's subtraction and
-    steps 2 and 3 take a steady ion signal off along with the background. k
+    Night reference (shift-K): the inner dome does not sweep in flight, so the
+    MPI is a fixed-voltage analyser, and both the instrument's subtraction and
+    steps 2 and 3 take a steady ion signal off along with the background. It
     puts a background measured in the dark in place of steps 2 and 3, one for
     each integration period flown. At 1000: frames from the night side, in the
     Earth's shadow, with the MPI face at least 80 degrees off ram (the
@@ -2042,7 +2042,7 @@ typedef struct {
     int    clean_step;     // the step b comes back on at, and shift-B moves
     int    clean_win;      // images in the sliding background window (odd)
     int    clean_mean;     // background estimator: 0 = median, 1 = mean
-    int    clean_ref;      // after step 1: 0 = steps 2 and 3, 1 = the night reference (k)
+    int    clean_ref;      // after step 1: 0 = steps 2 and 3, 1 = the night reference (shift-K)
     const refset_t *ref;   // the night reference backgrounds
     float *clean_pix;      // nframes * npix cleaned counts, NULL until built
     unsigned char *clean_ok;  // per frame: a cleaned value exists
@@ -3399,7 +3399,7 @@ typedef struct {
 
 static const help_row_t g_help[] = {
     { NULL, "Moving around" },
-    { "Up / Down",         "previous / next experiment" },
+    { "Up / Down, k / j",  "previous / next experiment" },
     { "Left / Right",      "previous / next image" },
     { "shift-Left/Right",  "a frame at a time" },
     { "F2",                "fine stepping: plain keys go by frame" },
@@ -3427,7 +3427,7 @@ static const help_row_t g_help[] = {
     { NULL, "Cleaning" },
     { "b",                 "cleaning on / off" },
     { "shift-B",           "the step cleaning stops after" },
-    { "k",                 "night reference background (dark frames)" },
+    { "shift-K",           "night reference background (dark frames)" },
     { "n",                 "images in the sliding background" },
     { "e",                 "sliding background: median or mean" },
     { NULL, "Globe" },
@@ -4788,7 +4788,7 @@ static int parse_args(mv_args_t *a, int argc, char **argv, int help)
                "             edge pixels, and a sliding local background put in place\n"
                "             of the instrument's\n"
                "  shift-B    while cleaning is on, stop after an earlier one of those steps\n"
-               "  k          after the first step, take off the night reference background\n"
+               "  shift-K    after the first step, take off the night reference background\n"
                "             (dark frames in the Earth's shadow, one per integration period)\n"
                "             instead of the local one; turns cleaning on if it was off\n"
                "  n          how many images the sliding background is taken over\n"
@@ -5039,9 +5039,9 @@ int main(int argc, char **argv)
     float list_px = 0.0f;
     int   last_sel = -1;   // so a resumed selection below the fold scrolls into view
 
-    // Per-key autorepeat timers for the arrow keys (files + image scrubber) and
-    // the manual DN-range keys.
-    float rep_up = 0, rep_down = 0, rep_left = 0, rep_right = 0;
+    // Per-key autorepeat timers for the arrow keys and j/k (files + image
+    // scrubber) and the manual DN-range keys.
+    float rep_up = 0, rep_down = 0, rep_left = 0, rep_right = 0, rep_j = 0, rep_k = 0;
     float rep_z = 0, rep_x = 0, rep_c = 0, rep_v = 0;
     float rep_lb = 0, rep_rb = 0;
 
@@ -5147,11 +5147,15 @@ int main(int argc, char **argv)
             }
         }
 
-        // Up and Down step through the rows on show, so with only the
-        // favourites showing they skip from favourite to favourite.
+        // Up and Down (or j and k) step through the rows on show, so with only
+        // the favourites showing they skip from favourite to favourite. With
+        // shift held, k is the night reference instead (below).
+        int shifted_jk = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
         int srow = row_of(rows, nrows, v.sel);
-        if (key_repeat(KEY_DOWN, &rep_down) && srow < nrows - 1) { v.sel = rows[srow + 1]; switch_experiment(&v, &recs, &opened, s, &exps[v.sel]); s = &exps[v.sel]; }
-        if (key_repeat(KEY_UP, &rep_up)     && srow > 0)         { v.sel = rows[srow - 1]; switch_experiment(&v, &recs, &opened, s, &exps[v.sel]); s = &exps[v.sel]; }
+        int go_down = key_repeat(KEY_DOWN, &rep_down) | (key_repeat(KEY_J, &rep_j) && !shifted_jk);
+        int go_up   = key_repeat(KEY_UP, &rep_up)     | (key_repeat(KEY_K, &rep_k) && !shifted_jk);
+        if (go_down && srow < nrows - 1) { v.sel = rows[srow + 1]; switch_experiment(&v, &recs, &opened, s, &exps[v.sel]); s = &exps[v.sel]; }
+        if (go_up   && srow > 0)         { v.sel = rows[srow - 1]; switch_experiment(&v, &recs, &opened, s, &exps[v.sel]); s = &exps[v.sel]; }
         // Left and Right step an image at a time. With shift held, or with
         // fine stepping on (F2), they step a frame at a time instead, and the
         // frame they are on stands out in the image. Stepping a whole image
@@ -5223,12 +5227,13 @@ int main(int argc, char **argv)
                 cov_valid = 0;
             }
         }
-        // k switches what follows step 1: the local cleaning (steps 2 and 3)
-        // or the night reference background, and turns cleaning on if it was
-        // off. An experiment the reference does not cover stays as it was, and
-        // the status line says why: no reference for its integration period or
-        // pixel range (naming them), or its recordings not loaded.
-        if (IsKeyPressed(KEY_K)) {
+        // shift-K switches what follows step 1: the local cleaning (steps 2
+        // and 3) or the night reference background, and turns cleaning on if
+        // it was off. (Plain k steps up the list.) An experiment the reference
+        // does not cover stays as it was, and the status line says why: no
+        // reference for its integration period or pixel range (naming them),
+        // or its recordings not loaded.
+        if (IsKeyPressed(KEY_K) && shifted_jk) {
             int was_ref = v.clean_ref, was_stage = v.clean_stage;
             v.clean_ref = !v.clean_ref;
             int want = v.clean_stage == CLEAN_OFF ? v.clean_step : v.clean_stage;
@@ -5726,7 +5731,7 @@ int main(int argc, char **argv)
                 // frame's temperature is inside what it saw or extrapolated from it.
                 const char *what = v.clean_stage == CLEAN_STEP1
                     ? "cleaning      : step 1  (night reference off with shift-B)"
-                    : "cleaning      : step 1 + night reference background  (k)";
+                    : "cleaning      : step 1 + night reference background  (shift-K)";
                 draw_text(what, ax, ay, 15, (Color){ 120, 220, 160, 255 }); ay += 20;
                 // The reference for the frame on show, which goes by its own
                 // integration period.
@@ -6135,8 +6140,8 @@ int main(int argc, char **argv)
 
         // help footer: the few keys used most, and where the rest are
         const char *help =
-            "F1 all the keys   Up/Down experiment   Left/Right image   Space play   "
-            "b clean   k night bg   p plots   q quit";
+            "F1 all the keys   Up/Down or k/j experiment   Left/Right image   Space play   "
+            "b clean   K night bg   p plots   q quit";
         draw_text(help, 12, GetScreenHeight() - 22, 12, (Color){ 150, 150, 160, 255 });
 
         if (help_open) draw_help();
