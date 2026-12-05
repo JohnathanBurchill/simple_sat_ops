@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on `main`, commit
-`36d2bc8` (2026-12-02). This is a working draft.
+`2111db4` (2026-12-05). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -2733,7 +2733,7 @@ on show (`brightness   : 12 to 31, set by hand`), and while it is anything but
 the full range it is also named in gold above the picture's top right corner.
 Like the filters, it changes only the screen.
 
-Keys: `Up`/`Down` change picture, `e` equalizes, `t` stretches colours, `a`
+Keys: `Up`/`Down` (or `k`/`j`) change picture, `e` equalizes, `t` stretches colours, `a`
 cycles the brightness range, `z`/`x` and `c`/`v` move its darkest and brightest
 levels, `f` tags a favourite, `shift-F` shows the favourites only, **`o` opens the picture in the desktop's
 image viewer** (Preview on macOS, the `xdg-open` default on Linux) via a copy
@@ -3155,14 +3155,14 @@ many frames came before the first estimate. Those frames precede any estimate,
 so step 1 has nothing to add back for them and does not show them; from step 2
 on they are detrended onto the same footing as the rest and are shown.
 
-**Night reference background (`k`).** The inner dome does not sweep in flight -
+**Night reference background (`shift-K`).** The inner dome does not sweep in flight -
 its monitor reads the same at every setpoint - so the MPI is a fixed-voltage
 analyser, and both the instrument's subtraction and steps 2 and 3 work against
 it: the instrument's background is a frame taken every 256, ions and all, so a
-steady ion signal subtracts itself away. **`k` puts a background measured in the
-dark in place of steps 2 and 3**, one for each integration period the MPI has
-flown at, each frame taking the one for its own period. `k` turns cleaning on if
-it was off, and `shift-B` then moves between step 1 and the reference.
+steady ion signal subtracts itself away. **`shift-K` puts a background measured in
+the dark in place of steps 2 and 3**, one for each integration period the MPI has
+flown at, each frame taking the one for its own period. `shift-K` turns cleaning
+on if it was off, and `shift-B` then moves between step 1 and the reference.
 
 **At integration period 1000** (since 2026-10-21) the background is measured on
 frames on the night side, in the Earth's shadow, with the MPI face at least 80°
@@ -3221,7 +3221,7 @@ more than one range ahead of the first estimate, and ranges beyond a hole with
 nothing on one side to match stay hidden.
 
 Both backgrounds cover pixels 48..112. A frame at a pixel range or integration
-period with no background is left uncleaned, and `k` or `b` says which it was -
+period with no background is left uncleaned, and `shift-K` or `b` says which it was -
 "this recording's integration period is 260; the night reference has backgrounds
 for 1000 only", say. The temperature reading is signed (the coldest recordings
 read below zero, which unsigned came back as 65000 and up) and is not a plain
@@ -3262,7 +3262,7 @@ third of its height to make room; in a window too short for them a line says so.
 **`h` hides the aux panel**, and the whereogram and the plots move up into the
 room it leaves.
 On the 2026-11-14 08:33 run, whose SD-card log covers it end to end (every
-10 s, 08:33:27 to 08:42:17), the moment cleaned with `k` holds near +4.3 px
+10 s, 08:33:27 to 08:42:17), the moment cleaned with `shift-K` holds near +4.3 px
 while the face is pitched down to -86 deg, and goes negative as it pitches up.
 
 **Where it was (the globe).** Under the experiment list is the Earth: NASA's
@@ -3411,7 +3411,7 @@ still worth reading.
 behind it, the mouse does not. The line along the foot of the window names only
 the few keys used most.
 
-Keys: `Up`/`Down` change experiment, `Left`/`Right` scrub images (or click the
+Keys: `Up`/`Down` (or `k`/`j`) change experiment, `Left`/`Right` scrub images (or click the
 whereogram to jump, drag across it to zoom to that stretch, right-click to walk
 the zoom back out, shift-drag to scrub and rule off the time it spans, and
 scroll over it to zoom about the playback head), `Space` plays/pauses,
@@ -3420,7 +3420,7 @@ way, `F2` turns fine stepping on for the plain keys, `,`/`.`
 set the playback speed, `f` cycles frames-per-image (auto/8/16), `s` zoom, `a` cycles the colour scale (auto-image / auto-experiment
 / manual), `r` resets it to auto-image, `z`/`x` and `c`/`v` move the manual DN
 window (hold `Shift` for coarse steps), `m` cycles the colour map, `b` toggles
-the cleaned imagery and `shift-B` moves between its steps, `k` switches it to
+the cleaned imagery and `shift-B` moves between its steps, `shift-K` switches it to
 the night reference background, `n` sets how many
 images its background is taken over and `e` switches that between median and
 mean, `p` turns the plots under the whereogram on and off and `[`/`]` move the
