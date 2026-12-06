@@ -1467,6 +1467,18 @@ malformed `CTS1+` line does, see [Telecommand
 linting](#telecommand-linting)), and they behave identically from the `A`
 auto-telecommand modal and the `t` compose modal.
 
+One more directive sends raw CSP instead of a `CTS1+` telecommand:
+
+```
+SSO+ping_ax100()!
+```
+
+It sends a CSP ping (port 1, payload ASCII `PING`, hex `50494e47`) to the
+AX100 radio at CSP node 5, from source port 9 so its reply is easy to tell
+apart from telecommand traffic (normal telecommands use 16). It goes out from
+node 10 at normal priority, HMAC-signed like every uplink, and the TX log
+records it as `hex:...`.
+
 ### Finding telecommands and their arguments
 
 `simple_sat_ops` only carries telecommands to the satellite - it does

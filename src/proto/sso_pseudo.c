@@ -36,9 +36,12 @@
 // (the raw text between the parens, possibly empty) is rarely needed. Returns
 // SSO_PSEUDO_OK on success (writes a NUL-terminated CTS1+ string into `out`),
 // or SSO_PSEUDO_TRUNCATED / SSO_PSEUDO_BAD_SYNTAX on failure.
+// `route` arrives pre-filled with the OBC telecommand default; an expander
+// aimed elsewhere overwrites it.
 typedef sso_pseudo_status_t (*sso_pseudo_expand_fn)(
     const char *args, size_t args_len, const sso_pseudo_ctx_t *ctx,
-    char *out, size_t out_cap, char *err, size_t err_cap);
+    char *out, size_t out_cap, sso_pseudo_route_t *route,
+    char *err, size_t err_cap);
 
 typedef struct {
     const char           *name;      // exact, case-sensitive SSO+ command name
@@ -56,10 +59,12 @@ typedef struct {
 // session re-runs it. See sso_pseudo.h.
 static sso_pseudo_status_t expand_sync_sat_time_to_ground(
     const char *args, size_t args_len, const sso_pseudo_ctx_t *ctx,
-    char *out, size_t out_cap, char *err, size_t err_cap)
+    char *out, size_t out_cap, sso_pseudo_route_t *route,
+    char *err, size_t err_cap)
 {
     (void) args;
     (void) args_len;
+    (void) route;
     (void) err;
     (void) err_cap;
     long long arg = ctx->now_ms + SSO_TIME_SYNC_BUDGET_MS;
@@ -69,10 +74,38 @@ static sso_pseudo_status_t expand_sync_sat_time_to_ground(
     return SSO_PSEUDO_OK;
 }
 
+#define SSO_AX100_CSP_NODE 5   // FrontierSat's AX100 CSP node
+#define CSP_PORT_PING      1   // libcsp service port: echoes the payload back
+#define SSO_PING_SPORT     9   // not 16, so ping replies stand out from telecommand traffic
+
+static sso_pseudo_status_t expand_ping_ax100(
+    const char *args, size_t args_len, const sso_pseudo_ctx_t *ctx,
+    char *out, size_t out_cap, sso_pseudo_route_t *route,
+    char *err, size_t err_cap)
+{
+    (void) args;
+    (void) args_len;
+    (void) ctx;
+    (void) err;
+    (void) err_cap;
+    // Payload is ASCII "PING".
+    int n = snprintf(out, out_cap, "50494e47");
+    if (n < 0 || (size_t) n >= out_cap) return SSO_PSEUDO_TRUNCATED;
+    if (route) {
+        route->hdr.dst   = SSO_AX100_CSP_NODE;
+        route->hdr.dport = CSP_PORT_PING;
+        route->hdr.sport = SSO_PING_SPORT;
+        route->is_hex    = 1;
+    }
+    return SSO_PSEUDO_OK;
+}
+
 // The registry. A future SSO+ command is one expander above + one row here.
 static const sso_pseudo_spec_t SSO_PSEUDO_SPEC[] = {
     { "sync_sat_time_to_ground", 0, expand_sync_sat_time_to_ground,
       "set the satellite clock to ground UTC at TX time (+500 ms lag budget)" },
+    { "ping_ax100", 0, expand_ping_ax100,
+      "CSP ping (port 1, from port 9) to the AX100 radio" },
 };
 static const size_t SSO_PSEUDO_SPEC_COUNT =
     sizeof SSO_PSEUDO_SPEC / sizeof SSO_PSEUDO_SPEC[0];
@@ -108,10 +141,16 @@ int sso_pseudo_is_directed(const char *cmd)
 
 sso_pseudo_status_t sso_pseudo_expand(const char *cmd, const sso_pseudo_ctx_t *ctx,
                                       char *out, size_t out_cap,
+                                      sso_pseudo_route_t *route,
                                       char *err, size_t err_cap)
 {
     if (err && err_cap) err[0] = '\0';
     if (out_cap) out[0] = '\0';
+    if (route) *route = (sso_pseudo_route_t){
+        .hdr = { .prio = CSP_PRIO_NORM, .src = 10, .dst = 1,
+                 .dport = 7, .sport = 16, .flags = 0 },
+        .is_hex = 0,
+    };
     if (cmd == NULL || ctx == NULL || out == NULL || out_cap == 0)
         return fail(err, err_cap, SSO_PSEUDO_BAD_SYNTAX, "null argument");
 
@@ -182,7 +221,7 @@ sso_pseudo_status_t sso_pseudo_expand(const char *cmd, const sso_pseudo_ctx_t *c
         return fail(err, err_cap, SSO_PSEUDO_BAD_SYNTAX, m);
     }
 
-    return spec->expand(args, args_len, ctx, out, out_cap, err, err_cap);
+    return spec->expand(args, args_len, ctx, out, out_cap, route, err, err_cap);
 }
 
 const char *sso_pseudo_status_label(sso_pseudo_status_t st)
