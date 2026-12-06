@@ -217,7 +217,7 @@ tcmd_lint_severity_t tcmd_lint_command(const char *cmd, char *msg, size_t msg_ca
             flag(msg, msg_cap, &len, &worst, TCMD_LINT_ERROR, e);
             return worst;
         }
-        // Raw CSP: no CTS1+ text to lint; the expander already checked it.
+        // Raw CSP (e.g. ping_ax100): a fixed hex payload, no CTS1+ text to lint.
         if (route.is_hex) return TCMD_LINT_OK;
         return tcmd_lint_command(expanded, msg, msg_cap);
     }
