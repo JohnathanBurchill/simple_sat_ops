@@ -1447,8 +1447,10 @@ packet, for example a parameter write to reconfigure the AX100. The source port
 is where the reply comes back to (normal telecommands use 16). Ports are
 0..63, and the payload is an even-length hex string, at most 215 bytes. Both go
 out from node 10 at normal priority, HMAC-signed like every uplink, and the TX
-log records them as `hex:...`. The linter warns on every `SSO+raw_csp` line,
-because nothing beyond its syntax is checked; `SSO+ping_ax100()!` lints clean.
+log records them as `hex:...`. The linter flags every `SSO+raw_csp` line as a
+`danger:`, because nothing beyond its syntax is checked, so a file with one
+refuses to start unless you pass `--ignore-at-your-peril-dangerous-tcmds`.
+`SSO+ping_ax100()!` lints clean.
 
 `SSO+ping_ax100()!` is shorthand for a `SSO+raw_csp` line. These two lines send
 the same packet:
