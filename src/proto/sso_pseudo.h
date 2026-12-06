@@ -19,11 +19,10 @@
     context struct so this stays a pure function of (cmd, ctx) -- the live
     transmit path passes real clocks; the linter passes placeholders.
 
-    Two more directives send raw CSP instead of a CTS1+ telecommand (the
+    One more directive sends raw CSP instead of a CTS1+ telecommand (the
     expansion is a hex payload plus a CSP header, see sso_pseudo_route_t):
 
         SSO+ping_ax100()!   ->  CSP ping (port 1, from port 9) to the AX100 node
-        SSO+raw_csp(<dst>,<dport>,<sport>,<hex>)!  ->  arbitrary CSP packet
 
     The command set is a table (sso_pseudo.c), mirroring tcmd_spec.c: a future
     SSO+ command is one expander function plus one row.

@@ -145,9 +145,9 @@ static void test_lint_round_trip(void)
                == TCMD_LINT_ERROR, "linter rejects malformed SSO+ line");
 }
 
-static void test_raw_csp(void)
+static void test_ping_ax100(void)
 {
-    fprintf(stderr, "sso_pseudo: ping_ax100 / raw_csp route raw CSP\n");
+    fprintf(stderr, "sso_pseudo: ping_ax100 routes raw CSP\n");
     sso_pseudo_ctx_t ctx = { .now_ms = TEST_NOW_MS, .tssent_ms = TEST_TSSENT_MS };
     char out[512], err[160];
     sso_pseudo_route_t r;
@@ -164,32 +164,17 @@ static void test_raw_csp(void)
             "ping goes to node 5 port 1 from port 9 as hex (dst=%u dport=%u sport=%u)",
             r.hdr.dst, r.hdr.dport, r.hdr.sport);
 
-    st = sso_pseudo_expand("SSO+raw_csp(5,7,20,0A0b)!", &ctx, out, sizeof out, &r, err, sizeof err);
-    tap_okf(st == SSO_PSEUDO_OK && strcmp(out, "0A0b") == 0
-            && r.hdr.dst == 5 && r.hdr.dport == 7 && r.hdr.sport == 20 && r.is_hex,
-            "raw_csp(5,7,20,0A0b) routes the hex payload (out=\"%s\")", out);
-
-    const char *bad[] = { "SSO+raw_csp(32,7,16,00)!", "SSO+raw_csp(5,64,16,00)!",
-                          "SSO+raw_csp(5,7,64,00)!", "SSO+raw_csp(5,7,x,00)!",
-                          "SSO+raw_csp(5,7,16,0)!", "SSO+raw_csp(5,7,16,zz)!",
-                          "SSO+raw_csp(x,7,16,00)!", "SSO+raw_csp(5,7,16,)!",
-                          "SSO+raw_csp(5,7,00)!" };
-    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; ++i)
-        tap_okf(sso_pseudo_expand(bad[i], &ctx, out, sizeof out, &r, err, sizeof err)
-                    == SSO_PSEUDO_BAD_SYNTAX, "%s rejected", bad[i]);
+    tap_ok(sso_pseudo_expand("SSO+ping_ax100(5)!", &ctx, out, sizeof out, &r, err, sizeof err)
+               != SSO_PSEUDO_OK, "ping_ax100 takes no arguments");
 
     char msg[512];
     tap_ok(tcmd_lint_command("SSO+ping_ax100()!", msg, sizeof msg) == TCMD_LINT_OK,
            "linter accepts SSO+ping_ax100()!");
-    tap_ok(tcmd_lint_command("SSO+raw_csp(5,7,16,0a0b)!", msg, sizeof msg) == TCMD_LINT_DANGER,
-           "linter flags a valid SSO+raw_csp as danger");
-    tap_ok(tcmd_lint_command("SSO+raw_csp(5,7,16,zz)!", msg, sizeof msg) == TCMD_LINT_ERROR,
-           "linter rejects bad SSO+raw_csp hex");
 }
 
 int main(void)
 {
-    test_raw_csp();
+    test_ping_ax100();
     test_is_directed();
     test_passthrough();
     test_time_sync_expansion();

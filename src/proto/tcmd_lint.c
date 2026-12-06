@@ -218,15 +218,7 @@ tcmd_lint_severity_t tcmd_lint_command(const char *cmd, char *msg, size_t msg_ca
             return worst;
         }
         // Raw CSP: no CTS1+ text to lint; the expander already checked it.
-        // raw_csp can send anything anywhere (e.g. reconfigure the AX100), so it
-        // is a danger like the brick-risk blacklist; ping_ax100 is fixed and safe.
-        if (route.is_hex) {
-            if (strncmp(cmd, "SSO+raw_csp(", 12) == 0)
-                flag(msg, msg_cap, &len, &worst, TCMD_LINT_DANGER,
-                     "SSO+raw_csp sends an arbitrary CSP packet, unchecked "
-                     "beyond syntax -- verify node, ports and payload");
-            return worst;
-        }
+        if (route.is_hex) return TCMD_LINT_OK;
         return tcmd_lint_command(expanded, msg, msg_cap);
     }
 
