@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on `main`, commit
-`5ed557c` (2026-12-05). This is a working draft.
+`65b7612` (2026-12-11). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -3318,12 +3318,15 @@ recording carries one the band is drawn without a label.
 horizontal axis - the same stretch of the file, zoomed with it, with the
 playback head a faint upright through them. The first strip is each frame's
 **first moment** across its strip, in pixels from the middle:
-sum C_y (y - 32.5) / sum C_y, where y is the pixel's row in the whereogram
-(0 at the top) and C_y = max(counts - threshold, 0). The counts are whatever the
+sum C_y (y - 32) / sum C_y, where y is the pixel's row in the whereogram
+(0 at the bottom) and C_y = max(counts - threshold, 0). The counts are whatever the
 whereogram shows, raw or cleaned; the threshold starts at 2000 DN, the pedestal
 both sit on, and `[`/`]` move it. A frame with nothing above the threshold has
-no moment and no dot. The strip is drawn the usual way up, larger values higher
-(so a ridge low in the whereogram plots high), over a fixed ±10 px to start;
+no moment and no dot. The strip is drawn the usual way up, larger values higher,
+so a spot that moves up the whereogram moves up the strip too: the strip's first
+pixel is the bottom row of the whereogram and of the image alike. (Until
+2026-12-11 it was the top row, and the strip and the whereogram ran opposite
+ways.) The strip spans a fixed ±10 px to start;
 **the wheel over the strip zooms that range** in and out about the value under
 the pointer, which stays under it, and a right click on it puts ±10 about zero
 back. When an extended beacon or an
@@ -3336,8 +3339,8 @@ third of its height to make room; in a window too short for them a line says so.
 **`h` hides the aux panel**, and the whereogram and the plots move up into the
 room it leaves.
 On the 2026-11-14 08:33 run, whose SD-card log covers it end to end (every
-10 s, 08:33:27 to 08:42:17), the moment cleaned with `shift-K` holds near +4.3 px
-while the face is pitched down to -86 deg, and goes negative as it pitches up.
+10 s, 08:33:27 to 08:42:17), the moment cleaned with `shift-K` holds near +4.8 px
+while the face is pitched down to -86 deg, and falls as it pitches up.
 
 **Where it was (the globe).** Under the experiment list is the Earth: NASA's
 Blue Marble wrapped on a sphere and lit from where the Sun actually stood while
