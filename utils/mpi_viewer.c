@@ -208,10 +208,13 @@
     Whereogram: under the aux panel sits the whole recording as one spectrum,
     every frame a column of its 65 intensities, time left to right and arrival
     direction up the vertical axis -- which is the direction the ions came in
-    from, hence the name. Five times as wide as it is high. Its horizontal axis
-    is the file rather than the frames in hand, so a stretch that never came
-    down takes its own width instead of being closed up, and is marked by a red
-    rule above the panel. m cycles the colour map, which the image shares, and
+    from, hence the name. The strip's first pixel is the bottom row, in the
+    whereogram and the image alike, so the pixel index runs up the screen and
+    a spot that moves up raises its first moment; until 2026-12-11 the first
+    pixel was the top row and the two ran opposite ways. Five times as wide as
+    it is high. Its horizontal axis is the file rather than the frames in hand,
+    so a stretch that never came down takes its own width instead of being
+    closed up, and is marked by a red rule above the panel. m cycles the colour map, which the image shares, and
     the colour scale is the image's too -- whatever DN window the image on
     screen is drawn with -- so a frame is the same colour in both. Several
     frames share a pixel once the recording is longer than the panel is wide,
@@ -226,8 +229,8 @@
     of the file, zoomed with it, the playback head a faint upright through them
     -- the first moment of every frame across its strip, and the satellite's
     roll, pitch and yaw when an attitude falls within the recording. The
-    moment is sum C_j (j - 32.5) / sum C_j over the 65 pixels, j the pixel's
-    row in the whereogram from 0 at the top, C_j its counts less a threshold
+    moment is sum C_j (j - 32) / sum C_j over the 65 pixels, j the pixel's
+    row in the whereogram from 0 at the bottom, C_j its counts less a threshold
     and never below zero: 2000 DN to start, the pedestal the counts sit on,
     moved with [ and ]. Its strip is drawn the usual way up, larger values
     higher, over a fixed +-10 px to start; the wheel over it zooms that range
@@ -3883,13 +3886,14 @@ static void build_whereogram(const view_t *v, const experiment_t *s,
     }
     free(at);
 
-    // Second pass: average and paint it.
+    // Second pass: average and paint it, the strip's first pixel in the
+    // bottom row, as in the image.
     if (hi <= lo) hi = lo + 1;
     for (int c = 0; c < w; c++)
         for (int j = 0; j < s->npix; j++) {
-            long i = (long) j * w + c;
+            long i = (long) (s->npix - 1 - j) * w + c;
             if (nsum[c] == 0) { pix[i] = MPI_BG; continue; }
-            double p = val[i] / nsum[c];
+            double p = val[(long) j * w + c] / nsum[c];
             int g = p <= lo ? 0 : p >= hi ? 255 : (int) (255.0 * (p - lo) / (hi - lo));
             pix[i] = cmap_color(cmap, (unsigned char) g);
         }
@@ -3969,11 +3973,11 @@ static int image_nearest_byte(const view_t *v, const experiment_t *s, long byte)
 // middle: a fixed +-10 about zero to start, so one recording reads against
 // another, and the wheel over the strip zooms it between these limits about
 // the value under the pointer. The strip is 65 pixels, so no moment is ever
-// further out than 32.5, and the middle stays within that.
+// further out than 32, and the middle stays within that.
 #define MOMENT_RANGE_DEFAULT  10.0
 #define MOMENT_RANGE_MIN       0.5
 #define MOMENT_RANGE_MAX      40.0
-#define MOMENT_MID_MAX        32.5
+#define MOMENT_MID_MAX        32.0
 
 // The strips' geometry: the room left under the whereogram for its two lines
 // of text, the gap between strips, the most a strip is drawn tall and the
@@ -3997,15 +4001,16 @@ static int image_nearest_byte(const view_t *v, const experiment_t *s, long byte)
 #define PLOT_YAW      ((Color){ 120, 170, 240, 255 })
 
 // The first moment of frame k across its strip, in pixels from the middle:
-// sum C_j (j - npix/2) / sum C_j, with C_j = max(counts_j - thr, 0) and j the
-// pixel's row in the whereogram, 0 at the top. The middle is 32.5 on the
+// sum C_j (j - (npix - 1)/2) / sum C_j, with C_j = max(counts_j - thr, 0) and j the
+// pixel's row in the whereogram, 0 at the bottom, so a spot higher in the
+// whereogram has the larger moment. The middle is 32 on the
 // 65-pixel strip flown so far. The counts are whatever the whereogram shows,
 // as they came down or cleaned. Returns 0, leaving *out alone, when nothing
 // stands above the threshold, there being no centre to give.
 static int frame_moment(const view_t *v, const experiment_t *s, int k, double thr,
                         double *out)
 {
-    const double mid = s->npix / 2.0;
+    const double mid = (s->npix - 1) / 2.0;
     double sum = 0.0, sum_y = 0.0;
     for (int j = 0; j < s->npix; j++) {
         double c = pix_val(v, s, k, j) - thr;
@@ -5525,8 +5530,10 @@ int main(int argc, char **argv)
             for (int j = 0; j < s->npix; j++) {
                 double p = pix_val(&v, s, k, j);
                 int g = p <= lo ? 0 : p >= hi ? 255 : (int) (255.0 * (p - lo) / (hi - lo));
-                // Column = bias voltage (background left, most negative right); pixel -> row.
-                imgbuf[j * MAX_FPI + col] = cmap_color(v.cmap, (unsigned char) g);
+                // Column = bias voltage (background left, most negative right); the
+                // strip's first pixel at the bottom, so a positive first moment is
+                // the spot moved up.
+                imgbuf[(s->npix - 1 - j) * MAX_FPI + col] = cmap_color(v.cmap, (unsigned char) g);
             }
         }
         UpdateTexture(tex, imgbuf);
