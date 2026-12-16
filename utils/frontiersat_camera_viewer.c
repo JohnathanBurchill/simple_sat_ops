@@ -117,6 +117,13 @@
     they belong to (the stamp their exported JPEG is named with), not by their
     place in the list, so a new picture arriving at the top moves nothing.
 
+    Enter puts the picture on the whole screen, by itself: no list, globe or
+    panel, the menu bar and Dock hidden on macOS, and the display left at
+    its own resolution. Up and Down still change picture, and zooming,
+    dragging and the filters work as in the window. Which picture it is
+    shows along the bottom for a few seconds after it comes up. Enter or Esc
+    goes back to the window.
+
     Read-only on the DB. Press F5 to re-read it and rebuild the capture list.
 
     The cache: a picture taken (or, with no capture command on record, first
@@ -195,6 +202,9 @@ int main(int argc, char **argv)
 // each frame.
 extern float g_sso_pinch_delta;
 extern void  sso_install_pinch_monitor(void);
+// utils/fullscreen_macos.m: the menu bar and the Dock hidden over a
+// borderless window the size of the screen, or shown again.
+extern void  sso_set_fullscreen_presentation(void *nswindow, int on);
 #endif
 
 // Bulk-file packet geometry (mirrors cam_reconstruct.c / mpi_viewer.c). A
@@ -1625,6 +1635,38 @@ static Rectangle picture_dst(const capture_t *c, int px, int py, int pw, int ph,
     return dst;
 }
 
+// Full screen (on = 1), or back to the window where it was and the size it
+// was. A borderless window the size of the screen the window is on, rather
+// than raylib's ToggleFullscreen, which on macOS switches the display to
+// another resolution (see utils/fullscreen_macos.m). Esc leaves full screen
+// rather than quitting while it is on, and quits again once it is off.
+static void set_full_screen(int on)
+{
+#ifdef __APPLE__
+    static Vector2 prev_pos = { 0, 0 };
+    static int prev_w = 0, prev_h = 0;
+    if (on) {
+        prev_pos = GetWindowPosition();
+        prev_w = GetScreenWidth();
+        prev_h = GetScreenHeight();
+        int mon = GetCurrentMonitor();
+        Vector2 mp = GetMonitorPosition(mon);
+        SetWindowState(FLAG_WINDOW_UNDECORATED);
+        SetWindowPosition((int) mp.x, (int) mp.y);
+        SetWindowSize(GetMonitorWidth(mon), GetMonitorHeight(mon));
+    } else {
+        ClearWindowState(FLAG_WINDOW_UNDECORATED);
+        SetWindowSize(prev_w, prev_h);
+        SetWindowPosition((int) prev_pos.x, (int) prev_pos.y);
+    }
+    sso_set_fullscreen_presentation(GetWindowHandle(), on);
+#else
+    if (on != (IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE) ? 1 : 0))
+        ToggleBorderlessWindowed();
+#endif
+    SetExitKey(on ? KEY_NULL : KEY_ESCAPE);
+}
+
 // Zoom by `step` (a log-scale nudge) about the cursor: note which point of the
 // picture the cursor is over, change the scale, then slide the picture so that
 // same point is back under the cursor.
@@ -2037,17 +2079,22 @@ int main(int argc, char **argv)
     // the list stays where you put it.
     float list_px = 0.0f;
     int   last_sel = -1;
+    // Full screen (Enter): the picture alone, filling the screen. What it is
+    // shows along the bottom for a few seconds after it comes up.
+    int   full = 0;
+    float caption_left = 0.0f;
 
     while (!WindowShouldClose()) {
         capture_t *c = &caps[sel];
 
         // The picture's pane, which the mouse handling below and the drawing
-        // further down both need.
+        // further down both need: the whole screen in full screen.
         int sw = GetScreenWidth(), sh = GetScreenHeight();
         const int info_h = 152;
         int rx = LEFT_W + 20;
         int px = rx, py = 70;
         int pw = sw - rx - 20, ph = sh - py - info_h;
+        if (full) { px = 0; py = 0; pw = sw; ph = sh; }
         if (pw < 40) pw = 40;
         if (ph < 40) ph = 40;
 
@@ -2066,15 +2113,23 @@ int main(int argc, char **argv)
         if (list_h < 0) list_h = 0;
 
         // ---- input ----
+        // Enter: full screen, or back to the window; Esc leaves it too.
+        if (IsKeyPressed(KEY_ENTER) || (full && IsKeyPressed(KEY_ESCAPE))) {
+            full = !full;
+            set_full_screen(full);
+            caption_left = full ? 4.0f : 0.0f;
+        }
+
         // The globe takes its own drags and its own wheel, so scrolling over
-        // it zooms rather than running the list underneath it.
-        if (globe_h > 0) globe_input(&globe, 0, globe_y, LEFT_W, globe_h);
+        // it zooms rather than running the list underneath it. Neither is on
+        // the screen in full screen.
+        if (globe_h > 0 && !full) globe_input(&globe, 0, globe_y, LEFT_W, globe_h);
 
         // The capture list: the wheel scrolls it, a press picks a picture.
         // The same handling mpi_viewer's experiment list has, so the two
         // read alike.
         int moved = 0;
-        {
+        if (!full) {
             Vector2 lm = GetMousePosition();
             int over_list = lm.x >= 0 && lm.x < LEFT_W && lm.y >= list_top
                             && lm.y < list_top + list_h;
@@ -2140,7 +2195,12 @@ int main(int argc, char **argv)
             last_sel = -1;
             status_left = 6.0f;
         }
-        if (moved) { c = &caps[sel]; zoom = 1.0f; pan = (Vector2){ 0, 0 }; }
+        if (moved) {
+            c = &caps[sel];
+            zoom = 1.0f;
+            pan = (Vector2){ 0, 0 };
+            if (full) caption_left = 4.0f;
+        }
 
         // Scroll or pinch over the picture to zoom, drag it to move it about.
         Vector2 m = GetMousePosition();
@@ -2297,6 +2357,7 @@ int main(int argc, char **argv)
         }
         if (IsKeyPressed(KEY_Q)) break;
         if (status_left > 0.0f) status_left -= GetFrameTime();
+        if (caption_left > 0.0f) caption_left -= GetFrameTime();
 
         // Where the satellite was when this picture was taken -- or, when no
         // camera_capture command is on record to say, when the first pass
@@ -2343,79 +2404,84 @@ int main(int argc, char **argv)
 
         // ---- draw ----
         BeginDrawing();
-        ClearBackground((Color){ 18, 18, 22, 255 });
+        ClearBackground(full ? BLACK : (Color){ 18, 18, 22, 255 });
 
-        // left: capture list
-        DrawRectangle(0, 0, LEFT_W, sh, (Color){ 28, 28, 34, 255 });
-        draw_text(vs.favourites_only ? "Favourites" : "Camera captures", 12, 10, 18, RAYWHITE);
-        {
-            const char *count = vs.favourites_only ? TextFormat("%d of %d", nrows, ncaps)
-                                                   : TextFormat("%d", ncaps);
-            draw_text(count, LEFT_W - 12 - 8 * (int) strlen(count), 14, 12, GRAY);
-        }
-        // A row half off the bottom is cut at the globe's edge rather than
-        // drawn over it.
-        BeginScissorMode(0, list_top, LEFT_W, list_h);
-        for (int r = 0; r < nrows; r++) {
-            int si = rows[r];
-            capture_t *cc = &caps[si];
-            int y = list_top + r * row_h - (int) list_px;
-            if (y + row_h < list_top || y > list_top + list_h) continue;
-            if (si == sel) DrawRectangle(0, y, LEFT_W, row_h, (Color){ 44, 70, 110, 255 });
-            double pct = 100.0 * (double) cc->recovered / (double) cc->size;
-            if (cc->t_capture_ms > 0)
-                draw_text(TextFormat("%s UTC", cc->capture_utc), 10, y + 4, 15,
-                          si == sel ? RAYWHITE : LIGHTGRAY);
-            else
-                draw_text(TextFormat("%s UTC (downlink)", cc->first_utc), 10, y + 4, 15,
-                          si == sel ? RAYWHITE : LIGHTGRAY);
-            if (cc->onboard_jpeg)
-                draw_text(TextFormat("%.1f KB  %.0f%%  jpeg made on board",
-                                     cc->jpg_len / 1024.0, pct),
-                          10, y + 23, 12, GRAY);
-            else
-                draw_text(TextFormat("%.1f KB  %.0f%%  %ld sentences",
-                                     cc->jpg_len / 1024.0, pct, cc->st.sentences_present),
-                          10, y + 23, 12, GRAY);
-            if (cc->fav) draw_star(LEFT_W - 22, y + row_h / 2, 8, FAV_GOLD);
-        }
-        EndScissorMode();
-        // A thumb down the right edge, only while there is more list than
-        // room -- the same one mpi_viewer's experiment list carries.
-        if (list_max > 0.0f) {
-            float frac = (float) list_h / (float) (nrows * row_h);
-            int th = (int) ((float) list_h * frac);
-            if (th < 20) th = 20;
-            int ty = list_top + (int) ((float) (list_h - th) * list_px / list_max);
-            DrawRectangle(LEFT_W - 5, ty, 3, th, (Color){ 90, 90, 105, 255 });
-        }
-
-        // the globe, under the list
-        if (globe_h > 0)
-            globe_draw(&globe, 0, globe_y, LEFT_W, globe_h, dot_ms,
-                       c->t_capture_ms > 0 ? "Ground track at capture"
-                                           : "Ground track at downlink");
-
-        // right: title, with the star after it when this is a favourite
-        {
-            const char *title = c->sat_path[0] ? c->sat_path : "(satellite file unknown)";
-            draw_text(title, rx, 12, 20, RAYWHITE);
-            if (c->fav) {
-                int tw = g_ui_font_loaded
-                       ? (int) MeasureTextEx(g_ui_font, title, 20, g_ui_font_spacing).x
-                       : MeasureText(title, 20);
-                draw_star(rx + tw + 18, 22, 9, FAV_GOLD);
+        // The window: the capture list and the globe down the left, the
+        // title above the picture and its frame. None of it in full screen.
+        if (!full) {
+            // left: capture list
+            DrawRectangle(0, 0, LEFT_W, sh, (Color){ 28, 28, 34, 255 });
+            draw_text(vs.favourites_only ? "Favourites" : "Camera captures", 12, 10, 18, RAYWHITE);
+            {
+                const char *count = vs.favourites_only ? TextFormat("%d of %d", nrows, ncaps)
+                                                       : TextFormat("%d", ncaps);
+                draw_text(count, LEFT_W - 12 - 8 * (int) strlen(count), 14, 12, GRAY);
             }
+            // A row half off the bottom is cut at the globe's edge rather than
+            // drawn over it.
+            BeginScissorMode(0, list_top, LEFT_W, list_h);
+            for (int r = 0; r < nrows; r++) {
+                int si = rows[r];
+                capture_t *cc = &caps[si];
+                int y = list_top + r * row_h - (int) list_px;
+                if (y + row_h < list_top || y > list_top + list_h) continue;
+                if (si == sel) DrawRectangle(0, y, LEFT_W, row_h, (Color){ 44, 70, 110, 255 });
+                double pct = 100.0 * (double) cc->recovered / (double) cc->size;
+                if (cc->t_capture_ms > 0)
+                    draw_text(TextFormat("%s UTC", cc->capture_utc), 10, y + 4, 15,
+                              si == sel ? RAYWHITE : LIGHTGRAY);
+                else
+                    draw_text(TextFormat("%s UTC (downlink)", cc->first_utc), 10, y + 4, 15,
+                              si == sel ? RAYWHITE : LIGHTGRAY);
+                if (cc->onboard_jpeg)
+                    draw_text(TextFormat("%.1f KB  %.0f%%  jpeg made on board",
+                                         cc->jpg_len / 1024.0, pct),
+                              10, y + 23, 12, GRAY);
+                else
+                    draw_text(TextFormat("%.1f KB  %.0f%%  %ld sentences",
+                                         cc->jpg_len / 1024.0, pct, cc->st.sentences_present),
+                              10, y + 23, 12, GRAY);
+                if (cc->fav) draw_star(LEFT_W - 22, y + row_h / 2, 8, FAV_GOLD);
+            }
+            EndScissorMode();
+            // A thumb down the right edge, only while there is more list than
+            // room -- the same one mpi_viewer's experiment list carries.
+            if (list_max > 0.0f) {
+                float frac = (float) list_h / (float) (nrows * row_h);
+                int th = (int) ((float) list_h * frac);
+                if (th < 20) th = 20;
+                int ty = list_top + (int) ((float) (list_h - th) * list_px / list_max);
+                DrawRectangle(LEFT_W - 5, ty, 3, th, (Color){ 90, 90, 105, 255 });
+            }
+
+            // the globe, under the list
+            if (globe_h > 0)
+                globe_draw(&globe, 0, globe_y, LEFT_W, globe_h, dot_ms,
+                           c->t_capture_ms > 0 ? "Ground track at capture"
+                                               : "Ground track at downlink");
+
+            // right: title, with the star after it when this is a favourite
+            {
+                const char *title = c->sat_path[0] ? c->sat_path : "(satellite file unknown)";
+                draw_text(title, rx, 12, 20, RAYWHITE);
+                if (c->fav) {
+                    int tw = g_ui_font_loaded
+                           ? (int) MeasureTextEx(g_ui_font, title, 20, g_ui_font_spacing).x
+                           : MeasureText(title, 20);
+                    draw_star(rx + tw + 18, 22, 9, FAV_GOLD);
+                }
+            }
+            if (c->t_capture_ms > 0)
+                draw_text(TextFormat("taken %s UTC", c->capture_utc), rx, 40, 17,
+                          (Color){ 120, 220, 160, 255 });
+            else
+                draw_text("capture time unknown (no camera_capture command on record)",
+                          rx, 40, 17, (Color){ 190, 170, 110, 255 });
+
+            DrawRectangleLines(px - 1, py - 1, pw + 2, ph + 2, (Color){ 70, 70, 80, 255 });
         }
-        if (c->t_capture_ms > 0)
-            draw_text(TextFormat("taken %s UTC", c->capture_utc), rx, 40, 17,
-                      (Color){ 120, 220, 160, 255 });
-        else
-            draw_text("capture time unknown (no camera_capture command on record)",
-                      rx, 40, 17, (Color){ 190, 170, 110, 255 });
 
         // the picture, in the pane above the info panel
-        DrawRectangleLines(px - 1, py - 1, pw + 2, ph + 2, (Color){ 70, 70, 80, 255 });
         float shown_scale = 0.0f;
         int range_lo, range_hi;
         shown_range(c, show, range_mode, &vs, &range_lo, &range_hi);
@@ -2438,7 +2504,8 @@ int main(int argc, char **argv)
             EndScissorMode();
             // Said above the corner of the pane for as long as a filter or
             // a brightness range is on, since the picture on show is not
-            // what the camera recorded.
+            // what the camera recorded -- in full screen, in the corner of
+            // the picture itself, on a dark band.
             char label[96] = "";
             if (show != SHOW_AS_RECEIVED)
                 snprintf(label, sizeof label, "%s", show == SHOW_EQUALIZED ? "histogram equalized"
@@ -2451,7 +2518,12 @@ int main(int argc, char **argv)
                 int lw = g_ui_font_loaded
                        ? (int) MeasureTextEx(g_ui_font, label, 15, g_ui_font_spacing).x
                        : MeasureText(label, 15);
-                draw_text(label, px + pw - lw, 42, 15, FAV_GOLD);
+                if (full) {
+                    DrawRectangle(sw - lw - 24, 0, lw + 24, 30, (Color){ 0, 0, 0, 170 });
+                    draw_text(label, sw - lw - 12, 7, 15, FAV_GOLD);
+                } else {
+                    draw_text(label, px + pw - lw, 42, 15, FAV_GOLD);
+                }
             }
         } else {
             draw_text("JPEG will not decode -- too many bytes missing.",
@@ -2460,69 +2532,85 @@ int main(int argc, char **argv)
                       px + 16, py + ph / 2 + 6, 15, GRAY);
         }
 
-        // info panel below the picture: two columns of counts, then the
-        // download sessions across the full width (the list can be long).
-        int iy = sh - info_h + 10;
-        int col2 = rx + 460;
-        double pct = 100.0 * (double) c->recovered / (double) c->size;
-        draw_text(TextFormat("file bytes   : %ld of %ld  (%.1f%%)", c->recovered, c->size, pct),
-                  rx, iy, 15, LIGHTGRAY);
-        if (c->onboard_jpeg)
-            draw_text("sentences    : none, a JPEG file made on board", rx, iy + 20, 15, LIGHTGRAY);
-        else
-            draw_text(TextFormat("sentences    : %ld of %ld%s%s",
-                                 c->st.sentences_present, c->st.n_sentences,
-                                 c->st.partial_sentences ? TextFormat("  (%ld partial)",
-                                                                     c->st.partial_sentences) : "",
-                                 c->st.saw_end_sentinel ? ", end marker" : ""),
-                      rx, iy + 20, 15, LIGHTGRAY);
-        draw_text(TextFormat("jpeg         : %ld bytes%s%s", c->jpg_len,
-                             c->tex_ok ? TextFormat("  %d x %d", c->img_w, c->img_h)
-                                       : "  (does not decode)",
-                             c->st.header_supplied ? ", standard header" : ""),
-                  rx, iy + 40, 15, LIGHTGRAY);
+        if (!full) {
+            // info panel below the picture: two columns of counts, then the
+            // download sessions across the full width (the list can be long).
+            int iy = sh - info_h + 10;
+            int col2 = rx + 460;
+            double pct = 100.0 * (double) c->recovered / (double) c->size;
+            draw_text(TextFormat("file bytes   : %ld of %ld  (%.1f%%)", c->recovered, c->size, pct),
+                      rx, iy, 15, LIGHTGRAY);
+            if (c->onboard_jpeg)
+                draw_text("sentences    : none, a JPEG file made on board", rx, iy + 20, 15, LIGHTGRAY);
+            else
+                draw_text(TextFormat("sentences    : %ld of %ld%s%s",
+                                     c->st.sentences_present, c->st.n_sentences,
+                                     c->st.partial_sentences ? TextFormat("  (%ld partial)",
+                                                                         c->st.partial_sentences) : "",
+                                     c->st.saw_end_sentinel ? ", end marker" : ""),
+                          rx, iy + 20, 15, LIGHTGRAY);
+            draw_text(TextFormat("jpeg         : %ld bytes%s%s", c->jpg_len,
+                                 c->tex_ok ? TextFormat("  %d x %d", c->img_w, c->img_h)
+                                           : "  (does not decode)",
+                                 c->st.header_supplied ? ", standard header" : ""),
+                      rx, iy + 40, 15, LIGHTGRAY);
 
-        draw_text(TextFormat("packets      : %d", c->chunks), col2, iy, 15, LIGHTGRAY);
-        draw_text(c->tex_ok ? TextFormat("zoom         : %.0f%%%s", shown_scale * 100.0f,
-                                         zoom <= 1.0f ? "  (whole picture)" : "")
-                            : "zoom         : -",
-                  col2, iy + 20, 15, LIGHTGRAY);
-        draw_text(TextFormat("brightness   : %d to %d, %s", range_lo, range_hi,
-                             range_mode == RANGE_FIXED ? "full range"
-                             : range_by_hand ? "set by hand"
-                             : range_mode == RANGE_AUTO ? "autoscaled"
-                             : "autoscaled until z x c v set it"),
-                  col2, iy + 40, 15, LIGHTGRAY);
-        // The last action's outcome; otherwise whether the cache is behind
-        // the DB, which stays up until it is rebuilt.
-        if (status_left > 0.0f)
-            draw_text(status, rx, iy + 80, 15, (Color){ 120, 220, 160, 255 });
-        else if (newer[0])
-            draw_text(newer, rx, iy + 80, 15, (Color){ 240, 196, 64, 255 });
+            draw_text(TextFormat("packets      : %d", c->chunks), col2, iy, 15, LIGHTGRAY);
+            draw_text(c->tex_ok ? TextFormat("zoom         : %.0f%%%s", shown_scale * 100.0f,
+                                             zoom <= 1.0f ? "  (whole picture)" : "")
+                                : "zoom         : -",
+                      col2, iy + 20, 15, LIGHTGRAY);
+            draw_text(TextFormat("brightness   : %d to %d, %s", range_lo, range_hi,
+                                 range_mode == RANGE_FIXED ? "full range"
+                                 : range_by_hand ? "set by hand"
+                                 : range_mode == RANGE_AUTO ? "autoscaled"
+                                 : "autoscaled until z x c v set it"),
+                      col2, iy + 40, 15, LIGHTGRAY);
+            // The last action's outcome; otherwise whether the cache is behind
+            // the DB, which stays up until it is rebuilt.
+            if (status_left > 0.0f)
+                draw_text(status, rx, iy + 80, 15, (Color){ 120, 220, 160, 255 });
+            else if (newer[0])
+                draw_text(newer, rx, iy + 80, 15, (Color){ 240, 196, 64, 255 });
 
-        {
-            char line[256] = "";
-            int shown = c->n_sessions < MAX_SESSIONS_SHOWN ? c->n_sessions : MAX_SESSIONS_SHOWN;
-            for (int k = 0; k < shown; k++) {
-                char t[16];
-                fmt_utc_short(c->sess_ms[k], t, sizeof t);
-                snprintf(line + strlen(line), sizeof line - strlen(line),
-                         "%s%s", k ? "  " : "", t);
+            {
+                char line[256] = "";
+                int shown = c->n_sessions < MAX_SESSIONS_SHOWN ? c->n_sessions : MAX_SESSIONS_SHOWN;
+                for (int k = 0; k < shown; k++) {
+                    char t[16];
+                    fmt_utc_short(c->sess_ms[k], t, sizeof t);
+                    snprintf(line + strlen(line), sizeof line - strlen(line),
+                             "%s%s", k ? "  " : "", t);
+                }
+                if (c->n_sessions > shown)
+                    snprintf(line + strlen(line), sizeof line - strlen(line),
+                             "  +%d more", c->n_sessions - shown);
+                draw_text(TextFormat("downloaded   : %d pass%s   %s",
+                                     c->n_sessions, c->n_sessions == 1 ? "" : "es", line),
+                          rx, iy + 60, 15, LIGHTGRAY);
             }
-            if (c->n_sessions > shown)
-                snprintf(line + strlen(line), sizeof line - strlen(line),
-                         "  +%d more", c->n_sessions - shown);
-            draw_text(TextFormat("downloaded   : %d pass%s   %s",
-                                 c->n_sessions, c->n_sessions == 1 ? "" : "es", line),
-                      rx, iy + 60, 15, LIGHTGRAY);
+
+            // help footer
+            draw_text("Up/Down or k/j capture   scroll or pinch zoom   drag to move   e equalize   t stretch colours   "
+                      "a brightness   z/x darkest  c/v brightest   "
+                      "globe: drag turns, scroll zooms, g resets, p outlines picture   "
+                      "f favourite   F favourites only   o open   s save jpeg   Enter full screen   "
+                      "F5 refresh   shift-F5 rebuild   q quit",
+                      12, sh - 22, 12, (Color){ 150, 150, 160, 255 });
         }
 
-        // help footer
-        draw_text("Up/Down or k/j capture   scroll or pinch zoom   drag to move   e equalize   t stretch colours   "
-                  "a brightness   z/x darkest  c/v brightest   "
-                  "globe: drag turns, scroll zooms, g resets, p outlines picture   "
-                  "f favourite   F favourites only   o open   s save jpeg   F5 refresh   shift-F5 rebuild   q quit",
-                  12, sh - 22, 12, (Color){ 150, 150, 160, 255 });
+        // Full screen: which picture this is, along the bottom on a dark band,
+        // for a few seconds after it comes up and while a key's message is up.
+        if (full && (caption_left > 0.0f || status_left > 0.0f)) {
+            char cap[320];
+            snprintf(cap, sizeof cap, "%s   %s   %s",
+                     c->t_capture_ms > 0 ? TextFormat("taken %s UTC", c->capture_utc)
+                                         : "capture time unknown",
+                     c->sat_path[0] ? c->sat_path : "(satellite file unknown)",
+                     status_left > 0.0f ? status : "Enter or Esc: back to the window");
+            DrawRectangle(0, sh - 32, sw, 32, (Color){ 0, 0, 0, 170 });
+            draw_text(cap, 12, sh - 24, 15, LIGHTGRAY);
+        }
 
         EndDrawing();
     }

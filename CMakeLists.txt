@@ -607,8 +607,9 @@ if (RAYLIB_FOUND)
                            src/orbit/attitude.c src/beacon/beacon_cts1.c src/orbit/bestxyz.c)
     if (APPLE)
         # Same trackpad-pinch shim decode_inspector uses: raylib/GLFW drop
-        # NSEventTypeMagnify, so an NSEvent monitor collects it for us.
-        list(APPEND CAMERA_VIEWER_SRCS utils/pinch_macos.m)
+        # NSEventTypeMagnify, so an NSEvent monitor collects it for us. And
+        # full screen without the display changing resolution.
+        list(APPEND CAMERA_VIEWER_SRCS utils/pinch_macos.m utils/fullscreen_macos.m)
     endif()
     add_executable(frontiersat_camera_viewer ${CAMERA_VIEWER_SRCS})
     target_include_directories(frontiersat_camera_viewer PRIVATE ${RAYLIB_INCLUDE_DIRS} ${OPENSSL_INCLUDE_DIRS})
