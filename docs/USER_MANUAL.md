@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on `main`, commit
-`65b7612` (2026-12-11). This is a working draft.
+`5ed6892` (2026-12-15). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -2811,10 +2811,22 @@ image viewer** (Preview on macOS, the `xdg-open` default on Linux) via a copy
 in the temporary directory - for a look in whatever viewer you already keep
 your pictures in. `s` saves the JPEG to
 the working directory as `fs_boomcam_<capture time>.jpg`, `g` resets the globe,
-`p` outlines the picture on it, **`F5` re-reads the database** and rebuilds
+`p` outlines the picture on it, **`Enter` goes full screen** (below),
+**`F5` re-reads the database** and rebuilds
 the list, **`shift-F5` rebuilds the cached pictures too** (below), and `q`
 quits. Read-only on the database and safe to run while a receiver is filling
 it.
+
+**Full screen: `Enter`.** The picture takes the whole screen by itself, with
+no list, globe or info panel, on black. On macOS the menu bar and Dock are
+hidden and the display stays at its own resolution. `Up`/`Down` still change
+picture, and zooming, dragging,
+`e`, `t`, `a`, `z` `x` `c` `v` and `f` work as in the window. Which picture it is
+(its capture time and file on the satellite) shows along the bottom for a few
+seconds after it comes up, and so does any key's message. While a filter or a
+brightness range is on, its name stays in the top right corner. `Enter` or
+`Esc` goes back to the window, at the place and size it had. Outside full
+screen, `Esc` quits as before.
 
 **Older pictures come out of a cache.** A picture taken more than a week ago
 (or, with no `camera_capture` command on record, first downloaded more than a
