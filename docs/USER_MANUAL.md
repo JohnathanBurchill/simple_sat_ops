@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on `main`, commit
-`5ed6892` (2026-12-15). This is a working draft.
+`4d2b85a` (2026-12-19). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -2833,21 +2833,31 @@ screen, `Esc` quits as before.
 week ago) is not put together again at every start. It is kept as built in
 `~/.cache/simple_sat_ops/frontiersat_camera_viewer.cache` (under
 `$XDG_CACHE_HOME` when that is set), and each start or `F5` rebuilds only the
-rest. It reads the packets received from a day before the cache's cutoff
-onwards, plus any packet added to the database since the cache was written,
-whatever its time. A later download of an old picture is not folded in by
-itself. The info panel says in gold how many such downloads it has left out,
-for example `1 newer download of pictures from before 2026-10-20 not shown:
-shift-F5 rebuilds them`. `shift-F5`, or starting with `--rebuild-cache`,
-rebuilds every picture from the whole database and writes the cache afresh.
-Once the cutoff is a day behind "a week ago", a start moves it forward and
-rewrites the cache, so the rebuilt stretch stays about a week long. The
-attitudes the globe draws keep their own cache beside it, by the same rules.
-Those are single moments rather than pictures, so a late download of old
-attitudes is simply added. A newly built or installed viewer ignores the old
-cache and starts with a full rebuild, and deleting the cache files is always
-safe. On the 2026-10-26 store a start reads 19 of the 25 pictures from the
-cache.
+rest. A JPEG made on board goes into the cache sooner, at the first start after
+it has come down complete. Complete means it is the length the satellite
+reported, and every byte came in a packet that arrived clean, except the
+standard header's tables, which the viewer puts in whole anyway. No later
+download can change such a picture, so its packets are not read again. A
+picture whose bytes are all present, but some only from damaged packets, waits
+out the week: another download could still put those bytes right. Of the 45
+pictures taken in the week to 2026-12-18, 5 were complete. 38 of the other 40
+lacked a clean copy of the file's first packet, which holds the EXIF block, and
+for 36 that was all they lacked: from 2026-12-11 that packet came down clean in
+35% of tries, against about 50% for most of the others. The rebuild reads the
+packets received from a day before the cache's cutoff onwards, plus any packet
+added to the database since the cache was written, whatever its time. A later
+download of an old picture is not folded in by itself. The info panel says in
+gold how many such downloads it has left out, for example `1 newer download of
+pictures from before 2026-10-20 not shown: shift-F5 rebuilds them`. `shift-F5`,
+or starting with `--rebuild-cache`, rebuilds every picture from the whole
+database and writes the cache afresh. Once the cutoff is a day behind "a week
+ago", a start moves it forward and rewrites the cache, so the rebuilt stretch
+stays about a week long. The attitudes the globe draws keep their own cache
+beside it, by the same rules. Those are single moments rather than pictures, so
+a late download of old attitudes is simply added. A newly built or installed
+viewer ignores the old cache and starts with a full rebuild, and deleting the
+cache files is always safe. On the 2026-10-26 store a start reads 19 of the 25
+pictures from the cache.
 
 ### `mpi_reconstruct`
 
