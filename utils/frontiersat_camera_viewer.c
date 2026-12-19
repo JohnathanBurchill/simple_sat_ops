@@ -132,7 +132,12 @@
     ~/.cache/simple_sat_ops/frontiersat_camera_viewer.cache
     (utils/viewer_cache.h has the rules), and only the rest is rebuilt, from
     the last week or so of packets and whatever the DB has gained since the
-    cache was written. A download of an old picture that comes in later is
+    cache was written. A JPEG made on board goes into the cache sooner, at
+    the first start after it has come down complete: every byte of the
+    length the satellite reported, each from a packet that arrived clean,
+    but for the standard header's tables, which are put in whole anyway.
+    Nothing a later download brings can change it, and its packets are not
+    read again. A download of an old picture that comes in later is
     not folded in by itself: the info panel says how many such downloads it
     has left out, and shift-F5 (or --rebuild-cache) rebuilds every picture
     from the whole DB and writes the cache afresh. The attitudes keep a cache
@@ -362,6 +367,7 @@ typedef struct {
     uint8_t *present;
     long     size;
     long     recovered;
+    int      complete;                 // came down whole: see build_jpg_captures
     cam_jpeg_stats_t st;
     uint8_t *jpg;
     long     jpg_len;
@@ -486,6 +492,7 @@ static long chunk_declared_total(long off, const uint8_t *d, long n)
 typedef struct {
     char path[MAX_PATH_LEN];    // "camera/2026-11/2026-11-29_080016Z.jpg"
     long size;                  // its length as the satellite reported it, 0 if never
+    int  settled;               // the cache holds it whole: its packets are not read
 } jpgfile_t;
 
 // One download command of any file.
@@ -584,7 +591,7 @@ static int load_camera_chunks(sqlite3 *db, const char *since, long long after_id
         int file = -1;
         if (!chunk_is_camera(off, pl + BULK_FILE_HEADER_SIZE, dlen)) {
             file = jpg_file_of(dl, ts_ms, off, dlen, &dlen);
-            if (file < 0) continue;
+            if (file < 0 || dl->files[file].settled) continue;
         }
 
         if (n == cap) {
@@ -673,9 +680,10 @@ static int by_offset_then_time(const void *a, const void *b)
 // a packet Reed-Solomon could not correct typically has 12 to 40 of its 195
 // bytes wrong, but in different places in each copy, so three copies or
 // more usually outvote the errors. A tie goes to the copy that arrived
-// first. Bytes never received are left at the '?' gap fill.
+// first. Bytes never received are left at the '?' gap fill. With out_clean,
+// *out_clean flags the bytes some clean copy carried.
 static long reassemble_voted(const chunk_t *cs, const int *idx, int nidx, long known_size,
-                             uint8_t **out_buf, uint8_t **out_present)
+                             uint8_t **out_buf, uint8_t **out_present, uint8_t **out_clean)
 {
     long size = known_size > 0 ? known_size : 0;
     if (known_size <= 0)
@@ -686,8 +694,9 @@ static long reassemble_voted(const chunk_t *cs, const int *idx, int nidx, long k
     uint8_t *buf     = (uint8_t *) malloc((size_t) size);
     uint8_t *present = (uint8_t *) calloc((size_t) size, 1);
     const chunk_t **by = (const chunk_t **) malloc((size_t) (nidx > 0 ? nidx : 1) * sizeof *by);
-    if (buf == NULL || present == NULL || by == NULL) {
-        free(buf); free(present); free(by);
+    uint8_t *clean   = out_clean != NULL ? (uint8_t *) calloc((size_t) size, 1) : NULL;
+    if (buf == NULL || present == NULL || by == NULL || (out_clean != NULL && clean == NULL)) {
+        free(buf); free(present); free(by); free(clean);
         return -1;
     }
     memset(buf, '?', (size_t) size);
@@ -722,9 +731,11 @@ static long reassemble_voted(const chunk_t *cs, const int *idx, int nidx, long k
         for (int i = 1; i < nv[q]; i++) if (cnt[q][i] > cnt[q][best]) best = i;
         buf[b] = vals[q][best];
         present[b] = 1;
+        if (clean != NULL) clean[b] = q == 0;
     }
     free(by);
     *out_buf = buf; *out_present = present;
+    if (out_clean != NULL) *out_clean = clean;
     return size;
 }
 
@@ -1219,20 +1230,37 @@ static int build_jpg_captures(const chunk_t *cs, int n, const jpgdl_t *dl,
         }
         c.t_first_ms = cs[idx[0]].ts_ms;
         c.chunks = nidx;
-        c.size = reassemble_voted(cs, idx, nidx, dl->files[f].size, &c.buf, &c.present);
-        if (c.size <= 0) { free(c.buf); free(c.present); continue; }
+        uint8_t *clean = NULL;
+        c.size = reassemble_voted(cs, idx, nidx, dl->files[f].size, &c.buf, &c.present,
+                                  &clean);
+        if (c.size <= 0) { free(c.buf); free(c.present); free(clean); continue; }
 
         // The JPEG is the file itself, any byte still missing set to 0, and
         // its header made whole from the standard one when it came down
         // damaged (the info line then says "standard header").
         c.jpg = (uint8_t *) malloc((size_t) c.size);
-        if (c.jpg == NULL) { free(c.buf); free(c.present); continue; }
+        if (c.jpg == NULL) { free(c.buf); free(c.present); free(clean); continue; }
         for (long b = 0; b < c.size; b++) {
             if (c.present[b]) c.recovered++;
             c.jpg[b] = c.present[b] ? c.buf[b] : 0x00;
         }
         c.jpg_len = c.size;
-        c.st.header_supplied = cam_jpeg_repair_onboard(c.jpg, c.jpg_len, c.present);
+        uint8_t *settled = (uint8_t *) calloc((size_t) c.size, 1);
+        c.st.header_supplied = cam_jpeg_repair_onboard(c.jpg, c.jpg_len, c.present, settled);
+
+        // It has come down whole when it is the length the satellite
+        // reported and each of its bytes came in a packet that arrived
+        // clean, or is one the standard header decides. No later download
+        // can change it then; a byte that only ever arrived damaged could
+        // still be put right by one. The tables the standard header
+        // supplies are the very bytes the link loses most: the packets at
+        // offsets 585 and 780 came down clean a fifth of the time from
+        // 2026-12-11, against half for most of the others.
+        c.complete = dl->files[f].size > 0 && settled != NULL;
+        for (long b = 0; b < c.size && c.complete; b++)
+            if (!clean[b] && !settled[b]) c.complete = 0;
+        free(clean);
+        free(settled);
 
         c.t_capture_ms = capture_time_of(c.sat_path, cmds, ncmds);
         if (c.t_capture_ms > 0) fmt_utc_s(c.t_capture_ms, c.capture_utc, sizeof c.capture_utc);
@@ -1248,11 +1276,18 @@ static int build_jpg_captures(const chunk_t *cs, int n, const jpgdl_t *dl,
 // Build the capture list from an open DB: every picture, or with `since` the
 // ones the packets load_camera_chunks picks out make. Returns the count.
 static int captures_from_db(sqlite3 *db, const char *since, long long after_id,
-                            capture_t **out)
+                            const capture_t *settled, int nsettled, capture_t **out)
 {
     *out = NULL;
     jpgdl_t dl;
     load_jpg_downloads(db, &dl);
+    // A picture the cache holds whole has nothing left to gain from its
+    // packets, so they are passed over.
+    for (int k = 0; k < nsettled; k++) {
+        if (!settled[k].complete) continue;
+        for (int f = 0; f < dl.nfiles; f++)
+            if (strcmp(dl.files[f].path, settled[k].sat_path) == 0) dl.files[f].settled = 1;
+    }
     chunk_t *cs = NULL;
     int n = 0, ncaps = 0;
     if (load_camera_chunks(db, since, after_id, &dl, &cs, &n) == 0 && n > 0) {
@@ -1298,10 +1333,12 @@ static int captures_from_db(sqlite3 *db, const char *since, long long after_id,
 //
 // Pictures taken (or, with no capture command on record, first downloaded)
 // more than a week before the cache was written are kept in it, as built,
-// and the rest are rebuilt from the DB at every start (see viewer_cache.h for
-// the policy). A capture goes into the file as its struct followed by its
-// file bytes, which of them arrived, and its JPEG; the textures are made
-// from the JPEG once the window is up, as for a capture built from the DB.
+// and so is every picture that has come down whole (capture_complete),
+// whatever its age; the rest are rebuilt from the DB at every start (see
+// viewer_cache.h for the policy). A capture goes into the file as its
+// struct followed by its file bytes, which of them arrived, and its JPEG;
+// the textures are made from the JPEG once the window is up, as for a
+// capture built from the DB.
 
 #define CAM_CACHE_NAME "frontiersat_camera_viewer"
 // The attitudes keep a cache of their own (beacon_attitude.h).
@@ -1315,6 +1352,19 @@ typedef struct {
     double cutoff_ms;    // the cache holds pictures from before this
 } load_note_t;
 
+// Whether a picture belongs in a cache whose cutoff is cutoff_ms.
+static int cacheable(const capture_t *c, double cutoff_ms)
+{
+    return capture_moment(c) < cutoff_ms || c->complete;
+}
+
+static int count_cacheable(const capture_t *caps, int n, double cutoff_ms)
+{
+    int nc = 0;
+    for (int k = 0; k < n; k++) nc += cacheable(&caps[k], cutoff_ms);
+    return nc;
+}
+
 static void write_cache(const char *db_path, const capture_t *caps, int n,
                         double cutoff_ms, long long max_id)
 {
@@ -1325,12 +1375,11 @@ static void write_cache(const char *db_path, const capture_t *caps, int n,
                         "every start will rebuild\n");
         return;
     }
-    int nc = 0;
-    for (int k = 0; k < n; k++) if (capture_moment(&caps[k]) < cutoff_ms) nc++;
+    int nc = count_cacheable(caps, n, cutoff_ms);
     viewer_cache_write(&w, &nc, sizeof nc);
     for (int k = 0; k < n; k++) {
         const capture_t *c = &caps[k];
-        if (capture_moment(c) >= cutoff_ms) continue;
+        if (!cacheable(c, cutoff_ms)) continue;
         viewer_cache_write(&w, c, sizeof *c);
         viewer_cache_write(&w, c->buf, (size_t) c->size);
         viewer_cache_write(&w, c->present, (size_t) c->size);
@@ -1403,7 +1452,7 @@ static int load_captures(const char *db_path, int rebuild, capture_t **out,
     }
 
     if (nc < 0) {
-        int n = captures_from_db(db, NULL, 0, out);
+        int n = captures_from_db(db, NULL, 0, NULL, 0, out);
         sqlite3_close(db);
         if (n > 0 && max_id >= 0) write_cache(db_path, *out, n, cutoff, max_id);
         return n;
@@ -1412,7 +1461,7 @@ static int load_captures(const char *db_path, int rebuild, capture_t **out,
     char since[32];
     viewer_cache_iso(ci.cutoff_ms - VIEWER_CACHE_MARGIN_MS, since, sizeof since);
     capture_t *fresh = NULL;
-    int nf = captures_from_db(db, since, ci.max_id, &fresh);
+    int nf = captures_from_db(db, since, ci.max_id, cached, nc, &fresh);
     sqlite3_close(db);
 
     // A fresh capture from before the cutoff, or that is one of the cached
@@ -1425,7 +1474,7 @@ static int load_captures(const char *db_path, int rebuild, capture_t **out,
         free_captures(fresh, nf);
         return 0;
     }
-    int n = 0;
+    int n = 0, whole = 0;
     for (int k = 0; k < nc; k++) all[n++] = cached[k];
     for (int k = 0; k < nf; k++) {
         capture_t *c = &fresh[k];
@@ -1436,6 +1485,7 @@ static int load_captures(const char *db_path, int rebuild, capture_t **out,
                                  cached[j].sat_path);
         if (!known && capture_moment(c) >= ci.cutoff_ms) {
             all[n++] = *c;
+            whole += c->complete;
             continue;
         }
         if (c->max_id > ci.max_id) note->newer++;
@@ -1449,14 +1499,16 @@ static int load_captures(const char *db_path, int rebuild, capture_t **out,
 
     // Move the cutoff up to a week ago once it has fallen a day behind. The
     // pictures that cross it were rebuilt whole just now, every packet of
-    // theirs having come down after the picture was taken. Held back while
-    // there are newer downloads the cache has not taken in, which moving the
-    // cutoff past them would forget.
-    if (note->newer == 0 && cutoff - ci.cutoff_ms >= VIEWER_CACHE_ROLL_MS) {
-        write_cache(db_path, all, n, cutoff, max_id);
-        note->from_cache = 0;
-        for (int k = 0; k < n; k++) if (capture_moment(&all[k]) < cutoff) note->from_cache++;
-        note->cutoff_ms = cutoff;
+    // theirs having come down after the picture was taken. Otherwise write
+    // the cache again, at the cutoff it has, when a picture has come down
+    // whole since it was written. Either is held back while there are newer
+    // downloads the cache has not taken in, which a new cache would forget.
+    double keep = cutoff - ci.cutoff_ms >= VIEWER_CACHE_ROLL_MS ? cutoff
+                : whole > 0 ? ci.cutoff_ms : -1.0;
+    if (note->newer == 0 && keep > 0.0) {
+        write_cache(db_path, all, n, keep, max_id);
+        note->from_cache = count_cacheable(all, n, keep);
+        note->cutoff_ms = keep;
     }
     *out = all;
     return n;

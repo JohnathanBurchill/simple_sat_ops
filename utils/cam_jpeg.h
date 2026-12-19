@@ -91,8 +91,12 @@ uint8_t *cam_jpeg_decode(const uint8_t *file, long len, uint8_t fill,
 // down damaged or with holes still decodes. The tables are found where the
 // bytes that arrived match them best, or, when too few of them arrived to
 // tell, where the EXIF length says. `present` flags the bytes that arrived.
-// Returns the number of bytes changed, 0 when the tables are not found.
-long cam_jpeg_repair_onboard(uint8_t *jpg, long len, const uint8_t *present);
+// When `settled` is not NULL, each byte the standard header decides -- the
+// markers, the EXIF length and the tables -- is flagged in it, whether it
+// arrived right or not; the rest of it is left as it was. Returns the number
+// of bytes changed, 0 when the tables are not found.
+long cam_jpeg_repair_onboard(uint8_t *jpg, long len, const uint8_t *present,
+                             uint8_t *settled);
 
 // Histogram-equalize a decoded picture's brightness in place, leaving its
 // colours alone. `rgb` holds `npix` pixels of 8-bit red, green, blue.

@@ -31,7 +31,10 @@
     some, and a rebuild brings them in. Once the cutoff has fallen more than
     VIEWER_CACHE_ROLL_MS behind a week ago, a start moves it forward and
     writes the cache again, so that the part rebuilt at every start stays
-    about a week long.
+    about a week long. A viewer that can tell that a piece has come down
+    whole, so that no download can change it, keeps it in the cache from
+    then on whatever its age, and does not read its packets again (the
+    camera viewer does this for the JPEGs made on board).
 
     Files live in $XDG_CACHE_HOME/simple_sat_ops/, else
     ~/.cache/simple_sat_ops/. Deleting one is always safe.

@@ -275,7 +275,8 @@ uint8_t *cam_jpeg_decode(const uint8_t *file, long len, uint8_t fill,
 // evidence that the tables sit there.
 #define ONBOARD_TABLES_MIN_SEEN 64
 
-long cam_jpeg_repair_onboard(uint8_t *jpg, long len, const uint8_t *present)
+long cam_jpeg_repair_onboard(uint8_t *jpg, long len, const uint8_t *present,
+                             uint8_t *settled)
 {
     // The tables: the standard header without its start-of-image marker.
     const uint8_t *tables = standard_header + 2;
@@ -323,11 +324,13 @@ long cam_jpeg_repair_onboard(uint8_t *jpg, long len, const uint8_t *present)
                         (uint8_t) ((best_t - 4) >> 8), (uint8_t) (best_t - 4) };
     long nlead = best_t == 2 ? 2 : 6;
     for (long b = 0; b < nlead; b++) {
+        if (settled != NULL) settled[b] = 1;
         if (present[b] && jpg[b] == lead[b]) continue;
         jpg[b] = lead[b];
         changed++;
     }
     for (long b = 0; b < ntab; b++) {
+        if (settled != NULL) settled[best_t + b] = 1;
         if (present[best_t + b] && jpg[best_t + b] == tables[b]) continue;
         jpg[best_t + b] = tables[b];
         changed++;
