@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on `main`, commit
-`7e81a3e` (2026-12-20). This is a working draft.
+`2c9dd6e` (2026-12-20). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -129,6 +129,7 @@ manual can go back on the shelf where it belongs.
    - [Rotator calibration (`--calibrate-rotator`)](#rotator-calibration---calibrate-rotator)
    - [Pursuit tracking](#pursuit-tracking)
 9. [Pass scheduling: `next_in_queue`](#pass-scheduling-next_in_queue)
+    - [Going to the pass folder: `pass_folder`](#going-to-the-pass-folder-pass_folder)
 10. [Agenda review: `agenda_check`](#agenda-review-agenda_check)
     - [Telecommand linting](#telecommand-linting)
 11. [Offline analysis tools](#offline-analysis-tools)
@@ -996,6 +997,7 @@ review it, or take apart what it recorded.
 |------------------|-----------|
 | Run a live pass (the only tool that drives the radio and rotator) | [`simple_sat_ops`](#operator-ui-simple_sat_ops) |
 | Find the next pass and plan a schedule | [`next_in_queue`](#pass-scheduling-next_in_queue) |
+| Go to the next pass's folder, making it if needed | [`pass_folder`](#going-to-the-pass-folder-pass_folder) |
 | Summarize a TLE's orbital elements (keps) | [`tle_keps`](#tle_keps) |
 | Tell apart two close catalog objects, or build a TLE from a downlinked fix | [`tle_compare`](#tle_compare) / [`tle_from_state`](#tle_from_state) |
 | Screen two satellites for a close approach (conjunction) | [`conjunction`](#conjunction) |
@@ -1788,6 +1790,45 @@ next_in_queue --tle $TLES/amateur.tle --list \
 
 `--tle` accepts the space form (TAB-completable) and the legacy
 `=`-form interchangeably. The help text shows the space form.
+
+### Going to the pass folder: `pass_folder`
+
+`pass_folder` prints the folder for the next pass,
+`$FRONTIERSAT_ROOT/Operations/<yyyymmdd>/<HHMM>LT/` (local time of
+AOS), and makes it first if it isn't there. A pass already in progress
+counts as the next pass. A program can't change your shell's directory,
+so put this one line in `~/.bashrc` and use `cdpass`:
+
+```sh
+cdpass() { local d; d=$(pass_folder "$@") && [ -n "$d" ] && cd "$d"; }
+```
+
+```text
+pass_folder [N]
+```
+
+With no argument, if the next pass's folder exists, `cdpass` goes
+straight there. If it doesn't, `pass_folder` lists the next ten passes
+(local and UTC time of AOS, time until AOS, peak elevation, minutes
+above the horizon, and which already have folders) and asks which one
+to make a folder for; Enter takes the next pass. Give `N` to take the
+Nth upcoming pass without being asked (`cdpass 2` for the one after
+next). A new folder gets a copy of the TLE, just as `simple_sat_ops`
+pins one.
+
+Passes are predicted for the RAO with the newest `*.tle` under
+`$TLES` (by modification time), the same TLE `simple_sat_ops --control`
+loads, and the folder is named and matched by the same rule:
+an existing `HHMMLT` folder within 10 minutes of the predicted AOS
+belongs to that pass. So `simple_sat_ops`, started later for that pass,
+records into the folder `pass_folder` made rather than starting a second
+one. `pass_folder` leaves the `Operations/current` symlink alone;
+`simple_sat_ops` repoints it when it starts.
+
+Only the path goes to standard output; the list, the prompt and the
+messages go to standard error, so they show while `cdpass` captures the
+path. Run without a terminal (from a script), it takes the next pass
+without asking.
 
 ## Agenda review: `agenda_check`
 
