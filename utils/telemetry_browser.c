@@ -154,6 +154,7 @@ static int     g_npass = 0;
 static Font  g_font;
 static int   g_font_loaded = 0;
 static float g_font_spacing = 1.0f;
+static char  g_font_path[1024];
 
 static int load_ui_font(void)
 {
@@ -173,13 +174,18 @@ static int load_ui_font(void)
     snprintf(cands[n++], sizeof cands[0], "assets/SourceCodePro-Regular.ttf");
     snprintf(cands[n++], sizeof cands[0], "../assets/SourceCodePro-Regular.ttf");
 
+    // The printable-ASCII range at a large base size, kept for a size the
+    // per-size fonts below cannot make: mipmapped, so shrinking it samples
+    // a level near the size drawn instead of skipping texels.
     int cp[95];
     for (int c = 0x20; c <= 0x7E; c++) cp[c - 0x20] = c;
     for (int i = 0; i < n; i++) {
         if (!FileExists(cands[i])) continue;
         g_font = LoadFontEx(cands[i], 48, cp, 95);
         if (g_font.texture.id != 0) {
-            SetTextureFilter(g_font.texture, TEXTURE_FILTER_BILINEAR);
+            GenTextureMipmaps(&g_font.texture);
+            SetTextureFilter(g_font.texture, TEXTURE_FILTER_TRILINEAR);
+            snprintf(g_font_path, sizeof g_font_path, "%s", cands[i]);
             return 1;
         }
     }
@@ -188,10 +194,59 @@ static int load_ui_font(void)
     return 0;
 }
 
+// Text is drawn from a font made at the size it is drawn at, times the
+// display's pixel scale (2 on a Retina screen), so each glyph lands on
+// whole screen pixels just as the font's outlines were smoothed into
+// them. The one 48-pixel font shrunk to every size, 10 to 18, came out
+// ragged: sampling a texture shrunk three or four times skips most of it.
+// A size is made the first time it is drawn, and made again when the
+// window moves to a screen of another scale.
+#define UI_FONT_MAX_SIZE 48
+static Font  g_size_font[UI_FONT_MAX_SIZE + 1];
+static float g_size_font_scale = 0.0f;
+
+static void unload_size_fonts(void)
+{
+    for (int i = 0; i <= UI_FONT_MAX_SIZE; i++) {
+        if (g_size_font[i].texture.id != 0) UnloadFont(g_size_font[i]);
+        g_size_font[i] = (Font){ 0 };
+    }
+}
+
+// Called once a frame, before anything is measured or drawn: a font made
+// for one scale must not be thrown away part-way through a frame that has
+// used it.
+static void check_font_scale(void)
+{
+    float scale = GetWindowScaleDPI().x;
+    if (scale <= 0.0f) scale = 1.0f;
+    if (scale != g_size_font_scale) {
+        unload_size_fonts();
+        g_size_font_scale = scale;
+    }
+}
+
+static const Font *font_for(int size)
+{
+    if (size < 1 || size > UI_FONT_MAX_SIZE || g_size_font_scale <= 0.0f) return &g_font;
+    Font *f = &g_size_font[size];
+    if (f->texture.id == 0) {
+        int cp[95];
+        for (int c = 0x20; c <= 0x7E; c++) cp[c - 0x20] = c;
+        *f = LoadFontEx(g_font_path, (int) lroundf((float) size * g_size_font_scale), cp, 95);
+        if (f->texture.id == 0) {
+            *f = (Font){ 0 };
+            return &g_font;
+        }
+        SetTextureFilter(f->texture, TEXTURE_FILTER_BILINEAR);
+    }
+    return f;
+}
+
 static void draw_text(const char *s, int x, int y, int size, Color c)
 {
     if (g_font_loaded)
-        DrawTextEx(g_font, s, (Vector2){ (float) x, (float) y }, (float) size,
+        DrawTextEx(*font_for(size), s, (Vector2){ (float) x, (float) y }, (float) size,
                    g_font_spacing, c);
     else
         DrawText(s, x, y, size, c);
@@ -200,7 +255,7 @@ static void draw_text(const char *s, int x, int y, int size, Color c)
 static int text_width(const char *s, int size)
 {
     if (g_font_loaded)
-        return (int) MeasureTextEx(g_font, s, (float) size, g_font_spacing).x;
+        return (int) MeasureTextEx(*font_for(size), s, (float) size, g_font_spacing).x;
     return MeasureText(s, size);
 }
 
@@ -849,7 +904,10 @@ int main(int argc, char **argv)
     view_pass(g_npass - 1);
 
     SetTraceLogLevel(LOG_NONE);
-    SetConfigFlags(FLAG_WINDOW_RESIZABLE);
+    // HIGHDPI draws at the screen's own resolution on a Retina display, where
+    // without it the window is drawn at half that and stretched, and every
+    // edge of the text with it. Positions and sizes stay in window points.
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_WINDOW_HIGHDPI);
     InitWindow(1280, 800, "telemetry_browser");
     SetTargetFPS(60);
     g_font_loaded = load_ui_font();
@@ -858,6 +916,7 @@ int main(int argc, char **argv)
     int   slider_drag = 0;
 
     while (!WindowShouldClose()) {
+        check_font_scale();
         const int sw = GetScreenWidth(), sh = GetScreenHeight();
         const int plot_x = LEFT_W + 10;
         const int plot_w = sw - plot_x - 12;
@@ -1183,6 +1242,7 @@ int main(int argc, char **argv)
         EndDrawing();
     }
 
+    unload_size_fonts();
     CloseWindow();
     free_samples();
     return 0;

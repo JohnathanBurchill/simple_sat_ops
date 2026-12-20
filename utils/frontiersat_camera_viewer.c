@@ -1587,6 +1587,7 @@ static void unload_textures(capture_t *caps, int n)
 static Font  g_ui_font;
 static int   g_ui_font_loaded = 0;
 static float g_ui_font_spacing = 1.0f;
+static char  g_ui_font_path[1024];
 
 static int load_ui_font(void)
 {
@@ -1603,15 +1604,18 @@ static int load_ui_font(void)
     snprintf(cands[n++], sizeof cands[0], "assets/SourceCodePro-Regular.ttf");
     snprintf(cands[n++], sizeof cands[0], "../assets/SourceCodePro-Regular.ttf");
 
-    // Load the printable-ASCII range at a large base size and let raylib scale
-    // it down per draw with bilinear filtering, so small text stays crisp.
+    // The printable-ASCII range at a large base size, for the globe's labels,
+    // which come in sizes of their own: mipmapped, so shrinking it to them
+    // samples a level near the size drawn instead of skipping texels.
     int cp[95];
     for (int c = 0x20; c <= 0x7E; c++) cp[c - 0x20] = c;
     for (int i = 0; i < n; i++) {
         if (!FileExists(cands[i])) continue;
         g_ui_font = LoadFontEx(cands[i], 48, cp, 95);
         if (g_ui_font.texture.id != 0) {
-            SetTextureFilter(g_ui_font.texture, TEXTURE_FILTER_BILINEAR);
+            GenTextureMipmaps(&g_ui_font.texture);
+            SetTextureFilter(g_ui_font.texture, TEXTURE_FILTER_TRILINEAR);
+            snprintf(g_ui_font_path, sizeof g_ui_font_path, "%s", cands[i]);
             return 1;
         }
     }
@@ -1619,12 +1623,69 @@ static int load_ui_font(void)
     return 0;
 }
 
+// The viewer's own text is drawn from a font made at the size it is drawn
+// at, times the display's pixel scale (2 on a Retina screen), so each glyph
+// lands on whole screen pixels just as the font's outlines were smoothed into
+// them. The one 48-pixel font shrunk to every size drawn here came out
+// ragged: sampling a texture shrunk three or four times skips most of it. A
+// size is made the first time it is drawn, and made again when the window
+// moves to a screen of another scale.
+#define UI_FONT_MAX_SIZE 48
+static Font  g_size_font[UI_FONT_MAX_SIZE + 1];
+static float g_size_font_scale = 0.0f;
+
+static void unload_size_fonts(void)
+{
+    for (int i = 0; i <= UI_FONT_MAX_SIZE; i++) {
+        if (g_size_font[i].texture.id != 0) UnloadFont(g_size_font[i]);
+        g_size_font[i] = (Font){ 0 };
+    }
+}
+
+// Called once a frame, before anything is measured or drawn: a font made for
+// one scale must not be thrown away part-way through a frame that has used it.
+static void check_font_scale(void)
+{
+    float scale = GetWindowScaleDPI().x;
+    if (scale <= 0.0f) scale = 1.0f;
+    if (scale != g_size_font_scale) {
+        unload_size_fonts();
+        g_size_font_scale = scale;
+    }
+}
+
+static const Font *font_for(int size)
+{
+    if (size < 1 || size > UI_FONT_MAX_SIZE || g_size_font_scale <= 0.0f) return &g_ui_font;
+    Font *f = &g_size_font[size];
+    if (f->texture.id == 0) {
+        int cp[95];
+        for (int c = 0x20; c <= 0x7E; c++) cp[c - 0x20] = c;
+        *f = LoadFontEx(g_ui_font_path, (int) lroundf((float) size * g_size_font_scale), cp, 95);
+        if (f->texture.id == 0) {
+            *f = (Font){ 0 };
+            return &g_ui_font;
+        }
+        SetTextureFilter(f->texture, TEXTURE_FILTER_BILINEAR);
+    }
+    return f;
+}
+
 static void draw_text(const char *s, int x, int y, int size, Color c)
 {
     if (g_ui_font_loaded)
-        DrawTextEx(g_ui_font, s, (Vector2){ (float) x, (float) y }, (float) size, g_ui_font_spacing, c);
+        DrawTextEx(*font_for(size), s, (Vector2){ (float) x, (float) y }, (float) size,
+                   g_ui_font_spacing, c);
     else
         DrawText(s, x, y, size, c);
+}
+
+// Width of a string as draw_text would render it.
+static int text_width(const char *s, int size)
+{
+    if (g_ui_font_loaded)
+        return (int) MeasureTextEx(*font_for(size), s, (float) size, g_ui_font_spacing).x;
+    return MeasureText(s, size);
 }
 
 // The favourite mark: a five-pointed star centred on (cx, cy), r the radius
@@ -2060,7 +2121,10 @@ int main(int argc, char **argv)
     if (newer[0]) fprintf(stderr, "frontiersat_camera_viewer: %s.\n", newer);
 
     SetTraceLogLevel(LOG_NONE);
-    SetConfigFlags(FLAG_WINDOW_RESIZABLE);
+    // HIGHDPI draws at the screen's own resolution on a Retina display, where
+    // without it the window is drawn at half that and stretched, and every
+    // edge of the text with it. Positions and sizes stay in window points.
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_WINDOW_HIGHDPI);
     InitWindow(1280, 800, "frontiersat_camera_viewer");
     SetTargetFPS(60);
     g_ui_font_loaded = load_ui_font();
@@ -2137,6 +2201,7 @@ int main(int argc, char **argv)
     float caption_left = 0.0f;
 
     while (!WindowShouldClose()) {
+        check_font_scale();
         capture_t *c = &caps[sel];
 
         // The picture's pane, which the mouse handling below and the drawing
@@ -2517,9 +2582,7 @@ int main(int argc, char **argv)
                 const char *title = c->sat_path[0] ? c->sat_path : "(satellite file unknown)";
                 draw_text(title, rx, 12, 20, RAYWHITE);
                 if (c->fav) {
-                    int tw = g_ui_font_loaded
-                           ? (int) MeasureTextEx(g_ui_font, title, 20, g_ui_font_spacing).x
-                           : MeasureText(title, 20);
+                    int tw = text_width(title, 20);
                     draw_star(rx + tw + 18, 22, 9, FAV_GOLD);
                 }
             }
@@ -2567,9 +2630,7 @@ int main(int argc, char **argv)
                          "%sbrightness %d to %d%s", label[0] ? ", " : "", range_lo, range_hi,
                          range_by_hand ? " (by hand)" : " (auto)");
             if (label[0]) {
-                int lw = g_ui_font_loaded
-                       ? (int) MeasureTextEx(g_ui_font, label, 15, g_ui_font_spacing).x
-                       : MeasureText(label, 15);
+                int lw = text_width(label, 15);
                 if (full) {
                     DrawRectangle(sw - lw - 24, 0, lw + 24, 30, (Color){ 0, 0, 0, 170 });
                     draw_text(label, sw - lw - 12, 7, 15, FAV_GOLD);
@@ -2674,6 +2735,7 @@ int main(int argc, char **argv)
     beacon_attitude_free();
     unload_textures(caps, ncaps);
     UnloadShader(range_shader);
+    unload_size_fonts();
     if (g_ui_font_loaded) UnloadFont(g_ui_font);
     CloseWindow();
 
