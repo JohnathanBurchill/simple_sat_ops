@@ -73,6 +73,7 @@ for most often:
 | Tool | What it does |
 |------|--------------|
 | `next_in_queue` | Print upcoming overpasses from a file of TLEs (no hardware needed). |
+| `pass_folder` | Print the next pass's folder, making it if needed, for a `cdpass` shell function to cd into. |
 | `sdr_probe` | Report the attached SDR(s) and the RX/TX ports `simple_sat_ops` will use. |
 | `packet_browser` | ncurses explorer over the decoded-packet database; reconstructs and exports downlinked files. |
 | `packet_query` | Non-interactive query of the same database from the shell (scripts, JSON/CSV export); a bare token (date, observation id, text) is a free-text search. |

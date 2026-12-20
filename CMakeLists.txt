@@ -423,6 +423,15 @@ add_executable(hmac_keyfile_selftest
 target_include_directories(hmac_keyfile_selftest PRIVATE ${UNIT_TESTS_INCLUDE})
 list(APPEND SSO_TARGETS hmac_keyfile_selftest)
 
+# Pass-folder lookup self-test: the Operations/<yyyymmdd>/<hhmm>LT name for
+# an AOS, reuse of a folder within 10 minutes, the newest-TLE pick, and the
+# TLE copy. Works in a scratch tree under $TMPDIR; no extra libs.
+add_executable(pass_lookup_selftest
+               unit_tests/pass_lookup_selftest.c src/control/pass_lookup.c
+               src/ipc/sso_paths.c)
+target_include_directories(pass_lookup_selftest PRIVATE ${UNIT_TESTS_INCLUDE})
+list(APPEND SSO_TARGETS pass_lookup_selftest)
+
 # Curses test runner: walks the *_selftest binaries built above (and
 # any added later in this file), parses TAP from their stdout, and
 # renders a collapsible group view. Requires ncurses; if not present
@@ -1397,6 +1406,14 @@ if (SGP4SDP4_LIB)
     target_link_libraries(next_in_queue PRIVATE ${SGP4SDP4_LIB} m)
     list(APPEND SSO_TARGETS next_in_queue)
 
+    # Print (and make, if missing) the folder for the next pass, for a shell
+    # function to cd into. Shares the TLE pick and the folder rule with
+    # simple_sat_ops through pass_lookup.c.
+    add_executable(pass_folder apps/pass_folder.c src/control/pass_lookup.c
+                   src/orbit/prediction.c src/orbit/oem.c src/ipc/sso_paths.c)
+    target_link_libraries(pass_folder PRIVATE ${SGP4SDP4_LIB} m)
+    list(APPEND SSO_TARGETS pass_folder)
+
     # Toy orbit-decay estimator
     add_executable(lifetime apps/lifetime.c
                    src/orbit/prediction.c src/orbit/oem.c src/orbit/tle_csv.c)
@@ -1506,7 +1523,8 @@ if (NCURSES_FOUND AND SGP4SDP4_LIB AND OPENSSL_FOUND)
                    src/ui/keybindings.c
                    src/ui/ui_textfield.c
                    src/ui/live_waterfall.c
-                   src/control/pass_session.c src/control/scan_sky.c
+                   src/control/pass_session.c src/control/pass_lookup.c
+                   src/control/scan_sky.c
                    src/control/tracking.c src/control/operator_ipc.c
                    src/control/operator_audio.c
                    src/audio/ogg_stream.c

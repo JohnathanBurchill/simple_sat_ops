@@ -40,15 +40,6 @@ typedef struct state state_t;
 // setup and the operator's prediction panel.
 #define MAX_MINUTES_TO_PREDICT ((7 * 1440))
 
-// Recursively scan `dir` for *.tle files; return the newest-mtime path via
-// out_path. Returns 0 on success, -1 if dir is unreadable or empty of TLEs.
-int find_newest_tle_recursive(const char *dir, char *out_path, size_t out_cap,
-                              time_t *best_mtime);
-
-// Read the satellite name (line 0) from a 3-line TLE file into `out`.
-// Returns 0 on success, -1 on read failure.
-int read_tle_name(const char *tle_path, char *out, size_t out_cap);
-
 // Create (or adopt) this pass's dated output folder, point
 // Operations/current at it, and stash the path in state->op.pass_folder.
 void setup_pass_folder(state_t *state, double jul_utc_now);

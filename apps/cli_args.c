@@ -27,6 +27,7 @@
 #include "frontiersat.h"
 #include "hmac_keyfile.h"
 #include "keybindings.h"
+#include "pass_lookup.h"
 #include "pass_session.h"
 #include "prediction.h"
 #include "sdr_backend.h"
