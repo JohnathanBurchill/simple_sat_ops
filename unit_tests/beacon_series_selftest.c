@@ -34,6 +34,12 @@
         modes 3 to 6.
       - the derived entries: the field magnitude against the components,
         the unpacked modes, and the fault count.
+      - the blob v5+ fields, read from two real v6 beacons (one live, one
+        stored) against values decoded from their bytes by hand; refused
+        on a v4 beacon, a basic one, and a v6 one with its type byte
+        flipped, all of which have text where those fields are; the
+        Kalman filter's fields refused outside estimation modes 5 and 6;
+        and the ADCS's refused when it was silent.
       - lookup by key, and a truncated payload.
 
     Exit status: 0 = all tests passed, non-zero = failure.
@@ -70,9 +76,8 @@ static const char EXT_HEX[] =
     "D0D86221D001300EF28F0FF0300E42506000600E425000006000080BA0004014531"
     "8700000005047B0D050C080BDB0403F0BAFB3A00F7FFFCFF0000B11A7F0A460E";
 
-static size_t ext_fixture(uint8_t *buf, size_t cap)
+static size_t unhex(const char *h, uint8_t *buf, size_t cap)
 {
-    const char *h = EXT_HEX;
     size_t n = 0;
     while (h[0] != '\0' && h[1] != '\0' && n < cap) {
         unsigned v = 0;
@@ -82,6 +87,37 @@ static size_t ext_fixture(uint8_t *buf, size_t cap)
     }
     return n;
 }
+
+static size_t ext_fixture(uint8_t *buf, size_t cap)
+{
+    return unhex(EXT_HEX, buf, cap);
+}
+
+// Two real blob v6 beacons (type 0x21), the pair the beacon_cts1 selftest
+// carries: V6_LIVE_HEX is row 1903302 of the operational packet database,
+// a live " X6" beacon received 2026-11-30T17:31:20.911Z; V6_HIST_HEX is row
+// 1925692, a stored " S6" one made at 2026-12-01T06:46:41Z, during an MPI
+// run flown at pitch -60. The v5 values expected below were read out of
+// their bytes by hand with an awk script, walking the blob's own struct
+// (COMMS_beacon_extended_packet_v5plus_t) from byte 84, where the friendly
+// message was. That is where the live beacon's bulk-download field, 32
+// bytes in, holds 61 97 ab: the start of the SHA-256 of the file our
+// uplink asked to have sent, which places the block from outside.
+static const char V6_LIVE_HEX[] =
+    "214354533102009BCE1C000E14160014F4822DA201000001012900250059000000"
+    "010205380500040BAE3D5E2807A106C60E0000A3000000000000000000000000000"
+    "0000000000002080000040201020000000204AC04BCFB02FEEB033100ACFFA3FF48"
+    "FFC7FF58FF2400003C000000000000006197AB000000000000002058360019E43C9D"
+    "0000000000000000000000000000000000000000000000000080FBFEFC0066310700"
+    "0020040404040404040405F47D01B5041700FFFF030003000600FCFFD1FF";
+
+static const char V6_HIST_HEX[] =
+    "214354533102003FE3F40291CF260084065B30A20100000101A5006C0029090000"
+    "010218F20500040B2B3B4C1708EF08C60E0000B3110000C1010000D0010000A301"
+    "0000B5010000A50A000004020101020000020F770016FF69FE01F9EF0977FFF400"
+    "B6FFDAFF74FFFDFFC969006F1AF9FF03000000000000000000000020533600194C"
+    "3A0C841C41001D00471C4E002700471CAE01D000321A3B001D00008043FE490356"
+    "31870000101D1F0E19655D1156B4F899F830F51E00FEFFFDFF1400530098E813F6";
 
 // A basic beacon, for the "this field is in both" and "this one is not"
 // halves of the catalogue. Values are distinct from the extended
@@ -552,6 +588,114 @@ static void test_derived_modes_and_faults(void)
             all_faults);
 }
 
+static void test_v5_fields(void)
+{
+    uint8_t live[256], hist[256];
+    const size_t nl = unhex(V6_LIVE_HEX, live, sizeof live);
+    const size_t nh = unhex(V6_HIST_HEX, hist, sizeof hist);
+    tap_okf(nl == sizeof(COMMS_beacon_extended_packet_t)
+            && nh == sizeof(COMMS_beacon_extended_packet_t),
+            "v5 fixtures: %zu and %zu bytes", nl, nh);
+
+    // Hand-decoded, exact: each value is a whole number of the field's
+    // own raw unit, scaled.
+    const struct { const char *key; double live, hist; } cases[] = {
+        { "tcmd_distinct",  4.0,            15.0           },
+        { "since_sync",     1196.0 / 3600.0, 119.0 / 3600.0 },
+        { "gnss_w",         0.0,            2.01           },
+        { "adcs_w",         0.60,           1.05           },
+        { "solar4_v",       0.0,            6.767          },
+        { "solar4_i",       0.0,           -7.0            },
+        { "wheel_x",       -1092.0,        -234.0          },
+        { "wheel_y",       -510.0,         -407.0          },
+        { "wheel_z",        1003.0,        -1791.0         },
+        { "point_err",      0.49,           25.43          },
+        { "innov_x",       -0.0084,        -0.0137         },
+        { "innov_y",       -0.0093,         0.0244         },
+        { "innov_z",       -0.0184,        -0.0074         },
+        { "gbias_x",       -0.057,         -0.038          },
+        { "gbias_y",       -0.168,         -0.140          },
+        { "gbias_z",        0.036,         -0.003          },
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        int ok_l = 0, ok_h = 0;
+        const double gl = must_read(cases[i].key, live, nl, &ok_l);
+        const double gh = must_read(cases[i].key, hist, nh, &ok_h);
+        tap_okf(ok_l && ok_h
+                && fabs(gl - cases[i].live) < 1e-9 && fabs(gh - cases[i].hist) < 1e-9,
+                "v5 value: %s is %.6g live, %.6g stored (want %.6g, %.6g)%s",
+                cases[i].key, gl, gh, cases[i].live, cases[i].hist,
+                ok_l && ok_h ? "" : " [not read]");
+    }
+
+    // The fields every extended beacon has still read from a v5+ one: the
+    // stored beacon's pitch is the -60 that MPI run was flown at.
+    int ok = 0;
+    const double pitch = must_read("pitch", hist, nh, &ok);
+    tap_okf(ok && fabs(pitch - -59.92) < 1e-9,
+            "v5: the shared fields still read (pitch %.2f deg)", pitch);
+
+    // Every other beacon has its friendly message where the v5 fields
+    // are, so none of them may be read from one: the v4 fixture's says
+    // "Hello from CalgaryToSpace FrontierSat", a basic beacon's is
+    // zeros here, and a v6 beacon whose type byte has a bit flipped to
+    // 0x20 still passes the length-and-name sniff.
+    uint8_t v4[256], basic[140], flipped[256];
+    const size_t n4 = ext_fixture(v4, sizeof v4);
+    const size_t nb = basic_fixture(basic);
+    memcpy(flipped, live, nl);
+    flipped[0] = COMMS_PACKET_TYPE_BEACON_EXTENDED;
+    int n_v5 = 0, leaked = 0;
+    for (size_t i = 0; i < BEACON_SERIES_FIELD_N; i++) {
+        const bs_field_t *f = &BEACON_SERIES_FIELDS[i];
+        if (f->ext_only != 2) continue;
+        n_v5++;
+        double v = 0.0;
+        if (beacon_series_value(f, v4, n4, &v))      { printf("# %s read from a v4 beacon\n", f->key); leaked++; }
+        if (beacon_series_value(f, basic, nb, &v))   { printf("# %s read from a basic beacon\n", f->key); leaked++; }
+        if (beacon_series_value(f, flipped, nl, &v)) { printf("# %s read from a type-flipped beacon\n", f->key); leaked++; }
+    }
+    tap_okf(n_v5 == (int) (sizeof cases / sizeof cases[0]) && leaked == 0,
+            "v5: all %d v5 fields refused on a v4, a basic and a type-flipped "
+            "beacon (%d read anyway)", n_v5, leaked);
+
+    // The Kalman filter's innovation and gyro bias only exist in its two
+    // estimation modes; the wheel speeds in every mode.
+    const size_t st = offsetof(COMMS_beacon_extended_packet_t,
+                               adcs_current_state_1);
+    uint8_t t[256];
+    for (unsigned mode = 0; mode <= 7; mode++) {
+        memcpy(t, hist, nh);
+        t[st] = (uint8_t) ((t[st] & 0xF0) | mode);
+        int ok_i = 0, ok_b = 0, ok_w = 0;
+        must_read("innov_x", t, nh, &ok_i);
+        must_read("gbias_z", t, nh, &ok_b);
+        must_read("wheel_x", t, nh, &ok_w);
+        const int want = (mode == 5 || mode == 6);
+        tap_okf(ok_i == want && ok_b == want && ok_w == 1,
+                "v5 precondition: estimation mode %u has %s Kalman innovation and "
+                "gyro bias, and always wheel speeds", mode, want ? "a" : "no");
+    }
+
+    // A silent ADCS: its own fields go, the EPS's and the OBC's stay.
+    memcpy(t, hist, nh);
+    memset(t + st, 0, 6);
+    const char *gone[] = { "wheel_x", "point_err", "adcs_w", "innov_y", "gbias_x" };
+    const char *stay[] = { "gnss_w", "tcmd_distinct", "since_sync", "solar4_v" };
+    int wrong = 0;
+    for (size_t i = 0; i < sizeof gone / sizeof gone[0]; i++) {
+        must_read(gone[i], t, nh, &ok);
+        if (ok) { printf("# %s read from a silent ADCS\n", gone[i]); wrong++; }
+    }
+    for (size_t i = 0; i < sizeof stay / sizeof stay[0]; i++) {
+        must_read(stay[i], t, nh, &ok);
+        if (!ok) { printf("# %s lost with the ADCS\n", stay[i]); wrong++; }
+    }
+    tap_okf(wrong == 0,
+            "v5 precondition: a silent ADCS takes its own fields and no others "
+            "(%d wrong)", wrong);
+}
+
 static void test_lengths_that_are_not_beacons(void)
 {
     // Nothing reads a field out of a payload whose length is not one a
@@ -587,6 +731,7 @@ int main(void)
     test_sentinels();
     test_preconditions();
     test_derived_modes_and_faults();
+    test_v5_fields();
     test_lengths_that_are_not_beacons();
     return tap_done();
 }

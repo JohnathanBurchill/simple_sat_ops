@@ -20,7 +20,9 @@
 
     The basic beacon and the extended (blob) one share their first 130
     bytes field for field, so most of the catalogue applies to both; the
-    entries past that are marked as the extended beacon's alone.
+    entries past that are marked as the extended beacon's alone. From
+    blob v5 (packet type 0x21) the extended beacon's friendly message
+    holds fields of its own, marked as that beacon's alone in turn.
 
     Copyright (C) 2026  Johnathan K Burchill
 
@@ -97,6 +99,9 @@ typedef enum {
     BS_NEEDS_NOTHING = 0,
     BS_NEEDS_ADCS,       // the ADCS answered its query at all
     BS_NEEDS_ATTITUDE,   // and was in an estimation mode that fills the angles
+    BS_NEEDS_EKF,        // and was in one of the two Kalman-filter estimation
+                         // modes (5 and 6), the only ones that make the
+                         // filter's innovation and gyro bias
 } bs_needs_t;
 
 // Which panel a field belongs under in a browser's field list. Purely
@@ -118,7 +123,9 @@ typedef struct {
     unsigned      off;        // byte offset into the packet
     bs_type_t     type;
     double        scale;      // raw value times this gives the unit
-    int           ext_only;   // 1 = the extended beacon carries it, not the basic one
+    int           ext_only;   // 1 = the extended beacon carries it, not the basic
+                              // one; 2 = only the extended beacon from blob v5
+                              // on (type 0x21), in its old friendly message
     bs_sentinel_t sentinel;
     bs_needs_t    needs;
     bs_group_t    group;

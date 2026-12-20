@@ -23,7 +23,10 @@
     not carry are marked "ext": only the extended-beacon blob downlinks
     the ADCS state, the attitude and the per-channel solar
     measurements, so those series exist only for the stretch of the
-    mission where the blob was running.
+    mission where the blob was running. Fields marked "v5" came with
+    blob v5 (2026-11-03, packet type 0x21) -- the wheel speeds, the
+    pointing error, the Kalman filter's innovation and gyro bias, the
+    ADCS and GNSS power, the fifth solar channel -- and exist from then.
 
     What is NOT plotted, deliberately: a field whose value in a packet
     is a subsystem's "no reading" marker (the blob's -9999, a dead
@@ -32,12 +35,21 @@
     had nothing to tell us rather than that it reported minus ten
     thousand volts.
 
-    Time: the axis is real time, and the beacons arrive in clumps -- a
-    few minutes of them per pass, then hours of nothing. So no line is
-    drawn across a gap longer than a few minutes, and [ and ] jump from
-    one clump to the next, which is the navigation that actually
-    matches the data. The moments are ground reception times, the same
-    clock the rest of these tools use.
+    Time: the axis is real time, and the beacons heard live arrive in
+    clumps -- a few minutes of them per pass, then hours of nothing. So
+    no line is drawn across a gap longer than a few minutes, and [ and ]
+    jump from one pass to the next, which is the navigation that
+    actually matches the data. A live beacon's moment is its ground
+    reception time, the same clock the rest of these tools use.
+
+    From blob v5 the satellite also stores its beacons on board and
+    sends runs of them back later, so the orbit between passes fills in.
+    A stored beacon is placed at the time the satellite's own clock gave
+    it, which can be hours before it was heard; one stored before that
+    clock was set has no time and is left out, and so is the stored
+    copy of a beacon that was also heard live. The passes [ and ] step
+    through are found from the live beacons alone. In the CSV the beacon
+    column says basic, ext, or history.
 
     Keys:
       click panel  focus it                      - =          fewer / more panels
@@ -129,23 +141,26 @@ int main(int argc, char **argv)
 #define PASS_PAD_MS   (4.0 * 60.0 * 1000.0)
 #define MIN_SPAN_MS   (10.0 * 1000.0)
 
-// One beacon: when it arrived and its bytes. The whole payload is kept
-// rather than the fields pulled out at load time, so ticking a new
-// field costs no reload.
+// One beacon: when it was made and its bytes -- the moment it arrived,
+// or for a stored one the satellite's own time for it. The whole payload
+// is kept rather than the fields pulled out at load time, so ticking a
+// new field costs no reload.
 typedef struct {
     double   ts_ms;
     uint16_t len;
     uint8_t  is_ext;
+    uint8_t  is_hist;        // stored on board and sent back later
     uint8_t  payload[204];   // 198 or 202 for extended, 130 or 134 for basic
 } sample_t;
 
 static sample_t *g_s   = NULL;
 static int       g_n   = 0;
 static int       g_nb  = 0;   // of those: basic beacons
-static int       g_nx  = 0;   // of those: extended ones
+static int       g_nx  = 0;   // of those: extended ones heard live
+static int       g_nh  = 0;   // of those: extended ones stored and sent back
 
-// The passes, as index ranges into g_s.
-typedef struct { int first, last; } pass_t;
+// The passes, as the times of their first and last beacon heard live.
+typedef struct { double t0, t1; } pass_t;
 static pass_t *g_pass  = NULL;
 static int     g_npass = 0;
 
@@ -279,23 +294,31 @@ static void fmt_utc_short(double ts_ms, char *out, size_t n)
 
 static void free_samples(void)
 {
-    free(g_s);    g_s = NULL;    g_n = 0; g_nb = 0; g_nx = 0;
+    free(g_s);    g_s = NULL;    g_n = 0; g_nb = 0; g_nx = 0; g_nh = 0;
     free(g_pass); g_pass = NULL; g_npass = 0;
 }
 
-// Split the loaded samples into passes: runs of beacons no further
-// apart than PASS_GAP_MS.
+// Split the beacons heard live into passes: runs of them no further
+// apart than PASS_GAP_MS. The stored ones are left out. They fill the
+// orbit between passes with hardly a gap, and counted in, they would run
+// a week of passes together into one.
 static void build_passes(void)
 {
     free(g_pass);
     g_pass = NULL;
     g_npass = 0;
-    if (g_n == 0) return;
     int cap = 0;
     int i = 0;
     while (i < g_n) {
-        int j = i;
-        while (j + 1 < g_n && g_s[j + 1].ts_ms - g_s[j].ts_ms <= PASS_GAP_MS) j++;
+        if (g_s[i].is_hist) { i++; continue; }
+        const double t0 = g_s[i].ts_ms;
+        double t1 = t0;
+        int j = i + 1;
+        for (; j < g_n; j++) {
+            if (g_s[j].is_hist) continue;
+            if (g_s[j].ts_ms - t1 > PASS_GAP_MS) break;
+            t1 = g_s[j].ts_ms;
+        }
         if (g_npass == cap) {
             int ncap = cap ? cap * 2 : 128;
             pass_t *t = (pass_t *) realloc(g_pass, (size_t) ncap * sizeof *t);
@@ -303,18 +326,72 @@ static void build_passes(void)
             g_pass = t;
             cap = ncap;
         }
-        g_pass[g_npass].first = i;
-        g_pass[g_npass].last  = j;
+        g_pass[g_npass].t0 = t0;
+        g_pass[g_npass].t1 = t1;
         g_npass++;
-        i = j + 1;
+        i = j;
     }
+}
+
+static int cmp_double(const void *a, const void *b)
+{
+    const double p = *(const double *) a, q = *(const double *) b;
+    return (p > q) - (p < q);
+}
+
+static int cmp_sample_time(const void *a, const void *b)
+{
+    return cmp_double(&((const sample_t *) a)->ts_ms,
+                      &((const sample_t *) b)->ts_ms);
+}
+
+// A stored beacon has the bytes of one that may also have been heard
+// live when it was made, bar end_message, and is dated differently: by
+// the satellite's clock rather than by its reception. Both carry the
+// same moment on the satellite's clock, so drop the stored copy of any
+// beacon heard live, as beacon_attitude does. Only blob v5 on stores
+// beacons, so only its live ones are looked at.
+static void drop_history_heard_live(void)
+{
+    int nl = 0;
+    for (int k = 0; k < g_n; k++)
+        if (!g_s[k].is_hist
+            && g_s[k].payload[0] == COMMS_PACKET_TYPE_BEACON_EXTENDED_V5PLUS) nl++;
+    if (nl == 0) return;
+    double *live = (double *) malloc((size_t) nl * sizeof *live);
+    if (live == NULL) return;
+    nl = 0;
+    for (int k = 0; k < g_n; k++) {
+        if (g_s[k].is_hist
+            || g_s[k].payload[0] != COMMS_PACKET_TYPE_BEACON_EXTENDED_V5PLUS) continue;
+        COMMS_beacon_extended_packet_t b;
+        memcpy(&b, g_s[k].payload, sizeof b);
+        live[nl++] = (double) b.unix_epoch_time_ms;
+    }
+    qsort(live, (size_t) nl, sizeof *live, cmp_double);
+
+    // A stored beacon's ts_ms is already its satellite clock time.
+    int m = 0;
+    for (int k = 0; k < g_n; k++) {
+        if (g_s[k].is_hist
+            && bsearch(&g_s[k].ts_ms, live, (size_t) nl, sizeof *live, cmp_double) != NULL) {
+            g_nh--;
+            continue;
+        }
+        if (m != k) g_s[m] = g_s[k];
+        m++;
+    }
+    g_n = m;
+    free(live);
 }
 
 // Every beacon in the database, in time order. Both kinds: the basic
 // beacon is recognised by its stored type, the extended one by its
 // shape, because the extended beacons decoded before the ground station
 // knew that packet type are stored as "unknown" (the same reason
-// packet_browser has its own predicate for them).
+// packet_browser has its own predicate for them). The extended ones are
+// of both types, 0x20 from blob versions 2 to 4 and 0x21 from v5 on,
+// live (" X") and, from v5, stored on board and sent back later (" S").
 static int load_samples(const char *db_path)
 {
     free_samples();
@@ -348,9 +425,9 @@ static int load_samples(const char *db_path)
         "WHERE rs_errs != -2 AND crc_status != 0 "
         "  AND ((packet_type = 1 AND length(payload) IN (130, 134)) "
         "       OR (length(payload) IN (198, 202) "
-        "           AND substr(payload, 1, 1) = x'20' "
+        "           AND substr(payload, 1, 1) IN (x'20', x'21') "
         "           AND (substr(payload, 2, 4) = x'43545331' "
-        "                OR substr(payload, 127, 2) = x'2058'))) "
+        "                OR substr(payload, 127, 2) IN (x'2058', x'2053')))) "
         "ORDER BY ts_received";
 
     sqlite3_stmt *st = NULL;
@@ -375,6 +452,18 @@ static int load_samples(const char *db_path)
         // their CRC but hold noise out of the curves.
         if (!beacon_magic_intact(pl, (size_t) pln)) continue;
 
+        // A stored beacon was made up to hours before it was heard, so its
+        // time is the satellite's clock -- the only one it carries -- and
+        // one stored before that clock was ever set has no time at all.
+        const int is_hist = is_ext && beacon_ext_is_history(pl, (size_t) pln);
+        double ts_ms = sqlite3_column_double(st, 0);
+        if (is_hist) {
+            COMMS_beacon_extended_packet_t b;
+            memcpy(&b, pl, sizeof b);
+            if (b.last_time_sync_source_enum == 0) continue;
+            ts_ms = (double) b.unix_epoch_time_ms;
+        }
+
         if (g_n == cap) {
             int ncap = cap ? cap * 2 : 4096;
             sample_t *t = (sample_t *) realloc(g_s, (size_t) ncap * sizeof *t);
@@ -383,14 +472,18 @@ static int load_samples(const char *db_path)
             cap = ncap;
         }
         sample_t *s = &g_s[g_n++];
-        s->ts_ms  = sqlite3_column_double(st, 0);
-        s->len    = (uint16_t) pln;
-        s->is_ext = (uint8_t) (is_ext ? 1 : 0);
+        s->ts_ms   = ts_ms;
+        s->len     = (uint16_t) pln;
+        s->is_ext  = (uint8_t) (is_ext ? 1 : 0);
+        s->is_hist = (uint8_t) (is_hist ? 1 : 0);
         memcpy(s->payload, pl, (size_t) pln);
-        if (is_ext) g_nx++; else g_nb++;
+        if (is_hist) g_nh++; else if (is_ext) g_nx++; else g_nb++;
     }
     sqlite3_finalize(st);
     sqlite3_close(db);
+    drop_history_heard_live();
+    // The stored beacons go in where they were made, not where heard.
+    qsort(g_s, (size_t) g_n, sizeof *g_s, cmp_sample_time);
     build_passes();
     return g_n;
 }
@@ -458,7 +551,7 @@ static void panel_units(const panel_t *p, const char **left, const char **right)
 
 static const char *unit_name(const char *u)
 {
-    return u[0] ? u : "count";
+    return u[0] ? u : "no unit";
 }
 
 // Add field k to panel p. Returns 1 if it went in.
@@ -520,8 +613,8 @@ static void view_pass(int p)
     if (g_npass == 0) return;
     if (p < 0) p = 0;
     if (p >= g_npass) p = g_npass - 1;
-    g_t0 = g_s[g_pass[p].first].ts_ms - PASS_PAD_MS;
-    g_t1 = g_s[g_pass[p].last].ts_ms  + PASS_PAD_MS;
+    g_t0 = g_pass[p].t0 - PASS_PAD_MS;
+    g_t1 = g_pass[p].t1 + PASS_PAD_MS;
 }
 
 // The pass nearest the middle of the window, which is what [ and ]
@@ -533,8 +626,7 @@ static int current_pass(void)
     int best = 0;
     double bestd = 1e30;
     for (int p = 0; p < g_npass; p++) {
-        const double c = 0.5 * (g_s[g_pass[p].first].ts_ms
-                              + g_s[g_pass[p].last].ts_ms);
+        const double c = 0.5 * (g_pass[p].t0 + g_pass[p].t1);
         const double d = fabs(c - mid);
         if (d < bestd) { bestd = d; best = p; }
     }
@@ -779,7 +871,8 @@ static int export_csv(const char *path, const int *cols, int ncol)
         if (g_s[i].ts_ms < g_t0 || g_s[i].ts_ms > g_t1) continue;
         char ts[32];
         fmt_utc(g_s[i].ts_ms, ts, sizeof ts);
-        fprintf(fp, "%sZ,%s", ts, g_s[i].is_ext ? "ext" : "basic");
+        fprintf(fp, "%sZ,%s", ts,
+                g_s[i].is_hist ? "history" : g_s[i].is_ext ? "ext" : "basic");
         for (int k = 0; k < ncol; k++) {
             double v = 0.0;
             if (beacon_series_value(&BEACON_SERIES_FIELDS[cols[k]],
@@ -895,8 +988,9 @@ int main(int argc, char **argv)
         fprintf(stderr, "telemetry_browser: no beacons in the database.\n");
         return 1;
     }
-    fprintf(stderr, "telemetry_browser: %d beacons (%d basic, %d extended)"
-                    " over %d passes.\n", g_n, g_nb, g_nx, g_npass);
+    fprintf(stderr, "telemetry_browser: %d beacons (%d basic, %d extended, %d"
+                    " extended history) over %d passes.\n",
+            g_n, g_nb, g_nx, g_nh, g_npass);
 
     // Open on the last pass: the freshest telemetry is what an operator
     // coming off a pass wants to see, and the whole record is one key
@@ -1071,8 +1165,8 @@ int main(int argc, char **argv)
             if (got > 0) {
                 g_t0 = save0; g_t1 = save1;
                 snprintf(msg, sizeof msg,
-                         "reloaded: %d beacons (%d basic, %d extended)",
-                         g_n, g_nb, g_nx);
+                         "reloaded: %d beacons (%d basic, %d extended, %d history)",
+                         g_n, g_nb, g_nx, g_nh);
             } else {
                 snprintf(msg, sizeof msg, "reload found no beacons");
             }
@@ -1134,7 +1228,7 @@ int main(int argc, char **argv)
                 draw_text(f->key, 24, y + 3, 12,
                           slot >= 0 ? RAYWHITE : (Color){ 170, 170, 180, 255 });
                 if (f->ext_only)
-                    draw_text("ext", LEFT_W - 30, y + 4, 10,
+                    draw_text(f->ext_only == 2 ? "v5" : "ext", LEFT_W - 30, y + 4, 10,
                               (Color){ 120, 160, 200, 255 });
                 y += ROW_H;
             }

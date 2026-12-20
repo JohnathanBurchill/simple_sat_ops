@@ -31,6 +31,8 @@
 // one that works out where anything sits.
 #define B(member)  offsetof(COMMS_beacon_basic_packet_t, member)
 #define X(member)  offsetof(COMMS_beacon_extended_packet_t, member)
+// A blob v5+ field, inside the 42 bytes that were the friendly message.
+#define V5(member) (X(friendly_message) + offsetof(COMMS_beacon_ext_v5_fields_t, member))
 
 // The extended beacon duplicates the basic one's fields, so an offset
 // taken from either struct has to land in the same place. This is the
@@ -69,6 +71,12 @@ const bs_field_t BEACON_SERIES_FIELDS[] = {
       BS_NEEDS_NOTHING, BS_GROUP_POWER },
     { "eps_mode",     "EPS mode",               "",
       B(eps_mode_enum),             BS_U8,  1.0,   0, BS_SENT_U8_MAX,
+      BS_NEEDS_NOTHING, BS_GROUP_POWER },
+    { "adcs_w",       "ADCS power",             "W",
+      V5(adcs_total_power_consumed_cW), BS_U16, 0.01, 2, BS_SENT_NONE,
+      BS_NEEDS_ADCS, BS_GROUP_POWER },
+    { "gnss_w",       "GNSS receiver power",    "W",
+      V5(gnss_power_consumed_cW),   BS_U8,  0.01,  2, BS_SENT_NONE,
       BS_NEEDS_NOTHING, BS_GROUP_POWER },
 
     // ---- temperatures ----
@@ -116,6 +124,14 @@ const bs_field_t BEACON_SERIES_FIELDS[] = {
     { "obc_batt_v",   "battery voltage, OBC ADC", "V",
       X(obc_adc_battery_voltage_mV), BS_I16, 0.001, 1, BS_SENT_NONE,
       BS_NEEDS_NOTHING, BS_GROUP_HOUSEKEEPING },
+    { "tcmd_distinct", "distinct telecommands pending", "",
+      V5(distinct_tcmds_pending),   BS_U8,  1.0,   2, BS_SENT_NONE,
+      BS_NEEDS_NOTHING, BS_GROUP_HOUSEKEEPING },
+    // Clamped by the blob at 65535 s, so a flat top at 18.2 h means
+    // that long or longer.
+    { "since_sync",   "time since the clock was set", "h",
+      V5(duration_since_last_time_sync_sec), BS_U16, 1.0 / 3600.0, 2,
+      BS_SENT_NONE, BS_NEEDS_NOTHING, BS_GROUP_HOUSEKEEPING },
 
     // ---- the solar array, channel by channel (extended only) ----
     { "solar0_v",     "solar channel 0 in",     "V",
@@ -141,6 +157,12 @@ const bs_field_t BEACON_SERIES_FIELDS[] = {
       BS_NEEDS_NOTHING, BS_GROUP_SOLAR },
     { "solar3_i",     "solar channel 3 current in", "mA",
       X(eps_pcu_ch3_curr_in_mppt_mA), BS_I16, 1.0,   1, BS_SENT_EPS_I16,
+      BS_NEEDS_NOTHING, BS_GROUP_SOLAR },
+    { "solar4_v",     "solar channel 4 in",     "V",
+      V5(eps_pcu_ch4_volt_in_mppt_mV), BS_I16, 0.001, 2, BS_SENT_EPS_I16,
+      BS_NEEDS_NOTHING, BS_GROUP_SOLAR },
+    { "solar4_i",     "solar channel 4 current in", "mA",
+      V5(eps_pcu_ch4_curr_in_mppt_mA), BS_I16, 1.0,   2, BS_SENT_EPS_I16,
       BS_NEEDS_NOTHING, BS_GROUP_SOLAR },
     { "net_batt_w",   "net battery power, mean", "W",
       X(eps_total_avg_net_battery_power_cW), BS_I16, 0.01, 1, BS_SENT_EPS_I16,
@@ -204,6 +226,36 @@ const bs_field_t BEACON_SERIES_FIELDS[] = {
     { "css9",         "coarse sun sensor 9",    "",
       X(adcs_raw_css_9), BS_U8, 1.0, 1, BS_SENT_NONE,
       BS_NEEDS_ADCS, BS_GROUP_ADCS },
+    { "wheel_x",      "wheel speed X",          "rpm",
+      V5(adcs_wheel_speed_x_rpm), BS_I16, 1.0, 2, BS_SENT_NONE,
+      BS_NEEDS_ADCS, BS_GROUP_ADCS },
+    { "wheel_y",      "wheel speed Y",          "rpm",
+      V5(adcs_wheel_speed_y_rpm), BS_I16, 1.0, 2, BS_SENT_NONE,
+      BS_NEEDS_ADCS, BS_GROUP_ADCS },
+    { "wheel_z",      "wheel speed Z",          "rpm",
+      V5(adcs_wheel_speed_z_rpm), BS_I16, 1.0, 2, BS_SENT_NONE,
+      BS_NEEDS_ADCS, BS_GROUP_ADCS },
+    // The Kalman filter's own numbers, so only in its two modes: the
+    // innovation (measured less predicted, a difference of unit
+    // vectors, so it has no unit) and its estimate of the gyro bias.
+    { "innov_x",      "innovation X",           "",
+      V5(adcs_innovation_vector_x_en4), BS_I16, 0.0001, 2, BS_SENT_NONE,
+      BS_NEEDS_EKF, BS_GROUP_ADCS },
+    { "innov_y",      "innovation Y",           "",
+      V5(adcs_innovation_vector_y_en4), BS_I16, 0.0001, 2, BS_SENT_NONE,
+      BS_NEEDS_EKF, BS_GROUP_ADCS },
+    { "innov_z",      "innovation Z",           "",
+      V5(adcs_innovation_vector_z_en4), BS_I16, 0.0001, 2, BS_SENT_NONE,
+      BS_NEEDS_EKF, BS_GROUP_ADCS },
+    { "gbias_x",      "gyro bias X",            "deg/s",
+      V5(adcs_estimated_gyro_bias_x_mdeg_per_sec), BS_I16, 0.001, 2,
+      BS_SENT_NONE, BS_NEEDS_EKF, BS_GROUP_ADCS },
+    { "gbias_y",      "gyro bias Y",            "deg/s",
+      V5(adcs_estimated_gyro_bias_y_mdeg_per_sec), BS_I16, 0.001, 2,
+      BS_SENT_NONE, BS_NEEDS_EKF, BS_GROUP_ADCS },
+    { "gbias_z",      "gyro bias Z",            "deg/s",
+      V5(adcs_estimated_gyro_bias_z_mdeg_per_sec), BS_I16, 0.001, 2,
+      BS_SENT_NONE, BS_NEEDS_EKF, BS_GROUP_ADCS },
 
     // ---- how it was turning and where it was facing ----
     { "rate_norm",    "body rate, MEMS",        "deg/s",
@@ -227,6 +279,13 @@ const bs_field_t BEACON_SERIES_FIELDS[] = {
     { "yaw",          "yaw",                    "deg",
       X(adcs_estimated_yaw_angle_cdeg),   BS_I16, 0.01, 1, BS_SENT_NONE,
       BS_NEEDS_ATTITUDE, BS_GROUP_ATTITUDE },
+    // The angle between the commanded attitude and the estimated one.
+    // The blob says it means something only in a control mode that
+    // commands an attitude, and does not say which those are, so it is
+    // left to the reader to plot it beside the control mode.
+    { "point_err",    "pointing error",         "deg",
+      V5(adcs_pointing_error_cdeg), BS_U16, 0.01, 2, BS_SENT_NONE,
+      BS_NEEDS_ADCS, BS_GROUP_ATTITUDE },
 };
 
 const size_t BEACON_SERIES_FIELD_N =
@@ -234,6 +293,7 @@ const size_t BEACON_SERIES_FIELD_N =
 
 #undef B
 #undef X
+#undef V5
 
 const char *beacon_series_group_name(bs_group_t g)
 {
@@ -300,6 +360,11 @@ int beacon_series_value(const bs_field_t *f,
     const int is_basic = beacon_is_basic(payload, len);
     if (!is_ext && !is_basic) return 0;
     if (f->ext_only && !is_ext) return 0;
+    // The v5 fields sit where every other beacon has its friendly
+    // message, which is text: read from one of those, they would be
+    // letters taken for numbers.
+    if (f->ext_only == 2
+        && payload[0] != COMMS_PACKET_TYPE_BEACON_EXTENDED_V5PLUS) return 0;
 
     // No bounds check past this point, and it is the two tests above
     // that make one unnecessary. Both sniffs are length-gated -- a
@@ -326,6 +391,8 @@ int beacon_series_value(const bs_field_t *f,
         if (!st.reported) return 0;
         if (f->needs == BS_NEEDS_ATTITUDE
             && !beacon_ext_attitude_is_valid(payload, len)) return 0;
+        if (f->needs == BS_NEEDS_EKF
+            && st.estimation_mode != 5 && st.estimation_mode != 6) return 0;
     }
 
     double raw = 0.0;
