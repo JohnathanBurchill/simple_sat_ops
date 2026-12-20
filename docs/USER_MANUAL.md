@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on the `planner` branch, commit
-`ec9cd51` (2026-12-02). This is a working draft.
+`9d34a96` (2026-12-20). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -2356,6 +2356,33 @@ selected activity's fields.
   see what the field means. To aim an MPI run, select it and click a
   crossing. Scrolling zooms about the pointer; a sideways swipe, or
   dragging the background, pans. `?` lists every key.
+- **3D orbit** (or `O`) puts a globe in the timeline's place, with the
+  satellite's track at its height over the Earth for the timeline's
+  window (at least one orbit of it). The track is pale yellow in
+  sunlight and violet in the umbra, with the auroral regions and the
+  passes over the station in their timeline colours, each activity as
+  a band from its first command to its last, and the local time along
+  it. Right-click the track and choose from the same menu; the
+  activity goes at the time there rounded to the snap chosen above
+  the globe: 30 s, 1, 2, 5, 10 or 30 minutes on the clock, or half
+  orbits, orbits or days counted from the uplink pass's LOS (the
+  menu shows the time as `los+…`). Right-clicking a pass also offers
+  to make it the uplink pass, as double-clicking it does, and the
+  `‹ ›` beside **UPLINK** step to the pass before or after, moving the
+  view with it. Dragging turns the globe and scrolling zooms;
+  scrolling sideways, with shift, or the `‹ ›` beside **ORBIT** move
+  along the orbit. The globe is lit for the time under the pointer.
+  **Sun at left** puts the Sun straight to the left, as it stands now
+  (or, when now is off the track shown, at the track's middle), with
+  the line between day and night down the middle of the globe. It looks
+  from over the equator, and the Earth's axis leans as it does towards
+  or away from the Sun, by the Sun's declination (up to 23.4° at the
+  solstices); with north straight up the Sun would sit that far off
+  the left. **North up** stands the axis up again.
+  With the pointer on a pass, a line runs from the station to the
+  satellite, with the elevation drawn as an arc up from the ground
+  beneath it and the azimuth as an arc round from north, both labelled
+  at the station; the tooltip gives them too, with the range.
 - **Save agenda** downloads `YYYY-MM-DD-THHMML_agenda.txt`, the same
   file `w` saves in the terminal planner, with the plan in its `#:`
   lines. While the checks report an error its commands are held.
