@@ -276,14 +276,16 @@ _Static_assert(sizeof(COMMS_bulk_file_downlink_packet_t) == 200,
 // Versions 2 to 4 have this same layout; v3 and v4 only fixed how the
 // satellite works out the values it puts in it (v4 corrects the MPI
 // temperature average for negative temperatures, and counts the running
-// telecommand in pending_queued_tcmd_count). Versions 5 and 6 (type
+// telecommand in pending_queued_tcmd_count). Versions 5 to 7 (type
 // 0x21) keep every field at the same offset but one: the 42 bytes of
 // friendly_message hold COMMS_beacon_ext_v5_fields_t instead. Their
-// end_message is " X5" or " X6" on a live beacon and " S5" or " S6" on
-// a stored one sent back as history. In v5+, mpi_last_temperature_C's
-// -97 means the last MPI data is over 30 minutes old rather than an
-// error. So one decoder reads them all, and beacon_ext_version tells
-// them apart for the operator's benefit rather than to pick a layout.
+// end_message is " X5" to " X7" on a live beacon and " S5" to " S7" on
+// a stored one sent back as history; v7 changed nothing but the digit,
+// and sends the beacons v6 stored still marked " S6". In v5+,
+// mpi_last_temperature_C's -97 means the last MPI data is over 30
+// minutes old rather than an error. So one decoder reads them all, and
+// beacon_ext_version tells them apart for the operator's benefit rather
+// than to pick a layout.
 typedef struct {
     uint8_t packet_type; // COMMS_PACKET_TYPE_BEACON_EXTENDED, or _V5PLUS
 
@@ -338,7 +340,7 @@ typedef struct {
     // In v5+, COMMS_beacon_ext_v5_fields_t.
     char friendly_message[COMMS_BEACON_FRIENDLY_MESSAGE_SIZE];
 
-    char end_message[4]; // " X2" to " X6", or " S5"/" S6" (the blob version)
+    char end_message[4]; // " X2" to " X7", or " S5" to " S7" (the blob version)
 
     // ====== END OF BASIC BEACON PACKET (DUPLICATED) ========
 
