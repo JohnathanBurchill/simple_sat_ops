@@ -69,6 +69,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <inttypes.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -113,7 +114,15 @@ int main(int argc, char **argv)
 #endif
 #define WHEEL_LINES 3
 
-#define MAX_ROWS 1000
+// The main list holds a window of up to MAX_ROWS packets out of all the
+// ones that pass the filters, newest first. When the selection comes
+// within WINDOW_EDGE rows of either end of the window, and there are more
+// packets past that end, the window moves WINDOW_SLIDE rows that way, so
+// scrolling reaches every packet in the database while only one window
+// is held in memory. The command-group sub-view keeps the plain cap.
+#define MAX_ROWS     1000
+#define WINDOW_SLIDE 500
+#define WINDOW_EDGE  100
 
 typedef struct {
     sqlite3_int64 id;
@@ -169,6 +178,18 @@ static row_t  *rows = main_rows;
 static int     n_rows = 0;
 static int     sel    = 0;
 static int     top    = 0;
+
+// Where the main list's window starts. Unanchored, it starts at the
+// newest packet that passes the filters, so the 1 Hz poll shows new
+// arrivals at the top. Anchored, it starts at the packet whose key is
+// (win_ts, win_id) and runs older from there. win_off is how many
+// filtered packets are newer than the window, so rows can be numbered
+// from the newest; win_more_older says whether any lie past its far end.
+static int           win_anchored   = 0;
+static char          win_ts[40]     = "";
+static sqlite3_int64 win_id         = 0;
+static int           win_off        = 0;
+static int           win_more_older = 0;
 
 // Command-group sub-view state. `in_group` is 1 while it's up; the main
 // view's scroll position is parked in main_* and restored on return.
@@ -534,8 +555,106 @@ static void fill_row(sqlite3_stmt *stmt, row_t *r)
     trim_tcmd_crc_trailer(r);
 }
 
-// Run the current filter against the DB and refresh `rows` / `n_rows`.
-// Selection (`sel`) is preserved by row id where possible — feeling
+// A main-list query being put together: its SQL, and the text bound to
+// its ?1, ?2, ... in order. The search pattern lives here too because a
+// bound parameter has to outlive the binding.
+typedef struct {
+    char        sql[2048];
+    int         off;
+    const char *param[6];
+    int         n_params;
+    char        like_pattern[256];
+} list_sql_t;
+
+static void sql_add(list_sql_t *q, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(q->sql + q->off, sizeof q->sql - (size_t) q->off, fmt, ap);
+    va_end(ap);
+    // vsnprintf returns the would-be length, so clamp: a truncated write
+    // must not leave off past the end of the buffer for the next append.
+    if (n < 0 || q->off + n >= (int) sizeof q->sql)
+        q->off = (int) sizeof q->sql - 1;
+    else
+        q->off += n;
+}
+
+// Add a text parameter and return its number, for the ?N that uses it.
+static int sql_param(list_sql_t *q, const char *text)
+{
+    q->param[q->n_params++] = text;
+    return q->n_params;
+}
+
+// Start a query that selects `cols` from the packets passing the main
+// list's filters: the type, the capture origin, hidden errors, and the
+// search text.
+static void sql_filtered(list_sql_t *q, const char *cols)
+{
+    sql_add(q, "%s FROM packet WHERE 1=1", cols);
+    if (type_filter() != NULL) {
+        if (strcmp(type_filter(), "beacon_ext") == 0)
+            sql_add(q, " AND " BEACON_EXT_PREDICATE);
+        else
+            sql_add(q, " AND packet_type_name = ?%d", sql_param(q, type_filter()));
+    }
+    if (origin_filter() != NULL)
+        sql_add(q, " AND capture_origin = ?%d", sql_param(q, origin_filter()));
+    if (hide_errors) {
+        // Mirror row_has_error(): drop RS-uncorrectable / HMAC-mismatch /
+        // CRC-fail rows. These columns are always stored as ints (the
+        // -1 "not checked" sentinel included), never NULL, so a plain
+        // boolean test is safe — no COALESCE needed.
+        sql_add(q, " AND NOT (rs_errs = -2 OR hmac_ok = 0 OR crc_status = 0)");
+    }
+    if (like_text[0] != '\0') {
+        // A substring search over the decoded body, OR'd with a match on
+        // the capture's SatNOGS observation id — the trailing component of
+        // session_dir, anchored on the '/' so a longer number can't
+        // partial-match. A bare number isn't special: it searches the
+        // decoded text like any other term and also surfaces its
+        // observation. The raw text (obs id) is used twice, bound once.
+        snprintf(q->like_pattern, sizeof q->like_pattern, "%%%s%%", like_text);
+        int pat = sql_param(q, q->like_pattern);
+        int raw = sql_param(q, like_text);
+        sql_add(q, " AND (decoded_summary LIKE ?%d"
+                   " OR session_dir = ?%d OR session_dir LIKE '%%/' || ?%d)",
+                pat, raw, raw);
+    }
+}
+
+// Keep only the packet keyed (ts, id) and those older than it, or, with
+// `newer`, only those newer than it. The id breaks ties between packets
+// received in the same millisecond; the timestamp test comes first so
+// the timestamp index bounds the scan.
+static void sql_from_key(list_sql_t *q, const char *ts, sqlite3_int64 id,
+                         int newer)
+{
+    int p = sql_param(q, ts);
+    if (newer)
+        sql_add(q, " AND ts_received >= ?%d AND (ts_received > ?%d OR id > %lld)",
+                p, p, (long long) id);
+    else
+        sql_add(q, " AND ts_received <= ?%d AND (ts_received < ?%d OR id <= %lld)",
+                p, p, (long long) id);
+}
+
+static sqlite3_stmt *sql_prepare(sqlite3 *db, const list_sql_t *q)
+{
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, q->sql, -1, &stmt, NULL) != SQLITE_OK) {
+        sqlite3_finalize(stmt);
+        return NULL;
+    }
+    for (int i = 0; i < q->n_params; i++)
+        sqlite3_bind_text(stmt, i + 1, q->param[i], -1, SQLITE_TRANSIENT);
+    return stmt;
+}
+
+// Run the current filter against the DB and refresh `rows` / `n_rows`
+// with the window: from the anchor packet if there is one, else from the
+// newest. Selection (`sel`) is preserved by row id where possible — feeling
 // like the row "stays in place" across reloads is more important than
 // always landing on the freshest packet. If the previously-selected id
 // is gone, fall back to position 0. Only ever called for the main view
@@ -545,79 +664,26 @@ static void run_query(sqlite3 *db)
 {
     sqlite3_int64 prev_id = (n_rows > 0) ? rows[sel].id : -1;
 
-    char sql[2048];
-    // Clamp off after each append: snprintf returns the would-be length, so a
-    // truncated write leaves off past sizeof sql, and the next "sizeof sql -
-    // off" (size_t) would wrap huge and sql + off go out of bounds.
-    int off = snprintf(sql, sizeof sql,
-        PACKET_SELECT_COLS
-        "FROM packet WHERE 1=1");
-    if (off < 0 || off > (int) sizeof sql) off = (int) sizeof sql;
-    int n_params = 0;
-    const char *param_text[5] = {0};
-    char like_pattern[256];
-    if (type_filter() != NULL) {
-        if (strcmp(type_filter(), "beacon_ext") == 0) {
-            off += snprintf(sql + off, sizeof sql - off,
-                            " AND " BEACON_EXT_PREDICATE);
-        } else {
-            off += snprintf(sql + off, sizeof sql - off,
-                            " AND packet_type_name = ?%d", n_params + 1);
-            param_text[n_params++] = type_filter();
-        }
-        if (off > (int) sizeof sql) off = (int) sizeof sql;
-    }
-    if (origin_filter() != NULL) {
-        off += snprintf(sql + off, sizeof sql - off,
-                        " AND capture_origin = ?%d", n_params + 1);
-        if (off > (int) sizeof sql) off = (int) sizeof sql;
-        param_text[n_params++] = origin_filter();
-    }
-    if (hide_errors) {
-        // Mirror row_has_error(): drop RS-uncorrectable / HMAC-mismatch /
-        // CRC-fail rows. These columns are always stored as ints (the
-        // -1 "not checked" sentinel included), never NULL, so a plain
-        // boolean test is safe — no COALESCE needed.
-        off += snprintf(sql + off, sizeof sql - off,
-                        " AND NOT (rs_errs = -2 OR hmac_ok = 0 OR crc_status = 0)");
-        if (off > (int) sizeof sql) off = (int) sizeof sql;
-    }
-    if (like_text[0] != '\0') {
-        // A substring search over the decoded body, OR'd with a match on
-        // the capture's SatNOGS observation id — the trailing component of
-        // session_dir, anchored on the '/' so a longer number can't
-        // partial-match. A bare number isn't special: it searches the
-        // decoded text like any other term and also surfaces its
-        // observation. ?N is the %like% pattern (decoded_summary), ?N+1 is
-        // the raw text (obs id), reused twice and so bound once.
-        snprintf(like_pattern, sizeof like_pattern, "%%%s%%", like_text);
-        off += snprintf(sql + off, sizeof sql - off,
-                        " AND (decoded_summary LIKE ?%d"
-                        " OR session_dir = ?%d OR session_dir LIKE '%%/' || ?%d)",
-                        n_params + 1, n_params + 2, n_params + 2);
-        if (off > (int) sizeof sql) off = (int) sizeof sql;
-        param_text[n_params++] = like_pattern;
-        param_text[n_params++] = like_text;
-    }
-    snprintf(sql + off, sizeof sql - off,
-             " ORDER BY ts_received DESC LIMIT %d", MAX_ROWS);
+    list_sql_t q = {0};
+    sql_filtered(&q, PACKET_SELECT_COLS);
+    if (win_anchored) sql_from_key(&q, win_ts, win_id, 0);
+    // One row more than the window holds, to learn whether there are
+    // packets past its far end.
+    sql_add(&q, " ORDER BY ts_received DESC, id DESC LIMIT %d", MAX_ROWS + 1);
 
-    sqlite3_stmt *stmt = NULL;
-    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
-        // Leave the existing rows in place rather than clearing — a
-        // transient prepare failure shouldn't blank the screen.
-        return;
-    }
-    for (int i = 0; i < n_params; i++) {
-        sqlite3_bind_text(stmt, i + 1, param_text[i], -1, SQLITE_TRANSIENT);
-    }
+    // On a failure leave the existing rows in place rather than clearing —
+    // a transient prepare failure shouldn't blank the screen.
+    sqlite3_stmt *stmt = sql_prepare(db, &q);
+    if (stmt == NULL) return;
 
     // Free payloads from the previous load (the rows array is reused
     // across reloads) so re-querying doesn't leak.
     free_rows(rows, n_rows);
 
     int new_n = 0;
-    while (new_n < MAX_ROWS && sqlite3_step(stmt) == SQLITE_ROW) {
+    win_more_older = 0;
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        if (new_n == MAX_ROWS) { win_more_older = 1; break; }
         fill_row(stmt, &rows[new_n]);
         new_n++;
     }
@@ -634,6 +700,109 @@ static void run_query(sqlite3 *db)
     }
     if (sel < 0) sel = 0;
     if (sel >= n_rows) sel = n_rows > 0 ? n_rows - 1 : 0;
+}
+
+// The key of the filtered packet `skip` places on from the oldest, or,
+// given a key (from_ts != NULL), from the packet just newer than that
+// one. Returns 0 if the list runs out first.
+static int key_from_older_end(sqlite3 *db, const char *from_ts,
+                              sqlite3_int64 from_id, int skip,
+                              char *ts_out, size_t ts_n, sqlite3_int64 *id_out)
+{
+    list_sql_t q = {0};
+    sql_filtered(&q, "SELECT ts_received, id");
+    if (from_ts != NULL) sql_from_key(&q, from_ts, from_id, 1);
+    sql_add(&q, " ORDER BY ts_received ASC, id ASC LIMIT 1 OFFSET %d", skip);
+    sqlite3_stmt *stmt = sql_prepare(db, &q);
+    if (stmt == NULL) return 0;
+    int found = 0;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        const char *ts = (const char *) sqlite3_column_text(stmt, 0);
+        snprintf(ts_out, ts_n, "%s", ts ? ts : "");
+        *id_out = sqlite3_column_int64(stmt, 1);
+        found = 1;
+    }
+    sqlite3_finalize(stmt);
+    return found;
+}
+
+// How many filtered packets are newer than the one keyed (ts, id). With
+// a type or search filter this reads the whole table, a second or so on
+// the operational store, so it is only asked for on a jump to the end.
+static int count_newer(sqlite3 *db, const char *ts, sqlite3_int64 id)
+{
+    list_sql_t q = {0};
+    sql_filtered(&q, "SELECT count(*)");
+    sql_from_key(&q, ts, id, 1);
+    sqlite3_stmt *stmt = sql_prepare(db, &q);
+    if (stmt == NULL) return 0;
+    int n = (sqlite3_step(stmt) == SQLITE_ROW) ? sqlite3_column_int(stmt, 0) : 0;
+    sqlite3_finalize(stmt);
+    return n;
+}
+
+// Put the window back at the newest packet.
+static void window_to_newest(sqlite3 *db)
+{
+    win_anchored = 0;
+    win_off = 0;
+    run_query(db);
+}
+
+// Put the window at the oldest packet: it starts MAX_ROWS - 1 packets
+// newer than the oldest, or at the newest if they all fit in one window.
+static void window_to_oldest(sqlite3 *db)
+{
+    char ts[sizeof win_ts];
+    sqlite3_int64 id = 0;
+    if (!key_from_older_end(db, NULL, 0, MAX_ROWS - 1, ts, sizeof ts, &id)) {
+        window_to_newest(db);
+        return;
+    }
+    snprintf(win_ts, sizeof win_ts, "%s", ts);
+    win_id = id;
+    win_anchored = 1;
+    win_off = count_newer(db, win_ts, win_id);
+    run_query(db);
+}
+
+// Keep the selection away from the ends of the window: within
+// WINDOW_EDGE rows of an end that has more packets past it, move the
+// window WINDOW_SLIDE rows that way. run_query keeps the selection on the
+// same packet, and the viewport moves with it, so the screen stays put.
+// Returns 1 if it re-ran the query.
+static int window_follow_selection(sqlite3 *db)
+{
+    if (n_rows == 0) return 0;
+    if (sel >= n_rows - WINDOW_EDGE && win_more_older) {
+        // win_more_older means the window is full, so this row exists.
+        snprintf(win_ts, sizeof win_ts, "%s", rows[WINDOW_SLIDE].ts);
+        win_id = rows[WINDOW_SLIDE].id;
+        win_anchored = 1;
+        win_off += WINDOW_SLIDE;
+    } else if (sel < WINDOW_EDGE && win_anchored) {
+        char ts[sizeof win_ts];
+        sqlite3_int64 id = 0;
+        if (key_from_older_end(db, win_ts, win_id, WINDOW_SLIDE - 1,
+                               ts, sizeof ts, &id)) {
+            snprintf(win_ts, sizeof win_ts, "%s", ts);
+            win_id = id;
+            win_off -= WINDOW_SLIDE;
+            if (win_off < 0) win_off = 0;
+        } else {
+            // Fewer than WINDOW_SLIDE newer packets: back to the top,
+            // where new arrivals show again.
+            win_anchored = 0;
+            win_off = 0;
+        }
+    } else {
+        return 0;
+    }
+    int screen_row = sel - top;
+    run_query(db);
+    top = sel - screen_row;
+    if (top < 0) top = 0;
+    return 1;
 }
 
 // ---- Command-group sub-view (Enter on a tcmd_response) -----------------
@@ -1385,8 +1554,9 @@ static int row_has_error(const row_t *r)
 // just show more whitespace at the end. The decoded_summary's first
 // line, after the leading "<type>: " prefix, is the most useful body
 // preview to show inline. `index_1based` is the row's position in the
-// current sorted view (1 = newest, n_rows = oldest) so the operator
-// can read off the total without computing it.
+// whole sorted list, not just the window (1 = newest), so the operator
+// can read off how far back it is without computing it. Seven digits
+// hold the operational store's million-odd packets.
 static void format_list_line(const row_t *r, int index_1based,
                               char *out, size_t outn)
 {
@@ -1401,7 +1571,7 @@ static void format_list_line(const row_t *r, int index_1based,
     int body_len = eol ? (int)(eol - summary_first) : (int)strlen(summary_first);
     char ts_disp[40];
     format_ts(r->ts, show_local_time, ts_disp, sizeof ts_disp);
-    snprintf(out, outn, "%6d  %-30.30s  %-13s  %-10s  %-13s  %-9s  %.*s",
+    snprintf(out, outn, "%7d  %-30.30s  %-13s  %-10s  %-13s  %-9s  %.*s",
              index_1based,
              ts_disp, r->tool,
              r->origin[0] ? r->origin : "-",
@@ -1420,12 +1590,23 @@ static void draw_top_bar(int cols)
     if (in_group) {
         snprintf(buf, sizeof buf, " packet_browser  %s", group_header);
     } else {
+        // The total is known only when the window reaches the oldest
+        // packet; counting it otherwise would mean reading the table.
+        char count[64];
+        if (!win_anchored && !win_more_older)
+            snprintf(count, sizeof count, "%d row%s", n_rows, n_rows == 1 ? "" : "s");
+        else if (win_more_older)
+            snprintf(count, sizeof count, "rows %d-%d, more below",
+                     win_off + 1, win_off + n_rows);
+        else
+            snprintf(count, sizeof count, "rows %d-%d of %d",
+                     win_off + 1, win_off + n_rows, win_off + n_rows);
         snprintf(buf, sizeof buf,
-                 " packet_browser  filter: type=%-13s origin=%-10s errors=%-6s  search=\"%s\"  | %d row%s",
+                 " packet_browser  filter: type=%-13s origin=%-10s errors=%-6s  search=\"%s\"  | %s",
                  type_filter() ? type_filter() : "all",
                  origin_filter() ? origin_filter() : "all",
                  hide_errors ? "hidden" : "shown",
-                 like_text, n_rows, n_rows == 1 ? "" : "s");
+                 like_text, count);
     }
     mvaddnstr(0, 0, buf, cols);
     if (g_have_color) attroff(COLOR_PAIR(PAIR_BAR));
@@ -1439,7 +1620,7 @@ static void draw_list(int list_top, int list_h, int cols)
     if (g_have_color) attron(A_DIM);
     char header[256];
     snprintf(header, sizeof header,
-             "%6s  %-30s  %-13s  %-10s  %-13s  %-9s  %s",
+             "%7s  %-30s  %-13s  %-10s  %-13s  %-9s  %s",
              "#",
              show_local_time ? "TIMESTAMP (LOCAL)" : "TIMESTAMP (UTC)",
              "TOOL", "ORIGIN", "TYPE", "SATELLITE",
@@ -1461,7 +1642,7 @@ static void draw_list(int list_top, int list_h, int cols)
         if (ridx >= n_rows) continue;
         row_t *r = &rows[ridx];
         char line[512];
-        format_list_line(r, ridx + 1, line, sizeof line);
+        format_list_line(r, (in_group ? 0 : win_off) + ridx + 1, line, sizeof line);
 
         int is_sel = (ridx == sel);
         int color = color_for_type(r->type_name);
@@ -2183,7 +2364,7 @@ static void draw_bottom_bar(int cols, int rows_total, int searching)
     } else if (in_group) {
         hint = " esc/left/bksp back   up/down scroll   r reload   l utc/lt   v view   q quit ";
     } else {
-        hint = " q quit   up/down scroll   enter group   t type   o origin   / search   l utc/lt   v view   r reload ";
+        hint = " q quit   up/down scroll   g/G newest/oldest   enter group   t type   o origin   / search   l utc/lt   v view   r reload ";
     }
     mvaddnstr(rows_total - 1, 0, hint, cols);
     if (g_have_color) attroff(COLOR_PAIR(PAIR_BAR));
@@ -2628,9 +2809,23 @@ int main(int argc, char **argv)
                 if (sel < 0) sel = 0;
                 break;
             }
-            case KEY_HOME: case 'g': sel = 0; break;
+            case KEY_HOME: case 'g':
+                // In the main list, the newest packet of all, not just
+                // the first row of the window.
+                if (!in_group && win_anchored) {
+                    window_to_newest(db);
+                    last_query = monotonic_seconds();
+                }
+                sel = 0;
+                break;
             case KEY_END:  case 'G':
-                sel = n_rows > 0 ? n_rows - 1 : 0; break;
+                // In the main list, the oldest packet of all.
+                if (!in_group && win_more_older) {
+                    window_to_oldest(db);
+                    last_query = monotonic_seconds();
+                }
+                sel = n_rows > 0 ? n_rows - 1 : 0;
+                break;
             case 'z': {
                 // vim z-prefix: zz center, zt top, zb bottom (of viewport).
                 // Brief blocking wait so the next keystroke is captured;
@@ -2664,20 +2859,20 @@ int main(int argc, char **argv)
                 // sub-view deliberately ignores filters.
                 if (in_group) break;
                 type_idx = (type_idx + 1) % TYPE_CYCLE_N;
-                run_query(db);
+                window_to_newest(db);
                 last_query = monotonic_seconds();
                 break;
             case 'T':
                 // Same type-filter cycle as 't', but the other way round.
                 if (in_group) break;
                 type_idx = (type_idx + TYPE_CYCLE_N - 1) % TYPE_CYCLE_N;
-                run_query(db);
+                window_to_newest(db);
                 last_query = monotonic_seconds();
                 break;
             case 'o': case 'O':
                 if (in_group) break;
                 origin_idx = (origin_idx + 1) % ORIGIN_CYCLE_N;
-                run_query(db);
+                window_to_newest(db);
                 last_query = monotonic_seconds();
                 break;
             case 'e': case 'E':
@@ -2685,7 +2880,7 @@ int main(int argc, char **argv)
                 // main list only — the sub-view ignores them.
                 if (in_group) break;
                 hide_errors = !hide_errors;
-                run_query(db);
+                window_to_newest(db);
                 last_query = monotonic_seconds();
                 break;
             case 'l':
@@ -2708,7 +2903,7 @@ int main(int argc, char **argv)
             case '/':
                 if (in_group) break;  // search applies to the main list only
                 if (prompt_search(rows_total, cols)) {
-                    run_query(db);
+                    window_to_newest(db);
                     last_query = monotonic_seconds();
                 }
                 break;
@@ -2748,11 +2943,18 @@ int main(int argc, char **argv)
             }
         }
 
+        // Whatever moved the selection, bring in more of the list when
+        // it nears an end of the window.
+        if (!in_group && !in_recon && window_follow_selection(db))
+            last_query = monotonic_seconds();
+
         // 1 Hz auto-poll so live decodes from a running receiver appear
         // without manual reload. The dedup in the DB means we always
         // see the same rows in the same order. Suspended while the
         // command-group sub-view is up so it doesn't clobber group_rows
         // (and so the parked main view stays put for an instant return).
+        // While the window is away from the newest packet it re-reads the
+        // same stretch, and new arrivals wait above it.
         double now = monotonic_seconds();
         if (!in_group && !in_recon && now - last_query >= 1.0) {
             run_query(db);
