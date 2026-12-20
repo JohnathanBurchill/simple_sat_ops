@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on `main`, commit
-`ff6ef6b` (2026-12-20). This is a working draft.
+`ffd7ef1` (2026-12-20). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -2425,9 +2425,15 @@ place.
 a few minutes of them per pass, then hours of nothing. So **no line is drawn
 across a gap longer than five minutes** - a break in a curve is a gap in
 the record, not a value - and `[` and `]` jump from one pass to the next,
-which is the navigation that actually matches the data. Drag the plots or
-use left and right to pan, scroll to zoom about the pointer, and **`g`
-puts the whole record in view**. The heading above the panels says what
+which is the navigation that actually matches the data. The mouse works
+as it does on `mpi_viewer`'s whereogram: **drag across the plots to zoom**
+to the stretch you dragged over, shaded blue while you drag, and a **right
+click** backs out of the last drag zoom, then once none are left puts the
+whole record in view. A **shift-drag measures** instead: the stretch is
+shaded amber and the heading reads out the times of its two ends and the
+span between them. Scroll to zoom about the pointer; swipe sideways on a
+trackpad, or use left and right, to pan; and **`g` puts the whole record
+in view**. The heading above the panels says what
 window is on screen and how wide it is; the moment under the pointer is
 called out there too, with a vertical line down every panel and each
 series' nearest actual reading circled, its value shown in the panel
