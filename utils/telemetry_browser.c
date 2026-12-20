@@ -56,6 +56,8 @@
       up/down      move in the field list        space/enter  add to / take from
       f            follow mode                                the focused panel
       left/right   pan through time              scroll       zoom about the cursor
+      drag         zoom to the stretch dragged   right click  back out of a drag zoom
+      shift-drag   measure a stretch             swipe        sideways on a trackpad: pan
       [ ]          previous / next pass          a            a group, into the panel
       g            the whole record in view      n            empty the focused panel
       e            write the visible window to telemetry.csv
@@ -151,6 +153,16 @@ int main(int argc, char **argv)
 // narrowest and widest the window can be zoomed.
 #define PASS_PAD_MS   (4.0 * 60.0 * 1000.0)
 #define MIN_SPAN_MS   (10.0 * 1000.0)
+
+// The mouse on the plots, as in mpi_viewer: a drag across them zooms to
+// the stretch it covered and a shift-drag measures one. A press must
+// move this many points before it is a drag rather than a click. A right
+// click walks back out through as many drag zooms as ZOOM_STACK keeps.
+#define DRAG_MIN_PX   4
+#define ZOOM_STACK    32
+#define DRAG_NONE     0
+#define DRAG_ZOOM     1
+#define DRAG_MEASURE  2
 
 // One beacon: when it was made and its bytes -- the moment it arrived,
 // or for a stored one the satellite's own time for it. The whole payload
@@ -642,6 +654,30 @@ static int current_pass(void)
         if (d < bestd) { bestd = d; best = p; }
     }
     return best;
+}
+
+// The moment at screen column x, held to the stretch time runs across
+// (data_x to data_x + data_w), and the column a moment is drawn at.
+static double time_at_x(float x, int data_x, int data_w)
+{
+    if (x < (float) data_x) x = (float) data_x;
+    if (x > (float) (data_x + data_w)) x = (float) (data_x + data_w);
+    return g_t0 + (g_t1 - g_t0) * (double) (x - (float) data_x) / (double) data_w;
+}
+
+static float x_at_time(double t, int data_x, int data_w)
+{
+    return (float) data_x + (float) ((t - g_t0) / (g_t1 - g_t0) * (double) data_w);
+}
+
+// A length of time in the unit that reads best for it.
+static void fmt_span(double ms, char *out, size_t n)
+{
+    const double s = ms / 1000.0;
+    if (s < 180.0)         snprintf(out, n, "%.0f s", s);
+    else if (s < 10800.0)  snprintf(out, n, "%.1f min", s / 60.0);
+    else if (s < 259200.0) snprintf(out, n, "%.1f h", s / 3600.0);
+    else                   snprintf(out, n, "%.1f days", s / 86400.0);
 }
 
 // The first sample at or after t. The samples are in time order, and
@@ -1208,6 +1244,16 @@ int main(int argc, char **argv)
 
     float rep_up = 0, rep_down = 0, rep_left = 0, rep_right = 0;
     int   slider_drag = 0;
+    // A press that began on the plots keeps control until the button is
+    // let go: drag is DRAG_ZOOM or DRAG_MEASURE from the press on, and
+    // drag_moved once it has gone far enough to be a drag. press_ms is
+    // the moment it landed on. Each drag zoom pushes the window it left
+    // onto zoom_stack, for a right click to put back.
+    int    drag = DRAG_NONE, drag_moved = 0;
+    float  press_x = 0.0f;
+    double press_ms = 0.0;
+    struct { double t0, t1; } zoom_stack[ZOOM_STACK];
+    int    zoom_depth = 0;
 
     while (!WindowShouldClose()) {
         check_font_scale();
@@ -1284,14 +1330,42 @@ int main(int argc, char **argv)
         if (over_plots) {
             // A click gives the panel under it the focus: the one the
             // list adds to and takes from.
+            // A press also starts a drag: across the plots to zoom, with
+            // shift held to measure.
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                 for (int i = 0; i < g_npanel; i++) {
                     int py, ph;
                     panel_rect(i, g_npanel, plot_top, plot_h, &py, &ph);
                     if (m.y >= py && m.y < py + ph) g_focus = i;
                 }
+                drag = (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT))
+                     ? DRAG_MEASURE : DRAG_ZOOM;
+                drag_moved = 0;
+                press_x = m.x;
+                press_ms = time_at_x(m.x, data_x, data_w);
             }
-            const float wheel = GetMouseWheelMove();
+            // A right click backs out of the last drag zoom, and once
+            // there are none left puts the whole record in view.
+            if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) {
+                if (zoom_depth > 0) {
+                    zoom_depth--;
+                    g_t0 = zoom_stack[zoom_depth].t0;
+                    g_t1 = zoom_stack[zoom_depth].t1;
+                } else {
+                    view_all();
+                }
+            }
+            // A sideways swipe on a trackpad pans, the content following
+            // the fingers; the wheel, or an up-and-down swipe, zooms.
+            // Whichever way a swipe mostly went is the only one taken, so
+            // panning does not zoom as well.
+            const Vector2 wv = GetMouseWheelMoveV();
+            const float wheel = fabsf(wv.x) > fabsf(wv.y) ? 0.0f : wv.y;
+            if (fabsf(wv.x) > fabsf(wv.y)) {
+                const double d = (double) wv.x * 0.03 * span;
+                g_t0 -= d;
+                g_t1 -= d;
+            }
             if (wheel != 0.0f) {
                 // Zoom about the pointer, so the moment under it stays
                 // under it.
@@ -1303,11 +1377,30 @@ int main(int argc, char **argv)
                 g_t0 = at - ns * frac;
                 g_t1 = g_t0 + ns;
             }
-            if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
-                const Vector2 d = GetMouseDelta();
-                const double per_px = span / (double) data_w;
-                g_t0 -= (double) d.x * per_px;
-                g_t1 -= (double) d.x * per_px;
+        }
+        if (drag != DRAG_NONE) {
+            if (fabsf(m.x - press_x) >= (float) DRAG_MIN_PX) drag_moved = 1;
+            if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+                if (drag == DRAG_ZOOM && drag_moved) {
+                    double a = press_ms, b = time_at_x(m.x, data_x, data_w);
+                    if (a > b) { const double t = a; a = b; b = t; }
+                    if (b - a < MIN_SPAN_MS) {
+                        const double c = 0.5 * (a + b);
+                        a = c - 0.5 * MIN_SPAN_MS;
+                        b = c + 0.5 * MIN_SPAN_MS;
+                    }
+                    if (zoom_depth == ZOOM_STACK) {
+                        memmove(zoom_stack, zoom_stack + 1,
+                                (ZOOM_STACK - 1) * sizeof zoom_stack[0]);
+                        zoom_depth--;
+                    }
+                    zoom_stack[zoom_depth].t0 = g_t0;
+                    zoom_stack[zoom_depth].t1 = g_t1;
+                    zoom_depth++;
+                    g_t0 = a;
+                    g_t1 = b;
+                }
+                drag = DRAG_NONE;
             }
         }
         if (over_list) g_list_scroll -= GetMouseWheelMove() * 3.0f * ROW_H;
@@ -1473,6 +1566,23 @@ int main(int argc, char **argv)
             panel_rect(i, g_npanel, plot_top, plot_h, &py, &ph);
             draw_panel(&g_panel[i], plot_x, py, plot_w, ph, have_cursor, cursor_ms);
         }
+        // The stretch a drag has marked out, down every panel: blue for
+        // one to zoom to, amber for one being measured.
+        const int marking = drag != DRAG_NONE && drag_moved;
+        const double mark_ms = time_at_x(m.x, data_x, data_w);
+        if (marking) {
+            float xa = x_at_time(press_ms, data_x, data_w);
+            float xb = x_at_time(mark_ms, data_x, data_w);
+            if (xa > xb) { const float t = xa; xa = xb; xb = t; }
+            if (xa < (float) data_x) xa = (float) data_x;
+            if (xb > (float) (data_x + data_w)) xb = (float) (data_x + data_w);
+            const Color c = drag == DRAG_ZOOM ? (Color){ 120, 200, 255, 255 }
+                                              : (Color){ 255, 190, 90, 255 };
+            DrawRectangle((int) xa, plot_top, (int) (xb - xa) + 1, plot_bot - plot_top,
+                          Fade(c, 0.15f));
+            DrawLine((int) xa, plot_top, (int) xa, plot_bot, Fade(c, 0.7f));
+            DrawLine((int) xb, plot_top, (int) xb, plot_bot, Fade(c, 0.7f));
+        }
         // The cursor, drawn over every panel at once so values at the
         // same moment line up down the screen.
         if (have_cursor)
@@ -1492,12 +1602,8 @@ int main(int argc, char **argv)
             }
             // How wide the window is, since two dates a minute apart and
             // two a month apart look much the same on the axis.
-            const double s = (g_t1 - g_t0) / 1000.0;
             char wspan[64];
-            if (s < 180.0)        snprintf(wspan, sizeof wspan, "%.0f s", s);
-            else if (s < 10800.0) snprintf(wspan, sizeof wspan, "%.1f min", s / 60.0);
-            else if (s < 259200.0) snprintf(wspan, sizeof wspan, "%.1f h", s / 3600.0);
-            else                  snprintf(wspan, sizeof wspan, "%.1f days", s / 86400.0);
+            fmt_span(g_t1 - g_t0, wspan, sizeof wspan);
             draw_text(wspan, plot_x + plot_w - text_width(wspan, 11), plot_top - 15,
                       11, GRAY);
         }
@@ -1508,7 +1614,17 @@ int main(int argc, char **argv)
             char a[32], b[32], line[200];
             fmt_utc(g_t0, a, sizeof a);
             fmt_utc(g_t1, b, sizeof b);
-            if (have_cursor) {
+            if (marking && drag == DRAG_MEASURE) {
+                // A measure reads out its two ends and the time between.
+                const double lo = press_ms < mark_ms ? press_ms : mark_ms;
+                const double hi = press_ms < mark_ms ? mark_ms : press_ms;
+                char ma[32], mb[32], ms[64];
+                fmt_utc(lo, ma, sizeof ma);
+                fmt_utc(hi, mb, sizeof mb);
+                fmt_span(hi - lo, ms, sizeof ms);
+                snprintf(line, sizeof line, "measuring %sZ  ..  %sZ        %s",
+                         ma, mb, ms);
+            } else if (have_cursor) {
                 char cur[32];
                 fmt_utc(cursor_ms, cur, sizeof cur);
                 snprintf(line, sizeof line, "%sZ  ..  %sZ        cursor %sZ",
@@ -1528,7 +1644,8 @@ int main(int argc, char **argv)
         } else {
             draw_text("click panel focus   up/down field   space add/remove   "
                       "f follow   a group   n clear   - = panels   "
-                      "drag pan   scroll zoom   [ ] pass   g all   e csv   "
+                      "drag zoom   right-click out   shift-drag measure   "
+                      "[ ] pass   g all   e csv   "
                       "F5 reload   q quit",
                       12, sh - FOOTER_H + 7, 12, (Color){ 140, 140, 150, 255 });
         }
