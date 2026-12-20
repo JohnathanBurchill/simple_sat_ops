@@ -72,6 +72,15 @@
     with keys joined by + sharing a panel (batt_v+obc_t,pcu_in); the
     key of each field is the first word of its row in the list.
 
+    The view is kept between sessions: quitting writes the panels and
+    their fields, the focus, follow mode, the list cursor, the time
+    window and the window's size to
+    ~/.local/state/simple_sat_ops/telemetry_browser.state, and the next
+    start opens on them, with --fields still choosing the panels when it
+    is given. A time window that reached the newest beacon is stretched
+    to the newest one there is now. Delete the file to come back up on
+    the defaults.
+
     Copyright (C) 2026  Johnathan K Burchill
 
     This program is free software: you can redistribute it and/or modify
@@ -94,8 +103,10 @@
 #include "beacon_cts1.h"
 #include "beacon_series.h"
 #include "packet_db.h"
+#include "sso_paths.h"
 #include "sso_version.h"
 
+#include <ctype.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -888,6 +899,180 @@ static int export_csv(const char *path, const int *cols, int ncol)
     return (int) rows;
 }
 
+// ---- the view kept between sessions ----------------------------------------
+
+// What was on screen when the last session quit, as "key = value" lines
+// beside mpi_viewer's own state file. Fields are named by key rather than
+// by their place in the list, so a field added to the catalogue later
+// cannot shift a saved panel onto the wrong ones.
+#define STATE_RELPATH ".local/state/simple_sat_ops/telemetry_browser.state"
+
+static int state_path(char *out, size_t cap)
+{
+    const char *home = getenv("HOME");
+    if (home == NULL || home[0] == '\0') return -1;
+    if (snprintf(out, cap, "%s/%s", home, STATE_RELPATH) >= (int) cap) return -1;
+    return 0;
+}
+
+// Whitespace off both ends of a line, in place, the newline with it.
+static char *trim(char *s)
+{
+    while (*s != '\0' && isspace((unsigned char) *s)) s++;
+    char *e = s + strlen(s);
+    while (e > s && isspace((unsigned char) e[-1])) e--;
+    *e = '\0';
+    return s;
+}
+
+// The time window and the window size a saved view asks for; the rest
+// of it goes straight into the globals.
+typedef struct {
+    int    have_window;
+    double t0, t1;
+    double past_newest;   // how far t1 was past the newest beacon; < 0 if short of it
+    int    width, height; // 0 when the file gives none
+} saved_view_t;
+
+// Read the saved view. The panels, focus and follow mode are taken only
+// when keep_panels is 0, which is when --fields did not choose the
+// panels itself. Anything the file does not carry, or carries out of
+// range, is left as the caller set it: the file is hand-editable.
+static void load_state(int keep_panels, saved_view_t *sv)
+{
+    memset(sv, 0, sizeof *sv);
+    sv->past_newest = -1.0;
+    char path[1024];
+    if (state_path(path, sizeof path) != 0) return;
+    FILE *f = fopen(path, "r");
+    if (f == NULL) return;
+
+    int cleared = 0, have_t0 = 0, have_t1 = 0;
+    char line[1024];
+    while (fgets(line, sizeof line, f) != NULL) {
+        char *eq = strchr(line, '=');
+        if (line[0] == '#' || eq == NULL) continue;
+        *eq = '\0';
+        char *key = trim(line), *val = trim(eq + 1);
+        int p = 0;
+        if (sscanf(key, "panel%d", &p) == 1) {
+            if (keep_panels || p < 1 || p > MAX_PANELS) continue;
+            // The first panel line replaces the panels the caller set up,
+            // so a file that names none leaves the defaults alone.
+            if (!cleared) {
+                for (int i = 0; i < MAX_PANELS; i++) g_panel[i].n = 0;
+                cleared = 1;
+            }
+            char *save = NULL;
+            for (char *tok = strtok_r(val, "+", &save); tok != NULL;
+                 tok = strtok_r(NULL, "+", &save)) {
+                const bs_field_t *bf = beacon_series_find(tok);
+                if (bf == NULL) {
+                    fprintf(stderr, "telemetry_browser: the saved view names"
+                                    " no field '%s'; left out\n", tok);
+                    continue;
+                }
+                panel_add(&g_panel[p - 1], (int) (bf - BEACON_SERIES_FIELDS));
+            }
+        } else if (strcmp(key, "panels") == 0) {
+            const int n = atoi(val);
+            if (!keep_panels && n >= 1 && n <= MAX_PANELS) g_npanel = n;
+        } else if (strcmp(key, "focus") == 0) {
+            if (!keep_panels) g_focus = atoi(val) - 1;
+        } else if (strcmp(key, "follow") == 0) {
+            if (!keep_panels) g_follow = atoi(val) != 0;
+        } else if (strcmp(key, "cursor") == 0) {
+            const bs_field_t *bf = beacon_series_find(val);
+            if (bf != NULL) g_cursor = (int) (bf - BEACON_SERIES_FIELDS);
+        } else if (strcmp(key, "list_scroll") == 0) {
+            const double s = atof(val);
+            if (s >= 0.0 && s < 1e6) g_list_scroll = (float) s;
+        } else if (strcmp(key, "time_from_ms") == 0) {
+            sv->t0 = atof(val);
+            have_t0 = 1;
+        } else if (strcmp(key, "time_to_ms") == 0) {
+            sv->t1 = atof(val);
+            have_t1 = 1;
+        } else if (strcmp(key, "past_newest_ms") == 0) {
+            sv->past_newest = atof(val);
+        } else if (strcmp(key, "window_width") == 0) {
+            sv->width = atoi(val);
+        } else if (strcmp(key, "window_height") == 0) {
+            sv->height = atoi(val);
+        }
+    }
+    fclose(f);
+
+    if (g_focus < 0 || g_focus >= g_npanel) g_focus = 0;
+    if (g_follow) follow_cursor();
+    sv->have_window = have_t0 && have_t1 && isfinite(sv->t0) && isfinite(sv->t1)
+                   && sv->t1 - sv->t0 >= MIN_SPAN_MS;
+    if (sv->width < 640 || sv->width > 16384
+        || sv->height < 400 || sv->height > 16384) sv->width = sv->height = 0;
+}
+
+// Put the saved time window on screen, once the beacons are loaded. One
+// that reached the newest beacon when it was saved reaches the newest
+// one now, so a view of the whole record or of the latest pass takes in
+// what has arrived since. Returns 0 if there was none to put up.
+static int restore_window(const saved_view_t *sv)
+{
+    if (!sv->have_window || g_n == 0) return 0;
+    double t0 = sv->t0, t1 = sv->t1;
+    if (sv->past_newest >= 0.0) t1 = g_s[g_n - 1].ts_ms + sv->past_newest;
+    // A different, smaller database can leave the window empty.
+    if (t1 - t0 < MIN_SPAN_MS || t0 > g_s[g_n - 1].ts_ms || t1 < g_s[0].ts_ms)
+        return 0;
+    g_t0 = t0;
+    g_t1 = t1;
+    return 1;
+}
+
+// Write the view on quit, by way of a temporary file so a failed write
+// never leaves half a file behind.
+static int save_state(int width, int height)
+{
+    char path[1024], tmp[1100];
+    if (state_path(path, sizeof path) != 0) return -1;
+    if (sso_mkdir_p_for_file(path) != 0) return -1;
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    FILE *f = fopen(tmp, "w");
+    if (f == NULL) return -1;
+
+    char a[32] = "", b[32] = "";
+    fmt_utc(g_t0, a, sizeof a);
+    fmt_utc(g_t1, b, sizeof b);
+    fprintf(f, "# telemetry_browser's view, written on quit and read at startup.\n");
+    fprintf(f, "# Delete this file to come back up on the defaults.\n");
+    fprintf(f, "panels = %d\n", g_npanel);
+    fprintf(f, "focus = %d\n", g_focus + 1);
+    fprintf(f, "follow = %d\n", g_follow);
+    // Every panel, the ones hidden by sliding the count down too, since
+    // those come back with what they held when it goes up.
+    for (int i = 0; i < MAX_PANELS; i++) {
+        if (g_panel[i].n == 0) continue;
+        fprintf(f, "panel%d = ", i + 1);
+        for (int j = 0; j < g_panel[i].n; j++)
+            fprintf(f, "%s%s", j ? "+" : "",
+                    BEACON_SERIES_FIELDS[g_panel[i].field[j]].key);
+        fputc('\n', f);
+    }
+    fprintf(f, "cursor = %s\n", BEACON_SERIES_FIELDS[g_cursor].key);
+    fprintf(f, "list_scroll = %.0f\n", (double) g_list_scroll);
+    fprintf(f, "# time window: %sZ to %sZ\n", a, b);
+    fprintf(f, "time_from_ms = %.0f\n", g_t0);
+    fprintf(f, "time_to_ms = %.0f\n", g_t1);
+    const double newest = g_n > 0 ? g_s[g_n - 1].ts_ms : g_t1;
+    fprintf(f, "past_newest_ms = %.0f\n", g_t1 >= newest ? g_t1 - newest : -1.0);
+    fprintf(f, "window_width = %d\n", width);
+    fprintf(f, "window_height = %d\n", height);
+
+    const int bad = ferror(f);
+    if (fclose(f) != 0 || bad) { remove(tmp); return -1; }
+    if (rename(tmp, path) != 0) { remove(tmp); return -1; }
+    return 0;
+}
+
 // ---- main ------------------------------------------------------------------
 
 // Fire once on press, then rapidly while held.
@@ -918,7 +1103,9 @@ int main(int argc, char **argv)
                    "Both beacons are read: the satellite's own and the"
                    " extended-beacon blob's.\n"
                    "--fields gives one panel per comma; keys joined by + share"
-                   " a panel.\n\n"
+                   " a panel.\n"
+                   "The view you quit from is opened next time; it is kept in\n"
+                   "~/" STATE_RELPATH " (delete it for the defaults).\n\n"
                    "Fields (key -- what it is):\n");
             bs_group_t last = (bs_group_t) -1;
             for (size_t k = 0; k < BEACON_SERIES_FIELD_N; k++) {
@@ -982,6 +1169,10 @@ int main(int argc, char **argv)
     }
     if (g_npanel == 0) g_npanel = 1;
 
+    // The last session's view, over those defaults.
+    saved_view_t sv;
+    load_state(fields_arg != NULL, &sv);
+
     fprintf(stderr, "telemetry_browser: reading beacons from %s ...\n", db_path);
     if (load_samples(db_path) < 0) return 1;
     if (g_n == 0) {
@@ -992,17 +1183,26 @@ int main(int argc, char **argv)
                     " extended history) over %d passes.\n",
             g_n, g_nb, g_nx, g_nh, g_npass);
 
-    // Open on the last pass: the freshest telemetry is what an operator
-    // coming off a pass wants to see, and the whole record is one key
-    // away.
-    view_pass(g_npass - 1);
+    // Open on the last session's window, or failing that on the last
+    // pass: the freshest telemetry is what an operator coming off a pass
+    // wants to see, and the whole record is one key away.
+    if (!restore_window(&sv)) view_pass(g_npass - 1);
 
     SetTraceLogLevel(LOG_NONE);
     // HIGHDPI draws at the screen's own resolution on a Retina display, where
     // without it the window is drawn at half that and stretched, and every
     // edge of the text with it. Positions and sizes stay in window points.
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_WINDOW_HIGHDPI);
-    InitWindow(1280, 800, "telemetry_browser");
+    InitWindow(sv.width > 0 ? sv.width : 1280, sv.height > 0 ? sv.height : 800,
+               "telemetry_browser");
+    // A size saved on a bigger screen still has to fit this one.
+    {
+        const int mon = GetCurrentMonitor();
+        const int mw = GetMonitorWidth(mon), mh = GetMonitorHeight(mon);
+        if (mw > 0 && mh > 0 && (GetScreenWidth() > mw || GetScreenHeight() > mh))
+            SetWindowSize(GetScreenWidth() > mw ? mw : GetScreenWidth(),
+                          GetScreenHeight() > mh ? mh : GetScreenHeight());
+    }
     SetTargetFPS(60);
     g_font_loaded = load_ui_font();
 
@@ -1336,6 +1536,9 @@ int main(int argc, char **argv)
         EndDrawing();
     }
 
+    if (save_state(GetScreenWidth(), GetScreenHeight()) != 0)
+        fprintf(stderr, "telemetry_browser: could not save the view to ~/%s\n",
+                STATE_RELPATH);
     unload_size_fonts();
     CloseWindow();
     free_samples();
