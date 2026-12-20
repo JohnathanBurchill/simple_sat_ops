@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on `main`, commit
-`4382331` (2026-12-20). This is a working draft.
+`78e5148` (2026-12-20). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -664,7 +664,7 @@ stays within ±90 degrees; pitch and yaw go all the way round.
 
 The ground station reads both. An extended beacon is stored as type
 `beacon_ext`, shows in `packet_browser` as its own kind with every field
-named, feeds `telemetry_browser`'s plots (versions 2 to 4 only, so far),
+named, feeds `telemetry_browser`'s plots (live and history beacons alike),
 and is where the two raylib
 viewers get the pointing direction they draw on the globe. Live during a
 pass, the receiver's `BEACON` panel fills from whichever beacon arrived
@@ -2364,8 +2364,8 @@ beacons and 35,005 ring samples, in under two seconds.
 
 The beacons as curves. `packet_query` and `packet_browser` show you one
 packet at a time; this shows one *quantity* over as much of the mission as
-you like. It reads every beacon in the packet database - both kinds - and
-plots any of their telemetry fields against time in a stack of panels,
+you like. It reads every beacon in the packet database - basic and
+extended, live and history - and plots any of their telemetry fields against time in a stack of panels,
 so a question like "was the battery colder on the passes where a solar
 channel dropped out" is a matter of ticking two boxes.
 
@@ -2397,7 +2397,15 @@ temperature, solar array, housekeeping, ADCS, attitude - and each row
 shows the field's key, which is also the name `--fields` takes and the
 column heading in the CSV. Fields marked **`ext`** come only from the
 extended beacon, so those series exist for the stretch of the mission
-where the blob has been running and stop where it was not. Up and down
+where the blob has been running and stop where it was not. Fields marked
+**`v5`** are the ones blob version 5 put in the old friendly message -
+the reaction wheel speeds, the pointing error, the Kalman filter's
+innovation and gyro bias, the ADCS's and the GNSS receiver's power, the
+fifth solar channel, the time since the clock was set and the number of
+distinct telecommands pending - so they start on 2026-11-03. The
+innovation and gyro bias are plotted only while the ADCS is estimating in
+one of its two Kalman filter modes (5 and 6), where they mean something.
+Up and down
 move the cursor; `space`, `enter` or a click on a row adds the field to
 the focused panel or takes it out. The markers show the focused panel: a
 filled square in the series' colour for a field in it, a hollow bright
@@ -2412,8 +2420,8 @@ list with the arrows looks at every field in turn. Click another panel
 to follow in that one instead; `f` again leaves the last field shown in
 place.
 
-**Time.** The axis is real time, and the beacons arrive in clumps: a few
-minutes of them per pass, then hours of nothing. So **no line is drawn
+**Time.** The axis is real time, and the live beacons arrive in clumps:
+a few minutes of them per pass, then hours of nothing. So **no line is drawn
 across a gap longer than five minutes** - a break in a curve is a gap in
 the record, not a value - and `[` and `]` jump from one pass to the next,
 which is the navigation that actually matches the data. Drag the plots or
@@ -2426,6 +2434,18 @@ heading in place of the unit, so values at the same moment line up down
 the screen. The numbers shown are ones the
 satellite really sent - the nearest sample, not an interpolation between
 two.
+
+**History beacons** (from blob version 5) fill in the orbit between
+passes: the satellite stores a beacon every few seconds and sends runs of
+them back with its live ones. Each is placed at the time the satellite's
+own clock gave it, which can be hours before it was heard, so it carries
+that clock's error - seconds, growing between time syncs - where a
+live beacon is placed at its ground reception time. A history beacon
+stored before the clock was ever set has no time and is left out, and so
+is the history copy of a beacon that was also heard live. The passes `[`
+and `]` step through are found from the live beacons alone: the history
+beacons leave hardly a gap, and counted in they would run a week of passes
+together into one.
 
 Each axis of each panel scales itself to what is **in the window**, not
 to the whole record. That is the point of a plot like this: you are
@@ -2454,7 +2474,7 @@ through a temperature curve.
 
 `e` writes the visible window to `telemetry.csv` in the working
 directory: one row per beacon, one column per field on screen (once,
-however many panels it is in), `basic` or `ext` in the second column,
+however many panels it is in), `basic`, `ext` or `history` in the second column,
 and an empty cell where a field had no reading. `F5` re-reads the
 database, `q` quits. Read-only on the database and safe to run while a
 receiver fills it.
