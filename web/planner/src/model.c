@@ -230,6 +230,40 @@ static int first_time_field(const plan_activity_t *a)
     return -1;
 }
 
+int model_act_window(const State *state, int act, long long *from, long long *to)
+{
+    const plan_t *p = &state->model.plan;
+    if (act < 0 || act >= p->n_act) return 0;
+    const plan_activity_t *a = &p->act[act];
+    int f = first_time_field(a);
+    if (f < 0) return 0;
+    char err[200];
+    long long t0, t1;
+    if (plan_time_ms(p, a->val[f], &t0, err, sizeof err) != 0 || t0 == 0) return 0;
+    // The last time field set after the first; "0" is none
+    for (int i = a->kind->n_fields - 1; i > f; i--) {
+        if (a->kind->fields[i].type != F_TIME) continue;
+        if (plan_time_ms(p, a->val[i], &t1, err, sizeof err) != 0 || t1 <= t0) continue;
+        *from = t0;
+        *to = t1;
+        return 1;
+    }
+    return 0;
+}
+
+long long model_act_start(const State *state, int act)
+{
+    const PlanModel *m = &state->model;
+    const plan_t *p = &m->plan;
+    if (act < 0 || act >= p->n_act) return 0;
+    const plan_activity_t *a = &p->act[act];
+    int f = first_time_field(a);
+    char err[200];
+    long long t;
+    if (f >= 0 && plan_time_ms(p, a->val[f], &t, err, sizeof err) == 0 && t != 0) return t;
+    return m->ext && m->ext[act].valid ? m->ext[act].t0 : 0;
+}
+
 int model_add_activity(State *state, int kind, long long t, char *err, int errn)
 {
     plan_t *p = &state->model.plan;

@@ -61,7 +61,7 @@
 #define OVERVIEW_H 26
 #define DRAG_THRESHOLD_PX 4.0f
 // Numbers the page hands over each frame (bridge.h, js_frame_input)
-#define INPUT_SLOTS 16
+#define INPUT_SLOTS 17
 // The right-click menu of activities: its width and each row's height
 #define ADD_MENU_W 300
 #define ADD_MENU_ROW_H 42
@@ -70,7 +70,7 @@
 #define EARTH_MAP_PATH "assets/earth.png"
 // The track is sampled at no finer than this, in at most O3_MAX_PTS
 // points; it covers the timeline's window, widened to at least an orbit
-#define O3_MAX_PTS 2500
+#define O3_MAX_PTS 4600
 #define O3_MIN_STEP_MS 20000LL
 // The camera: its vertical field of view (degrees), and how far it may
 // come in to or back off from the Earth's centre (Earth radii)
@@ -81,6 +81,12 @@
 // How near the pointer must come to the track or a marker, CSS pixels
 #define O3_PICK_PX 12.0f
 #define O3_MARKER_PICK_PX 9.0f
+// The most orbits the slider shows at once: about a day
+#define O3_MAX_ORBITS 15
+// A slider's track stops this far in from its ends, CSS pixels
+#define SLIDER_PAD 8.0f
+// Times along the track come no closer than this, CSS pixels
+#define O3_TICK_PX 64.0
 // Earth's equatorial radius, km (sgp4sdp4's xkmper)
 #define EARTH_KM 6378.135
 

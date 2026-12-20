@@ -446,6 +446,146 @@ static void draw_globe(State *state)
     rlViewport(vp[0], vp[1], vp[2], vp[3]);
 }
 
+// ---- labels ------------------------------------------------------------------------------
+//
+// Every label on the globe is queued with how much it matters, then placed
+// most important first: where it would sit, else to the right of its
+// point, the left, above or below; where every spot would cover one
+// already placed, a marker or the caption, or run off the view, it is left
+// off. Those that must show (the look's angles, the selected, hovered or
+// moving activity) show anyway, on top.
+
+#define O3_MAX_LABELS 512
+#define O3_MAX_KEEP 96
+#define LABEL_GAP 8.0f
+
+typedef struct
+{
+    char s[200];
+    // The point it labels, and its top left from there where it would sit
+    // (centre: centred on the point)
+    float x, y, dx, dy;
+    int centre;
+    int font, size;
+    Clay_Color fg;
+    // A stripe of colour at its left (alpha 0: none), a dark backing, and
+    // a tick's dot at the point, drawn only with the label
+    Clay_Color bar;
+    int backing, dot;
+    int prio, must;
+    float w, h;
+    Rectangle r;
+    int placed;
+} Label;
+
+static Label labels[O3_MAX_LABELS];
+static int n_labels;
+// Where no label may go: markers, the caption
+static Rectangle keep[O3_MAX_KEEP];
+static int n_keep;
+
+static void labels_reset(void)
+{
+    n_labels = 0;
+    n_keep = 0;
+}
+
+static void label_keep(float x, float y, float w, float h)
+{
+    if (n_keep < O3_MAX_KEEP) keep[n_keep++] = (Rectangle) { x, y, w, h };
+}
+
+static void label_add(State *state, const char *s, const Label *how)
+{
+    if (n_labels >= O3_MAX_LABELS) return;
+    Label *l = &labels[n_labels++];
+    *l = *how;
+    snprintf(l->s, sizeof l->s, "%s", s);
+    int n = (int) strlen(l->s);
+    float pad = l->backing ? (l->bar.a > 0 ? 12.0f : 10.0f) : 2.0f;
+    l->w = gfx_measure(state, l->font, l->size, l->s, n) + pad;
+    l->h = l->backing ? (l->bar.a > 0 ? 18.0f : 16.0f) : (float) l->size + 4.0f;
+    if (l->centre) {
+        l->dx = -l->w / 2;
+        l->dy = -l->h / 2;
+    }
+    l->placed = 0;
+}
+
+static int label_order(const void *a, const void *b)
+{
+    const Label *x = &labels[*(const int *) a], *y = &labels[*(const int *) b];
+    if (x->prio != y->prio) return y->prio - x->prio;
+    return *(const int *) a - *(const int *) b;
+}
+
+static int label_fits(const Orbit3d *v, Rectangle r, const Rectangle *placed, int n)
+{
+    float x0 = v->box.x + 6, y0 = v->box.y + 2, x1 = x0 + v->box.width - 12, y1 = y0 + v->box.height - 8;
+    if (r.x < x0 || r.y < y0 || r.x + r.width > x1 || r.y + r.height > y1) return 0;
+    for (int i = 0; i < n; i++)
+        if (CheckCollisionRecs(r, placed[i])) return 0;
+    for (int i = 0; i < n_keep; i++)
+        if (CheckCollisionRecs(r, keep[i])) return 0;
+    return 1;
+}
+
+static void label_draw(State *state, const Label *l)
+{
+    Rectangle r = l->r;
+    int n = (int) strlen(l->s);
+    if (l->dot) {
+        gfx_circle(state, l->x, l->y, 2.4f, COL_BG0);
+        gfx_circle(state, l->x, l->y, 1.6f, COL_TEXT);
+    }
+    if (!l->backing) {
+        gfx_text(state, l->font, l->size, r.x + 1, r.y + 1, l->fg, l->s, n);
+        return;
+    }
+    gfx_rrect(state, r.x, r.y, r.width, r.height, l->bar.a > 0 ? 5 : 4, col_alpha(COL_BG0, 0.8f));
+    if (l->bar.a > 0) {
+        gfx_rect(state, r.x, r.y + 3, 2, r.height - 6, l->bar);
+        gfx_text(state, l->font, l->size, r.x + 7, r.y + 2.5f, l->fg, l->s, n);
+    } else {
+        gfx_text(state, l->font, l->size, r.x + 5, r.y + 1, l->fg, l->s, n);
+    }
+}
+
+static void labels_flush(State *state)
+{
+    Orbit3d *v = &state->o3;
+    static int order[O3_MAX_LABELS];
+    static Rectangle placed[O3_MAX_LABELS];
+    int n_placed = 0;
+    for (int i = 0; i < n_labels; i++) order[i] = i;
+    qsort(order, (size_t) n_labels, sizeof order[0], label_order);
+    for (int k = 0; k < n_labels; k++) {
+        Label *l = &labels[order[k]];
+        float spot[5][2] = {
+            { l->dx, l->dy },
+            { LABEL_GAP, -l->h / 2 },
+            { -LABEL_GAP - l->w, -l->h / 2 },
+            { -l->w / 2, -LABEL_GAP - l->h },
+            { -l->w / 2, LABEL_GAP },
+        };
+        for (int s = 0; s < 5 && !l->placed; s++) {
+            Rectangle r = { l->x + spot[s][0], l->y + spot[s][1], l->w, l->h };
+            if (label_fits(v, r, placed, n_placed)) {
+                l->r = r;
+                l->placed = 1;
+            }
+        }
+        if (!l->placed && l->must) {
+            l->r = (Rectangle) { l->x + l->dx, l->y + l->dy, l->w, l->h };
+            l->placed = 1;
+        }
+        if (l->placed) placed[n_placed++] = l->r;
+    }
+    // The least important first, so the most important lie on top
+    for (int k = n_labels - 1; k >= 0; k--)
+        if (labels[order[k]].placed) label_draw(state, &labels[order[k]]);
+}
+
 // ---- the track ---------------------------------------------------------------------------
 
 // The track between t0 and t1, where the Earth does not hide it
@@ -507,29 +647,52 @@ static void draw_track(State *state)
     }
 }
 
-// Times along the track, local, at a step that keeps them to a dozen or so
+static int on_screen(const Orbit3d *v, float x, float y)
+{
+    return x >= v->box.x && x <= v->box.x + v->box.width && y >= v->box.y && y <= v->box.y + v->box.height;
+}
+
+// Times along the track, local, as close as O3_TICK_PX apart where the
+// track shows: finer as the view comes in
 static void draw_ticks(State *state)
 {
-    static const long long step_min[] = { 10, 15, 30, 60, 120, 180, 360, 720, 1440 };
+    static const long long step_min[] = { 1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440 };
+    enum { N_STEPS = (int) (sizeof step_min / sizeof step_min[0]) };
     Orbit3d *v = &state->o3;
-    long long span = v->tb - v->ta, st = 0;
-    for (int i = 0; i < (int) (sizeof step_min / sizeof step_min[0]); i++) {
-        st = step_min[i] * 60000LL;
-        if (span / st <= 14) break;
+    // How fast the track crosses the screen where it shows, px a ms
+    double len = 0, dur = 0;
+    for (int i = 0; i + 1 < v->n; i++) {
+        if (v->hidden[i] || v->hidden[i + 1] || !on_screen(v, v->sx[i], v->sy[i])) continue;
+        len += hypot(v->sx[i + 1] - v->sx[i], v->sy[i + 1] - v->sy[i]);
+        dur += (double) (v->t[i + 1] - v->t[i]);
+    }
+    if (len <= 0 || dur <= 0) return;
+    double px_ms = len / dur;
+    long long st = step_min[N_STEPS - 1] * 60000LL;
+    for (int i = 0; i < N_STEPS; i++) {
+        if ((double) (step_min[i] * 60000LL) * px_ms >= O3_TICK_PX) {
+            st = step_min[i] * 60000LL;
+            break;
+        }
     }
     long long off = (long long) local_offset_s(v->ta) * 1000LL;
-    long long first = ((v->ta + off) / st + 1) * st - off;
-    for (long long t = first; t <= v->tb; t += st) {
-        float p[3];
-        int hid;
-        if (!track_at(v, t, p)) continue;
-        Vector2 s = project(v, p, &hid);
-        if (hid) continue;
-        char l[24];
-        fmt_local(t, st >= 86400000LL ? "%a %d" : "%H:%M", l, sizeof l);
-        gfx_circle(state, s.x, s.y, 2.4f, COL_BG0);
-        gfx_circle(state, s.x, s.y, 1.6f, COL_TEXT);
-        gfx_text(state, FONT_SANS_SEMI, FS_TINY, s.x + 5, s.y - 15, col_alpha(COL_MUTED, 0.9f), l, (int) strlen(l));
+    Label how = { .dx = 5, .dy = -19, .font = FONT_SANS_SEMI, .size = FS_TINY, .fg = col_alpha(COL_MUTED, 0.95f), .backing = 1, .dot = 1, .prio = 10 };
+    // Only along the stretches that show, so the work stays with the screen
+    for (int i = 0; i + 1 < v->n; i++) {
+        if (v->hidden[i] || v->hidden[i + 1] || !on_screen(v, v->sx[i], v->sy[i])) continue;
+        long long t0 = v->t[i], t1 = v->t[i + 1];
+        for (long long t = ((t0 + off + st - 1) / st) * st - off; t < t1; t += st) {
+            float p[3];
+            int hid;
+            if (!track_at(v, t, p)) continue;
+            Vector2 s = project(v, p, &hid);
+            if (hid) continue;
+            char l[24];
+            fmt_local(t, st >= 86400000LL ? "%a %d" : "%H:%M", l, sizeof l);
+            how.x = s.x;
+            how.y = s.y;
+            label_add(state, l, &how);
+        }
     }
 }
 
@@ -549,7 +712,8 @@ static void draw_pass_labels(State *state)
         int up = is_uplink(state, i);
         char l[32];
         snprintf(l, sizeof l, up ? "UPLINK %.0f\xC2\xB0" : "%.0f\xC2\xB0", p->max_el);
-        gfx_text(state, FONT_SANS_BOLD, FS_TINY, s.x + 7, s.y + 3, up ? COL_UPLINK : COL_PASS, l, (int) strlen(l));
+        Label how = { .x = s.x, .y = s.y, .dx = 7, .dy = 3, .font = FONT_SANS_BOLD, .size = FS_TINY, .fg = up ? COL_UPLINK : COL_PASS, .backing = 1, .prio = up ? 60 : 40 };
+        label_add(state, l, &how);
     }
 }
 
@@ -563,12 +727,14 @@ static void draw_rao(State *state)
     if (hid) return;
     gfx_circle(state, s.x, s.y, 4.5f, COL_BG0);
     gfx_circle(state, s.x, s.y, 3.0f, COL_UPLINK);
-    gfx_text(state, FONT_SANS_BOLD, FS_TINY, s.x - 10, s.y + 5, COL_UPLINK, "RAO", 3);
+    label_keep(s.x - 5, s.y - 5, 10, 10);
+    Label how = { .x = s.x, .y = s.y, .dx = -14, .dy = 6, .font = FONT_SANS_BOLD, .size = FS_TINY, .fg = COL_UPLINK, .backing = 1, .prio = 65 };
+    label_add(state, "RAO", &how);
 }
 
 // Each activity's first time as a marker with its label, and each
-// command's time as a dot; labels that would overlap one already drawn
-// are left off (the selected activity's goes first)
+// command's time as a dot. The selected, hovered or moving activity's
+// label always shows; the rest where there is room.
 static void draw_activities(State *state)
 {
     Orbit3d *v = &state->o3;
@@ -596,17 +762,14 @@ static void draw_activities(State *state)
         Vector2 s = project(v, p, &hid);
         if (!hid) gfx_circle(state, s.x, s.y, 2.2f, kind_color(kind_index(m->plan.act[a].kind)));
     }
-    Rectangle drawn[64];
-    int n_drawn = 0;
     int sel = state->ui.selected_act;
-    for (int k = -1; k < n; k++) {
-        // The selected one first, then the rest in order
-        int a = k < 0 ? sel : k;
-        if (a < 0 || a >= n || (k >= 0 && a == sel)) continue;
+    int moving = v->drag == O3_DRAG_MOVE ? v->move_act : -1;
+    for (int a = 0; a < n; a++) {
         v->act_shown[a] = 0;
         float p[3];
         int hid;
-        if (m->ext == NULL || !m->ext[a].valid || !track_at(v, m->ext[a].t0, p)) continue;
+        long long ts = model_act_start(state, a);
+        if (ts == 0 || !track_at(v, ts, p)) continue;
         Vector2 s = project(v, p, &hid);
         Clay_Color c = kind_color(kind_index(m->plan.act[a].kind));
         if (hid) {
@@ -619,19 +782,15 @@ static void draw_activities(State *state)
         if (a == sel) gfx_circle(state, s.x, s.y, 9.0f, col_alpha(COL_TEXT, 0.9f));
         gfx_circle(state, s.x, s.y, hov ? 7.5f : 6.5f, COL_BG0);
         gfx_circle(state, s.x, s.y, hov ? 5.5f : 4.5f, c);
+        label_keep(s.x - 7, s.y - 7, 14, 14);
         char lbl[160], t[24], s2[200];
         timeline_act_label(&m->plan.act[a], lbl, sizeof lbl);
-        fmt_local(m->ext[a].t0, "%H:%M:%S", t, sizeof t);
+        fmt_local(ts, "%H:%M:%S", t, sizeof t);
         snprintf(s2, sizeof s2, "%s  %s", lbl, t);
-        float w = gfx_measure(state, FONT_SANS_SEMI, FS_TINY, s2, (int) strlen(s2)) + 12;
-        Rectangle r = { s.x + 10, s.y - 9, w, 18 };
-        int clash = 0;
-        for (int i = 0; i < n_drawn && !clash; i++) clash = CheckCollisionRecs(r, drawn[i]);
-        if (clash && a != sel && !hov) continue;
-        if (n_drawn < 64) drawn[n_drawn++] = r;
-        gfx_rrect(state, r.x, r.y, r.width, r.height, 5, col_alpha(COL_BG0, 0.78f));
-        gfx_rect(state, r.x, r.y + 3, 2, r.height - 6, c);
-        gfx_text(state, FONT_SANS_SEMI, FS_TINY, r.x + 7, r.y + 2.5f, a == sel ? COL_TEXT : col_alpha(COL_TEXT, 0.85f), s2, (int) strlen(s2));
+        int must = a == sel || hov || a == moving;
+        Label how = { .x = s.x, .y = s.y, .dx = 10, .dy = -9, .font = FONT_SANS_SEMI, .size = FS_TINY, .fg = a == sel ? COL_TEXT : col_alpha(COL_TEXT, 0.85f),
+                      .bar = c, .backing = 1, .prio = a == moving ? 95 : a == sel ? 90 : hov ? 85 : 50, .must = must };
+        label_add(state, s2, &how);
     }
 }
 
@@ -645,7 +804,9 @@ static void draw_now(State *state)
     if (hid) return;
     gfx_circle(state, s.x, s.y, 6.0f, COL_BG0);
     gfx_circle(state, s.x, s.y, 4.5f, COL_NOW);
-    gfx_text(state, FONT_SANS_BOLD, FS_TINY, s.x + 8, s.y - 15, COL_NOW, "NOW", 3);
+    label_keep(s.x - 6, s.y - 6, 12, 12);
+    Label how = { .x = s.x, .y = s.y, .dx = 8, .dy = -19, .font = FONT_SANS_BOLD, .size = FS_TINY, .fg = COL_NOW, .backing = 1, .prio = 70 };
+    label_add(state, "NOW", &how);
 }
 
 // A ring where the snapped time falls on the track
@@ -660,6 +821,8 @@ static void snap_ring(State *state, long long t)
     gfx_circle(state, s.x, s.y, 6.5f, col_alpha(COL_ACCENT, hid ? 0.4f : 1.0f));
     gfx_circle(state, s.x, s.y, 2.5f, COL_BG0);
 }
+
+static int draw_look(State *state, long long t, double *az, double *el, double *range);
 
 void orbit3d_draw(State *state, Clay_BoundingBox box)
 {
@@ -686,22 +849,37 @@ void orbit3d_draw(State *state, Clay_BoundingBox box)
         v->sy[i] = s.y;
         v->hidden[i] = (unsigned char) hid;
     }
-    gfx_clip_push(state, ix, iy, iw, ih);
-    draw_globe(state);
-    draw_rao(state);
-    draw_track(state);
-    draw_ticks(state);
-    draw_pass_labels(state);
-    draw_activities(state);
-    draw_now(state);
-    // Where the right-click menu will add
-    if (state->ui.menu_open) snap_ring(state, state->ui.menu_t);
-    // What the track covers
+    // What the track covers, kept clear of labels
     char a[32], b[32], s[160];
     fmt_local(v->ta, "%a %d %b %H:%M", a, sizeof a);
     fmt_local(v->tb, v->tb - v->ta >= 86400000LL ? "%a %d %b %H:%M L" : "%H:%M L", b, sizeof b);
     long long p = orbit3d_period_ms(state);
     snprintf(s, sizeof s, "%s \xE2\x80\x93 %s  \xC2\xB7  %.1f orbits  \xC2\xB7  snap %s", a, b, p > 0 ? (double) (v->tb - v->ta) / (double) p : 0.0, orbit3d_snap_label(v->snap));
+    labels_reset();
+    label_keep(ix + 8, iy + 6, gfx_measure(state, FONT_SANS_SEMI, FS_SMALL, s, (int) strlen(s)) + 8, 20);
+    gfx_clip_push(state, ix, iy, iw, ih);
+    draw_globe(state);
+    draw_rao(state);
+    draw_track(state);
+    draw_pass_labels(state);
+    draw_activities(state);
+    draw_now(state);
+    // On a pass under the pointer: the look from RAO, at the snapped time
+    // when that is in the pass too, else where the pointer is
+    v->look = 0;
+    if (v->hover_track && !state->ui.menu_open && state->ui.modal == MODAL_NONE && v->drag != O3_DRAG_TURN) {
+        long long ts = v->hover_snap_ok ? v->hover_snap : v->hover_t;
+        long long tl = pass_at(o, ts) >= 0 ? ts : v->hover_t;
+        if (pass_at(o, tl) >= 0 && draw_look(state, tl, &v->look_az, &v->look_el, &v->look_range)) {
+            v->look = 1;
+            v->look_t = tl;
+        }
+    }
+    // The times last: they give way to everything else
+    draw_ticks(state);
+    labels_flush(state);
+    // Where the right-click menu will add
+    if (state->ui.menu_open) snap_ring(state, state->ui.menu_t);
     gfx_text(state, FONT_SANS_SEMI, FS_SMALL, ix + 12, iy + 10, COL_MUTED, s, (int) strlen(s));
     gfx_clip_pop(state);
 }
@@ -711,6 +889,131 @@ void orbit3d_draw(State *state, Clay_BoundingBox box)
 static int in_box(const Orbit3d *v, float x, float y)
 {
     return x >= v->box.x && x <= v->box.x + v->box.width && y >= v->box.y && y <= v->box.y + v->box.height;
+}
+
+// The camera from (lat0, lon0) turned so the globe moves (dx, dy) on the
+// screen: a drag's way, the move turned back by the roll into east and
+// north. Exact at the middle of the globe's face, less so towards its rim.
+static void turn(Orbit3d *v, double lat0, double lon0, double dx, double dy)
+{
+    float r = earth_px(v);
+    double k = 1.0 / (r > 1.0f ? r : 1.0f) / DEG;
+    double cr = cos(v->cam_roll * DEG), sr = sin(v->cam_roll * DEG);
+    v->cam_lon = lon0 - (dx * cr - dy * sr) * k;
+    v->cam_lat = lat0 + (dx * sr + dy * cr) * k;
+    if (v->cam_lat > 85.0) v->cam_lat = 85.0;
+    if (v->cam_lat < -85.0) v->cam_lat = -85.0;
+    v->cam_lon = fmod(v->cam_lon + 540.0, 360.0) - 180.0;
+}
+
+// The ground under the screen point (x, y), Earth-fixed, Earth radii.
+// 0 off the globe.
+static int ground_at(const Orbit3d *v, float x, float y, float out[3])
+{
+    float nx = (x - v->box.x) / v->box.width * 2.0f - 1.0f;
+    float ny = 1.0f - (y - v->box.y) / v->box.height * 2.0f;
+    Quaternion q = QuaternionTransform((Quaternion) { nx, ny, 1.0f, 1.0f }, MatrixInvert(v->view_proj));
+    if (fabsf(q.w) < 1e-12f) return 0;
+    double e[3] = { v->eye.x, v->eye.y, v->eye.z };
+    double d[3] = { q.x / q.w - e[0], q.y / q.w - e[1], q.z / q.w - e[2] };
+    double dl = sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (dl <= 0) return 0;
+    for (int k = 0; k < 3; k++) d[k] /= dl;
+    // Where the ray from the eye first meets the unit sphere
+    double b = e[0] * d[0] + e[1] * d[1] + e[2] * d[2];
+    double c = e[0] * e[0] + e[1] * e[1] + e[2] * e[2] - 1.0;
+    double disc = b * b - c;
+    if (disc < 0) return 0;
+    double s = -b - sqrt(disc);
+    if (s < 0) return 0;
+    for (int k = 0; k < 3; k++) out[k] = (float) (e[k] + s * d[k]);
+    return 1;
+}
+
+// Zoom by f (below 1: in), keeping what is under the pointer where it
+// is: the track's point when the pointer is on the track, else the
+// ground; off the globe, the view closes in on its middle. The turn that
+// keeps the point in place is found a few steps at a time.
+static void zoom_at(State *state, float x, float y, double f)
+{
+    Orbit3d *v = &state->o3;
+    float a[3];
+    int have = 0, hid;
+    Vector2 goal = { x, y };
+    if (v->hover_track && track_at(v, v->hover_t, a)) {
+        goal = project(v, a, &hid);
+        have = !hid;
+    }
+    if (!have) have = ground_at(v, x, y, a);
+    v->cam_dist = 1.0 + (v->cam_dist - 1.0) * f;
+    if (v->cam_dist < O3_DIST_MIN) v->cam_dist = O3_DIST_MIN;
+    if (v->cam_dist > O3_DIST_MAX) v->cam_dist = O3_DIST_MAX;
+    camera(v);
+    for (int i = 0; have && i < 8; i++) {
+        Vector2 s = project(v, a, &hid);
+        float ex = s.x - goal.x, ey = s.y - goal.y;
+        if (hid || ex * ex + ey * ey < 0.25f) break;
+        turn(v, v->cam_lat, v->cam_lon, -ex, -ey);
+        camera(v);
+    }
+}
+
+static void pick(State *state, float x, float y, int markers);
+
+// The activity under a shift-drag follows the pointer along the track,
+// its first time to the snapped time there; the globe stays still
+static void move_to_pointer(State *state)
+{
+    Orbit3d *v = &state->o3;
+    Input *in = &state->in;
+    pick(state, in->x, in->y, 0);
+    if (!v->hover_track) return;
+    long long t = v->hover_snap_ok ? v->hover_snap : (v->hover_t + 500) / 1000 * 1000;
+    long long delta = t - v->move_t0;
+    if (delta == v->move_delta) return;
+    v->move_delta = delta;
+    model_shift_activity(state, v->move_act, v->move_orig, delta);
+}
+
+static void move_begin(State *state)
+{
+    Orbit3d *v = &state->o3;
+    PlanModel *m = &state->model;
+    int a = v->press_act;
+    v->drag = O3_DRAG_MOVE;
+    v->move_act = a;
+    v->move_t0 = model_act_start(state, a);
+    v->move_delta = 0;
+    memcpy(v->move_orig, m->plan.act[a].val, sizeof v->move_orig);
+    ui_select(state, a, -1);
+}
+
+void orbit3d_step(State *state, int dir)
+{
+    long long p = orbit3d_period_ms(state);
+    if (p <= 0) return;
+    double d = (double) (dir < 0 ? -p : p);
+    timeline_goto(state, state->tl.goal_t0 + d, state->tl.goal_t1 + d);
+}
+
+int orbit3d_orbits(const State *state)
+{
+    const Orbit3d *v = &state->o3;
+    long long p = orbit3d_period_ms(state);
+    if (p <= 0 || v->tb <= v->ta) return 1;
+    int n = (int) llround((double) (v->tb - v->ta) / (double) p);
+    return n < 1 ? 1 : n;
+}
+
+void orbit3d_set_orbits(State *state, int n)
+{
+    Orbit3d *v = &state->o3;
+    long long p = orbit3d_period_ms(state);
+    if (p <= 0 || v->tb <= v->ta) return;
+    if (n < 1) n = 1;
+    if (n > O3_MAX_ORBITS) n = O3_MAX_ORBITS;
+    // From the start of the stretch shown, so the orbits it had stay
+    timeline_goto(state, (double) v->ta, (double) v->ta + (double) n * (double) p);
 }
 
 // What is at (x, y), as last drawn: an activity's marker (when markers is
@@ -849,14 +1152,17 @@ void orbit3d_input(State *state)
     if (in->right_pressed && v->drag == O3_DRAG_NONE && in_box(v, in->right_x, in->right_y)) open_menu(state, in->right_x, in->right_y);
     if (state->ui.menu_open) return;
     int inside = in_box(v, in->x, in->y);
-    if (inside && v->drag != O3_DRAG_TURN) {
+    if (v->drag == O3_DRAG_MOVE) {
+        // The drag picks the track itself, past the marker it moves
+    } else if (inside && v->drag != O3_DRAG_TURN) {
         pick(state, in->x, in->y, 1);
     } else {
         v->hover_act = -1;
         v->hover_track = 0;
     }
-    // Scroll zooms; sideways, or with shift, it moves along the orbit,
-    // taking the timeline's window with it. A pinch (ctrl) zooms.
+    // Scroll zooms towards the pointer; sideways, or with shift, it moves
+    // along the orbit, taking the timeline's window with it. A pinch
+    // (ctrl) zooms.
     if (inside && v->drag == O3_DRAG_NONE && (in->wheel_x != 0 || in->wheel_y != 0)) {
         float wx = in->wheel_x, wy = in->wheel_y;
         if (in->shift && wx == 0) {
@@ -868,9 +1174,7 @@ void orbit3d_input(State *state)
             double d = (double) wx * span * 0.06;
             timeline_goto(state, tl->goal_t0 + d, tl->goal_t1 + d);
         } else if (wy != 0) {
-            v->cam_dist = 1.0 + (v->cam_dist - 1.0) * exp(-(double) wy * 0.15);
-            if (v->cam_dist < O3_DIST_MIN) v->cam_dist = O3_DIST_MIN;
-            if (v->cam_dist > O3_DIST_MAX) v->cam_dist = O3_DIST_MAX;
+            zoom_at(state, in->x, in->y, exp(-(double) wy * 0.15));
         }
     }
     if (in->pressed && inside && !in->taken && v->drag == O3_DRAG_NONE) {
@@ -883,26 +1187,29 @@ void orbit3d_input(State *state)
         v->press_act = v->hover_act;
         v->press_track = v->hover_track;
         v->press_t = v->hover_t;
+        v->press_shift = in->shift;
     }
+    // Past the threshold a press turns the globe, or with shift on a
+    // marker moves that activity
     if (v->drag == O3_DRAG_PRESS && (in->down || in->released)) {
         float dx = in->x - v->press_x, dy = in->y - v->press_y;
-        if (dx * dx + dy * dy > DRAG_THRESHOLD_PX * DRAG_THRESHOLD_PX) v->drag = O3_DRAG_TURN;
+        if (dx * dx + dy * dy > DRAG_THRESHOLD_PX * DRAG_THRESHOLD_PX) {
+            PlanModel *m = &state->model;
+            int a = v->press_act;
+            if (v->press_shift && a >= 0 && a < m->plan.n_act && model_act_start(state, a) != 0) move_begin(state);
+            else v->drag = O3_DRAG_TURN;
+        }
     }
-    // Dragging turns the globe under the pointer: the drag, turned back by
-    // the roll, moves the camera east and north
-    if (v->drag == O3_DRAG_TURN && (in->down || in->released)) {
-        float r = earth_px(v);
-        double k = 1.0 / (r > 1.0f ? r : 1.0f) / DEG;
-        double cr = cos(v->cam_roll * DEG), sr = sin(v->cam_roll * DEG);
-        double dx = (double) (in->x - v->press_x), dy = (double) (in->y - v->press_y);
-        v->cam_lon = v->press_lon - (dx * cr - dy * sr) * k;
-        v->cam_lat = v->press_lat + (dx * sr + dy * cr) * k;
-        if (v->cam_lat > 85.0) v->cam_lat = 85.0;
-        if (v->cam_lat < -85.0) v->cam_lat = -85.0;
-        v->cam_lon = fmod(v->cam_lon + 540.0, 360.0) - 180.0;
-    }
+    if (v->drag == O3_DRAG_TURN && (in->down || in->released))
+        turn(v, v->press_lat, v->press_lon, (double) (in->x - v->press_x), (double) (in->y - v->press_y));
+    if (v->drag == O3_DRAG_MOVE && (in->down || in->released)) move_to_pointer(state);
     if (in->released) {
         if (v->drag == O3_DRAG_PRESS) click(state);
+        if (v->drag == O3_DRAG_MOVE && v->move_delta != 0) {
+            char d[32];
+            fmt_dur((double) v->move_delta / 1000.0, d, sizeof d);
+            ui_toast(state, COL_ACCENT, "Moved %s %s", v->move_delta > 0 ? "later by" : "earlier by", d[0] == '-' ? d + 1 : d);
+        }
         v->drag = O3_DRAG_NONE;
     }
 }
@@ -943,12 +1250,11 @@ static void arc3(State *state, const double o[3], const double u[3], const doubl
     }
 }
 
-// A label with a dark backing, centred at (x, y)
+// A label with a dark backing, centred at (x, y), that always shows
 static void tag(State *state, float x, float y, Clay_Color c, const char *s)
 {
-    float w = gfx_measure(state, FONT_SANS_BOLD, FS_TINY, s, (int) strlen(s)) + 10;
-    gfx_rrect(state, x - w / 2, y - 8, w, 16, 4, col_alpha(COL_BG0, 0.82f));
-    gfx_text(state, FONT_SANS_BOLD, FS_TINY, x - w / 2 + 5, y - 7, c, s, (int) strlen(s));
+    Label how = { .x = x, .y = y, .centre = 1, .font = FONT_SANS_BOLD, .size = FS_TINY, .fg = c, .backing = 1, .prio = 100, .must = 1 };
+    label_add(state, s, &how);
 }
 
 static const char *compass(double az)
@@ -1040,18 +1346,22 @@ void orbit3d_draw_overlay(State *state)
     if (!v->open || state->ui.modal != MODAL_NONE || state->ui.menu_open || v->drag == O3_DRAG_TURN) return;
     Tip t = { 0 };
     char a[96], b[128], s[200];
+    // Moving an activity: where it goes, and by how much
+    if (v->drag == O3_DRAG_MOVE) {
+        if (v->hover_track && v->hover_snap_ok) snap_ring(state, v->hover_snap);
+        char l[32], d[32];
+        fmt_local(v->move_t0 + v->move_delta, "%H:%M:%S L", l, sizeof l);
+        fmt_dur((double) v->move_delta / 1000.0, d, sizeof d);
+        snprintf(s, sizeof s, "%s  (%s%s)", l, v->move_delta >= 0 ? "+" : "", d);
+        gfx_rrect(state, in->x + 14, in->y - 30, gfx_measure(state, FONT_MONO, FS_SMALL, s, (int) strlen(s)) + 14, 20, 5, COL_ACCENT);
+        gfx_text(state, FONT_MONO, FS_SMALL, in->x + 21, in->y - 27, COL_ACCENT_INK, s, (int) strlen(s));
+        return;
+    }
     if (v->hover_act >= 0 && v->hover_act < m->plan.n_act) {
         const plan_activity_t *x = &m->plan.act[v->hover_act];
         tip_add(&t, kind_color(kind_index(x->kind)), "%s", x->kind->title);
-        if (m->ext && m->ext[v->hover_act].valid) {
-            fmt_local(m->ext[v->hover_act].t0, "%a %d %b %H:%M:%S L", a, sizeof a);
-            tip_add(&t, COL_TEXT, "first  %s", a);
-            if (m->ext[v->hover_act].t1 != m->ext[v->hover_act].t0) {
-                fmt_dur((double) (m->ext[v->hover_act].t1 - m->ext[v->hover_act].t0) / 1000.0, a, sizeof a);
-                tip_add(&t, COL_MUTED, "lasts %s", a);
-            }
-        }
-        tip_add(&t, COL_FAINT, "%s", "Click to select it");
+        timeline_act_times(state, &t, v->hover_act);
+        tip_add(&t, COL_FAINT, "%s", "Click to select it \xC2\xB7 shift-drag to move it along the track");
         tip_draw(state, in->x, in->y, &t);
         return;
     }
@@ -1065,17 +1375,10 @@ void orbit3d_draw_overlay(State *state)
     }
     if (v->hover_snap_ok) snap_ring(state, v->hover_snap);
     long long ts = v->hover_snap_ok ? v->hover_snap : v->hover_t;
-    // On a pass: the look from RAO, at the snapped time when that is in
-    // the pass too, else where the pointer is
-    long long tl = pass_at(o, ts) >= 0 ? ts : v->hover_t;
-    double az = 0, el = 0, range = 0;
-    int look = 0;
-    if (pass_at(o, tl) >= 0) {
-        float ix = v->box.x + 6, iy = v->box.y + 2;
-        gfx_clip_push(state, ix, iy, v->box.width - 12, v->box.height - 8);
-        look = draw_look(state, tl, &az, &el, &range);
-        gfx_clip_pop(state);
-    }
+    // The look from RAO, as the globe drew it this frame
+    int look = v->look;
+    long long tl = v->look_t;
+    double az = v->look_az, el = v->look_el, range = v->look_range;
     fmt_local(ts, "%a %d %b %H:%M:%S L", a, sizeof a);
     tip_add(&t, COL_ACCENT, "%s", a);
     fmt_utc(ts, "%H:%M:%SZ", a, sizeof a);

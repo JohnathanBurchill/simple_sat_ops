@@ -432,6 +432,30 @@ static int seg_chip(State *state, Clay_ElementId id, const char *label, int on)
     return clicked(state, id);
 }
 
+// A slider of whole numbers lo to hi, w wide: pressed anywhere along it,
+// then dragged. *dragging keeps it held while the pointer strays off it.
+static int slider(State *state, Clay_ElementId id, int value, int lo, int hi, float w, int *dragging)
+{
+    Input *in = &state->in;
+    hovered(state, id, CURSOR_POINTER);
+    if (*dragging) state->ui.cursor = CURSOR_GRABBING;
+    CLAY(id, { .layout = { .sizing = { SZ_FIXED(w), SZ_FIXED(24) } }, .custom = { .customData = custom(state, CUSTOM_SLIDER, value, hi, (float) lo, NULL) } }) {}
+    if (in->pressed && !in->taken && Clay_PointerOver(id)) {
+        in->taken = 1;
+        *dragging = 1;
+    }
+    if (!*dragging) return value;
+    Clay_ElementData d = Clay_GetElementData(id);
+    if (d.found && d.boundingBox.width > 2 * SLIDER_PAD) {
+        float f = (in->x - d.boundingBox.x - SLIDER_PAD) / (d.boundingBox.width - 2 * SLIDER_PAD);
+        if (f < 0) f = 0;
+        if (f > 1) f = 1;
+        value = lo + (int) lroundf(f * (float) (hi - lo));
+    }
+    if (!in->down) *dragging = 0;
+    return value;
+}
+
 // The uplink moved to the previous (dir < 0) or next pass high enough to
 // use. The view moves by as much, so a plan that counts from the pass
 // stays in sight as it moves with it.
@@ -478,9 +502,15 @@ static void orbit3d_bar(State *state)
             if (seg_chip(state, CLAY_IDI("snap", k), orbit3d_snap_label((SnapStep) k), (int) v->snap == k)) v->snap = (SnapStep) k;
         spacer();
         long long per = orbit3d_period_ms(state);
-        text(state, "ORBIT", FONT_SANS_BOLD, FS_TINY, COL_FAINT);
-        if (button(state, CLAY_ID("o3prev"), "\xE2\x80\xB9", BTN_SUBTLE, per > 0)) timeline_goto(state, state->tl.goal_t0 - (double) per, state->tl.goal_t1 - (double) per);
-        if (button(state, CLAY_ID("o3next"), "\xE2\x80\xBA", BTN_SUBTLE, per > 0)) timeline_goto(state, state->tl.goal_t0 + (double) per, state->tl.goal_t1 + (double) per);
+        // The arrows step the stretch shown an orbit; the slider sets how
+        // many orbits it covers, on from its first
+        text(state, "ORBITS", FONT_SANS_BOLD, FS_TINY, COL_FAINT);
+        if (button(state, CLAY_ID("o3prev"), "\xE2\x80\xB9", BTN_SUBTLE, per > 0)) orbit3d_step(state, -1);
+        if (button(state, CLAY_ID("o3next"), "\xE2\x80\xBA", BTN_SUBTLE, per > 0)) orbit3d_step(state, 1);
+        int shown = orbit3d_orbits(state);
+        int want = slider(state, CLAY_ID("o3count"), shown, 1, O3_MAX_ORBITS, 72, &state->ui.orbits_drag);
+        if (per > 0 && want != shown) orbit3d_set_orbits(state, want);
+        CLAY_TEXT(strf(state, "%d", want), tc(FONT_SANS_SEMI, FS_SMALL, COL_MUTED));
         CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIXED(10), SZ_FIXED(1) } } }) {}
         text(state, "UPLINK", FONT_SANS_BOLD, FS_TINY, COL_FAINT);
         if (button(state, CLAY_ID("upprev"), "\xE2\x80\xB9", BTN_SUBTLE, loaded)) step_uplink(state, -1);
@@ -508,7 +538,7 @@ static void timeline_panel(State *state)
             CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM } }) {
                 text(state, m->plan.title[0] ? m->plan.title : "Untitled plan", FONT_SANS_BOLD, FS_TITLE, COL_TEXT);
                 if (o3)
-                    text_wrap(state, "Right-click the track to add an activity there, at the snapped time \xC2\xB7 drag to turn the globe \xC2\xB7 scroll to zoom \xC2\xB7 scroll sideways or with shift to move along the orbit \xC2\xB7 double-click a pass to make it the uplink", FONT_SANS, FS_TINY, COL_FAINT);
+                    text_wrap(state, "Right-click the track to add an activity there, at the snapped time \xC2\xB7 shift-drag an activity to move it along the track \xC2\xB7 drag to turn the globe \xC2\xB7 scroll to zoom where the pointer is \xC2\xB7 scroll sideways or with shift to move along the orbit \xC2\xB7 double-click a pass to make it the uplink", FONT_SANS, FS_TINY, COL_FAINT);
                 else
                     text_wrap(state, "Right-click to add an activity there \xC2\xB7 scroll to zoom \xC2\xB7 drag to pan \xC2\xB7 drag a block to move it \xC2\xB7 select an MPI run, then click a crossing to snap it", FONT_SANS, FS_TINY, COL_FAINT);
             }
@@ -550,7 +580,8 @@ static void timeline_panel(State *state)
     }
     if (o3) {
         Orbit3d *v = &state->o3;
-        if (v->drag == O3_DRAG_TURN) state->ui.cursor = CURSOR_GRABBING;
+        if (v->drag == O3_DRAG_TURN || v->drag == O3_DRAG_MOVE) state->ui.cursor = CURSOR_GRABBING;
+        else if (v->hover_act >= 0 && state->in.shift) state->ui.cursor = CURSOR_GRAB;
         else if (v->hover_act >= 0 || v->hover_track) state->ui.cursor = CURSOR_POINTER;
         return;
     }
@@ -837,6 +868,9 @@ static void inspector_activity(State *state, int act)
             CLAY_TEXT(strf(state, "activity %d of %d", act + 1, m->plan.n_act), tc(FONT_SANS, FS_SMALL, COL_FAINT));
         }
     }
+    // Delete acts once the row is closed: leaving a CLAY block early leaves
+    // its element open, and the layout then writes past its arrays
+    int del = 0;
     CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .childGap = 6 } }) {
         if (button(state, CLAY_ID("azoom"), "Show", BTN_SUBTLE, m->ext && m->ext[act].valid)) {
             double pad = (double) (m->ext[act].t1 - m->ext[act].t0) * 0.3 + 15 * 60000.0;
@@ -850,15 +884,18 @@ static void inspector_activity(State *state, int act)
             }
         }
         spacer();
-        if (button(state, CLAY_ID("adel"), "Delete", BTN_DANGER, 1)) {
-            const char *title = a->kind->title;
-            ui_stop_edit(state, 0);
-            model_delete_activity(state, act);
-            state->ui.selected_act = -1;
-            ui_toast(state, COL_MUTED, "Deleted the %s", title);
-            return;
-        }
+        del = button(state, CLAY_ID("adel"), "Delete", BTN_DANGER, 1);
     }
+    if (del) {
+        const char *title = a->kind->title;
+        ui_stop_edit(state, 0);
+        model_delete_activity(state, act);
+        state->ui.selected_act = -1;
+        ui_toast(state, COL_MUTED, "Deleted the %s", title);
+        return;
+    }
+    // Duplicate can move the plan's activities: look this one up again
+    a = &m->plan.act[act];
     text_wrap(state, a->kind->help, FONT_SANS, FS_LABEL, COL_MUTED);
     divider();
     for (int i = 0; i < a->kind->n_fields; i++) field_row(state, act, i);
@@ -1215,7 +1252,7 @@ static void help_body(State *state)
         { "Rest on a field's name", "for 2 s to see what the field means" },
         { "MPI run + crossing", "select the run, then click an auroral crossing or the umbra" },
         { "Double-click a pass", "to make it the uplink pass, in the list, on the timeline or on the 3D track; or right-click it and choose \"Make this the uplink pass\"" },
-        { "3D orbit  (O)", "the track over the Earth for the timeline's window. Right-click the track to add an activity there, at the time snapped to the step chosen above it (the half orbit, orbit and day count from the uplink LOS). Drag turns the globe, scrolling zooms, scrolling sideways or with shift moves along the orbit; the \xE2\x80\xB9 \xE2\x80\xBA beside UPLINK step to the pass before or after; Sun at left puts the Sun straight to the left, the Earth's axis leaning by its declination until North up" },
+        { "3D orbit  (O)", "the track over the Earth for the timeline's window. Right-click the track to add an activity there, at the time snapped to the step chosen above it (the half orbit, orbit and day count from the uplink LOS); shift-drag an activity's marker to move it along the track, snapped the same way. Drag turns the globe, scrolling zooms in on what is under the pointer, scrolling sideways or with shift moves along the orbit. Beside ORBITS, \xE2\x80\xB9 \xE2\x80\xBA step an orbit earlier or later and the slider sets how many orbits show (1 to 15), on from the first shown; the \xE2\x80\xB9 \xE2\x80\xBA beside UPLINK step to the pass before or after; Sun at left puts the Sun straight to the left, the Earth's axis leaning by its declination until North up" },
         { "Scroll / pinch", "zoom about the pointer; sideways or shift-scroll pans" },
         { "Drag the background", "pan; drag in the week strip to jump" },
         { "F  U  N  W", "fit the plan, the uplink, now, the whole week" },
@@ -1752,6 +1789,18 @@ void ui_draw_custom(State *state, void *data, Clay_BoundingBox b)
             float f = c->value / 90.0f;
             if (f > 1) f = 1;
             gfx_rrect(state, b.x, b.y, b.width * f, b.height, b.height / 2, c->a ? COL_UPLINK : col_alpha(COL_PASS, 0.5f + 0.5f * f));
+            break;
+        }
+        case CUSTOM_SLIDER: {
+            int lo = (int) c->value, hi = c->b, val = c->a;
+            float x0 = b.x + SLIDER_PAD, x1 = b.x + b.width - SLIDER_PAD, cy = b.y + b.height / 2;
+            float f = hi > lo ? (float) (val - lo) / (float) (hi - lo) : 0.0f;
+            if (f > 1) f = 1;
+            float kx = x0 + f * (x1 - x0);
+            gfx_rrect(state, x0, cy - 2, x1 - x0, 4, 2, COL_BORDER);
+            gfx_rrect(state, x0, cy - 2, kx - x0, 4, 2, col_alpha(COL_ACCENT, 0.7f));
+            gfx_circle(state, kx, cy, 7.0f, COL_BG0);
+            gfx_circle(state, kx, cy, 5.5f, COL_ACCENT);
             break;
         }
         case CUSTOM_TOGGLE: {

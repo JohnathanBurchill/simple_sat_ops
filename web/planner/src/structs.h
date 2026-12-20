@@ -219,6 +219,8 @@ typedef struct
     HitKind menu_hit;
     int menu_index;
     int menu_pass;
+    // The 3D view's slider of orbits shown is being dragged
+    int orbits_drag;
     // The text views' line counts and longest lines, rebuilt with the model
     int agenda_lines, file_lines;
     int agenda_cols, file_cols;
@@ -275,9 +277,19 @@ typedef struct
     Orbit3dDrag drag;
     float press_x, press_y;
     double press_lat, press_lon;
-    // What the press was on: a marker, or the track at a time
-    int press_act, press_track;
+    // What the press was on: a marker, or the track at a time; with shift
+    // on a marker, a drag moves that activity
+    int press_act, press_track, press_shift;
     long long press_t;
+    // The activity being moved: its fields and first time as the drag
+    // began, and how far it has moved
+    int move_act;
+    long long move_t0, move_delta;
+    char move_orig[PLAN_MAX_FIELDS][PLAN_VAL_MAX];
+    // The look from RAO drawn this frame, for the tooltip
+    int look;
+    long long look_t;
+    double look_az, look_el, look_range;
     // A second click on the same pass soon after the first
     double last_click_s;
     int last_click_pass;

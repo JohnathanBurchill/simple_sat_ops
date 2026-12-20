@@ -885,6 +885,48 @@ static void when(long long ms, char *out, int n)
     snprintf(out, (size_t) n, "%s  \xC2\xB7  %s", l, u);
 }
 
+void timeline_act_times(State *state, Tip *t, int act)
+{
+    PlanModel *m = &state->model;
+    if (act < 0 || act >= m->plan.n_act) return;
+    char a[96], b[32], d[32], s[160];
+    long long w0, w1;
+    int win = model_act_window(state, act, &w0, &w1);
+    const Extent *e = m->ext && m->ext[act].valid ? &m->ext[act] : NULL;
+    if (win) {
+        when(w0, a, sizeof a);
+        tip_add(t, COL_TEXT, "from  %s", a);
+        fmt_local(w1, "%H:%M:%S L", b, sizeof b);
+        fmt_dur((double) (w1 - w0) / 1000.0, d, sizeof d);
+        snprintf(s, sizeof s, "to  %s  \xC2\xB7  %s", b, d);
+        tip_add(t, COL_TEXT, "%s", s);
+    } else if (e) {
+        when(e->t0, a, sizeof a);
+        tip_add(t, COL_TEXT, "first  %s", a);
+    }
+    if (e == NULL) return;
+    // The commands it sends, which need not fill its window
+    int n = 0;
+    for (int i = 0; i < m->entries.n; i++) {
+        const plan_entry_t *x = &m->entries.v[i];
+        if (!x->random_copy && x->row >= 0 && x->row < m->rows.n && m->rows.v[x->row].act == act) n++;
+    }
+    if (n == 0) return;
+    if (e->t1 == e->t0) {
+        if (win) {
+            fmt_local(e->t0, "%H:%M:%S L", b, sizeof b);
+            snprintf(s, sizeof s, "%d command%s, at %s", n, n == 1 ? "" : "s", b);
+            tip_add(t, COL_MUTED, "%s", s);
+        }
+        return;
+    }
+    fmt_local(e->t0, "%H:%M:%S", b, sizeof b);
+    fmt_local(e->t1, "%H:%M:%S L", a, sizeof a);
+    fmt_dur((double) (e->t1 - e->t0) / 1000.0, d, sizeof d);
+    snprintf(s, sizeof s, "%d commands, %s to %s  \xC2\xB7  %s", n, b, a, d);
+    tip_add(t, COL_MUTED, "%s", s);
+}
+
 static void build_tip(State *state, Tip *t)
 {
     Timeline *tl = &state->tl;
@@ -932,14 +974,7 @@ static void build_tip(State *state, Tip *t)
         case HIT_ACT: {
             const plan_activity_t *x = &m->plan.act[i];
             tip_add(t, kind_color(kind_index(x->kind)), "%s", x->kind->title);
-            if (m->ext && m->ext[i].valid) {
-                when(m->ext[i].t0, a, sizeof a);
-                tip_add(t, COL_TEXT, "first  %s", a);
-                if (m->ext[i].t1 != m->ext[i].t0) {
-                    fmt_dur((double) (m->ext[i].t1 - m->ext[i].t0) / 1000.0, d, sizeof d);
-                    tip_add(t, COL_MUTED, "lasts %s", d);
-                }
-            }
+            timeline_act_times(state, t, i);
             if (strcmp(x->kind->name, "mpi_run") == 0 && plan_get(x, "snapped")[0]) tip_add(t, COL_MUTED, "snapped to %s", plan_get(x, "snapped"));
             tip_add(t, COL_FAINT, "%s", "Drag to move it in time");
             break;

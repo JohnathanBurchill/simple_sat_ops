@@ -33,10 +33,11 @@ int js_take_paste(char *out, int n);
 // Returns how many.
 int js_take_keys(int *out, int max);
 // The page's size and pixel ratio, the pointer, its button and the wheel
-// since the last call, all in CSS pixels: out[0..15] = width, height,
+// since the last call, all in CSS pixels: out[0..16] = width, height,
 // ratio, x, y, down, wheel dx, wheel dy, ctrl held during the wheel,
 // presses and releases since the last call, where the last press was,
-// right clicks since the last call, and where the last one was
+// right clicks since the last call, where the last one was, and whether
+// shift was held at the last pointer event
 // (INPUT_SLOTS of them)
 void js_frame_input(float *out);
 

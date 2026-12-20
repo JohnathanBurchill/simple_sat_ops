@@ -33,5 +33,9 @@ typedef struct
 void tip_add(Tip *t, Clay_Color c, const char *fmt, const char *a);
 // Beside the pointer at (px, py), kept on the page
 void tip_draw(State *state, float px, float py, Tip *t);
+// An activity's times for its tooltip: the window it sets (From to To)
+// when it has one, else its first time; then the commands it sends, first
+// to last
+void timeline_act_times(State *state, Tip *t, int act);
 
 #endif // TIMELINE_H

@@ -6,8 +6,9 @@
 // The 3D orbit view: the Earth, fixed, with FrontierSat's track at its
 // height over it for the timeline's window (at least an orbit of it).
 // Right-click the track to add an activity there, at the time picked
-// rounded to the chosen snap; drag to turn the globe, scroll to zoom,
-// scroll sideways (or with shift) to move along the orbit.
+// rounded to the chosen snap; shift-drag an activity's marker to move it
+// along the track; drag to turn the globe, scroll to zoom where the
+// pointer is, scroll sideways (or with shift) to move along the orbit.
 
 // Pointer, wheel and drags, against last frame's drawing
 void orbit3d_input(State *state);
@@ -19,6 +20,12 @@ void orbit3d_draw_overlay(State *state);
 // time (now, when that is on the track shown, else the track's middle),
 // is at the left
 void orbit3d_sun_left(State *state);
+// The stretch shown moved an orbit earlier (dir < 0) or later
+void orbit3d_step(State *state, int dir);
+// How many orbits the stretch shown covers, rounded, at least 1; and that
+// set to n (1 to O3_MAX_ORBITS), counting on from where it starts
+int orbit3d_orbits(const State *state);
+void orbit3d_set_orbits(State *state, int n);
 // The orbital period from the TLE's mean motion, ms; 0 before one loads
 long long orbit3d_period_ms(const State *state);
 // "30 s", "1/2 orbit", "day", as the snap buttons show them

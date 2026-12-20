@@ -26,6 +26,12 @@ int model_duplicate_activity(State *state, int act);
 // pass when it was.
 void model_shift_activity(State *state, int act, char orig[PLAN_MAX_FIELDS][PLAN_VAL_MAX], long long delta_ms);
 int model_snap(State *state, int act, const Candidate *c, char *err, int errn);
+// The window an activity sets itself, its first time to a later end time
+// (From to To, or At to End), Unix ms. Returns 1, or 0 when it sets no end.
+int model_act_window(const State *state, int act, long long *from, long long *to);
+// When the activity starts: its first time, else its first command; 0
+// when it has neither
+long long model_act_start(const State *state, int act);
 int model_set_field(State *state, int act, int field, const char *value, char *err, int errn);
 
 // The kind's place in PLAN_KINDS, its colour and its timeline lane

@@ -24,6 +24,7 @@ addToLibrary({
     HEAPF32[f + 13] = S.rpresses;
     HEAPF32[f + 14] = S.rx;
     HEAPF32[f + 15] = S.ry;
+    HEAPF32[f + 16] = S.shift;
     S.dx = S.dy = 0;
     S.ctrl = 0;
     S.presses = S.releases = S.rpresses = 0;
@@ -33,13 +34,14 @@ addToLibrary({
   $sso_input__deps: ['$sso_clip_begin'],
   $sso_input: function () {
     if (Module.__sso) return Module.__sso;
-    const S = { x: 0, y: 0, px: 0, py: 0, down: 0, dx: 0, dy: 0, ctrl: 0, presses: 0, releases: 0, rpresses: 0, rx: 0, ry: 0, paste: '', keys: [], hot: [], pending: null };
+    const S = { x: 0, y: 0, px: 0, py: 0, down: 0, dx: 0, dy: 0, ctrl: 0, presses: 0, releases: 0, rpresses: 0, rx: 0, ry: 0, shift: 0, paste: '', keys: [], hot: [], pending: null };
     Module.__sso = S;
     const canvas = Module.canvas;
     const at = (e) => {
       const r = canvas.getBoundingClientRect();
       S.x = e.clientX - r.left;
       S.y = e.clientY - r.top;
+      S.shift = e.shiftKey ? 1 : 0;
     };
     window.addEventListener('pointermove', at, { passive: true });
     canvas.addEventListener('pointerdown', (e) => {
@@ -82,7 +84,9 @@ addToLibrary({
       let code = named[e.key] || 0;
       if (!code && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) code = 1000 + e.key.charCodeAt(0);
       if (code && S.keys.length < 64) S.keys.push(code + (e.shiftKey ? 100000 : 0));
+      S.shift = e.shiftKey ? 1 : 0;
     }, true);
+    window.addEventListener('keyup', (e) => { S.shift = e.shiftKey ? 1 : 0; }, true);
     // A right click (two fingers on a trackpad, or control-click): where it was
     canvas.addEventListener('contextmenu', (e) => {
       e.preventDefault();

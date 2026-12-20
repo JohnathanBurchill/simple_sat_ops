@@ -83,7 +83,8 @@ static void read_input(State *state, const float *v)
     in->right_pressed = v[13] > 0.5f;
     in->right_x = v[14];
     in->right_y = v[15];
-    in->shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+    // Shift as the pointer last saw it, or as the keyboard has it
+    in->shift = v[16] > 0.5f || IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
     in->taken = 0;
     in->time_s = GetTime();
 }

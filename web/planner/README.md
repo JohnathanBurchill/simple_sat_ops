@@ -9,8 +9,11 @@ the team's sheet; and preview the picture to post for approval.
 it, for the timeline's window: right-click the track to add an activity
 there, at the time rounded to the snap chosen above it (30 s to 30 min
 on the clock, or half orbits, orbits and days from the uplink pass's
-LOS). The globe is NASA's Blue Marble (`assets/nasa_blue_marble_2048.png`,
-the desktop viewers' map), lit for the time under the pointer.
+LOS), and shift-drag an activity's marker to move it along the track.
+Scrolling zooms in on what is under the pointer; the `ORBITS` slider
+shows 1 to 15 orbits at once. The globe is NASA's Blue Marble
+(`assets/nasa_blue_marble_2048.png`, the desktop viewers' map), lit for
+the time under the pointer.
 
 It is C99 compiled to WebAssembly with raylib for drawing and Clay for
 layout. The plan model, checks, agenda, approval picture and orbit code

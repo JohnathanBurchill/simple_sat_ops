@@ -96,7 +96,8 @@ typedef enum
     CUSTOM_ELBAR,
     CUSTOM_TOGGLE,
     CUSTOM_IMAGE_FIT,
-    CUSTOM_ORBIT3D
+    CUSTOM_ORBIT3D,
+    CUSTOM_SLIDER
 } CustomKind;
 
 // What a time picked on the 3D orbit's track rounds to: the clock steps
@@ -121,7 +122,9 @@ typedef enum
 {
     O3_DRAG_NONE,
     O3_DRAG_PRESS,
-    O3_DRAG_TURN
+    O3_DRAG_TURN,
+    // Shift-dragging an activity's marker along the track
+    O3_DRAG_MOVE
 } Orbit3dDrag;
 
 typedef enum
