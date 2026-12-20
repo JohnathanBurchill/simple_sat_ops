@@ -16,5 +16,22 @@ void timeline_draw_overlay(State *state);
 // Add an activity of PLAN_KINDS[kind] at the time the right-click menu
 // was opened at; an MPI run opened on a crossing or the umbra snaps to it
 void timeline_add_from_menu(State *state, int kind);
+// Snap the selected MPI run to a crossing (HIT_XING) or a stretch of
+// umbra (HIT_SHADOW), by its index in the orbit's lists
+void timeline_snap_selected(State *state, HitKind hit, int index);
+// A short label for an activity: "MPI aurora N", "Beacon on"
+void timeline_act_label(const plan_activity_t *a, char *out, int n);
+
+// A tooltip: up to eight lines, the first one bold, wrapped to fit
+typedef struct
+{
+    char line[8][200];
+    Clay_Color color[8];
+    int n;
+} Tip;
+
+void tip_add(Tip *t, Clay_Color c, const char *fmt, const char *a);
+// Beside the pointer at (px, py), kept on the page
+void tip_draw(State *state, float px, float py, Tip *t);
 
 #endif // TIMELINE_H

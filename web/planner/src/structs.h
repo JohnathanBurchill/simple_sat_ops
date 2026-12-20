@@ -211,12 +211,14 @@ typedef struct
     int preview_ok;
     char preview_err[256];
     // The right-click menu of activities to add: open, where, the time
-    // there, and the crossing or umbra under it (an MPI run snaps to it)
+    // there, and the crossing or umbra under it (an MPI run snaps to it);
+    // the pass under it that could be the uplink one, or -1
     int menu_open;
     float menu_x, menu_y;
     long long menu_t;
     HitKind menu_hit;
     int menu_index;
+    int menu_pass;
     // The text views' line counts and longest lines, rebuilt with the model
     int agenda_lines, file_lines;
     int agenda_cols, file_cols;
@@ -233,6 +235,63 @@ typedef struct
     int sheet_open;
 } Ui;
 
+// The 3D orbit view: the Earth, fixed, with the satellite's track over it
+// for the timeline's window
+typedef struct
+{
+    // Shown in place of the timeline
+    int open;
+    Clay_BoundingBox box;
+    // The camera looks at the Earth's centre from over (lat, lon), deg,
+    // from dist Earth radii away, with north up turned by roll (deg,
+    // towards the right): "Sun at left" leans the Earth's axis as the
+    // Sun's declination does
+    double cam_lat, cam_lon, cam_dist, cam_roll;
+    Matrix view, proj, view_proj;
+    Vector3 eye;
+    // The track: the window and TLE it was sampled for, and the samples,
+    // Earth-fixed in Earth radii
+    long long ta, tb;
+    long long epoch_ms;
+    int n;
+    long long t[O3_MAX_PTS];
+    float p[O3_MAX_PTS][3];
+    // Where each sample was drawn last frame, and whether the Earth hid it
+    float sx[O3_MAX_PTS], sy[O3_MAX_PTS];
+    unsigned char hidden[O3_MAX_PTS];
+    // Each activity's marker last frame (at its first time), for picking
+    Vector2 *act_xy;
+    unsigned char *act_shown;
+    int act_cap;
+    SnapStep snap;
+    // What the pointer is on: an activity's marker, else the track at
+    // time hover_t, which snaps to hover_snap (when hover_snap_ok)
+    int hover_act;
+    int hover_track;
+    long long hover_t, hover_snap;
+    int hover_snap_ok;
+    // Why there is no snapped time, when there is none
+    const char *hover_why;
+    Orbit3dDrag drag;
+    float press_x, press_y;
+    double press_lat, press_lon;
+    // What the press was on: a marker, or the track at a time
+    int press_act, press_track;
+    long long press_t;
+    // A second click on the same pass soon after the first
+    double last_click_s;
+    int last_click_pass;
+    // The Sun's direction, Earth-fixed, easing towards the time of interest
+    float sun[3];
+    int sun_set;
+    // The globe on the GPU, made on first use
+    int gpu_ready;
+    Model earth;
+    Shader shader;
+    Texture2D map;
+    int loc_sun;
+} Orbit3d;
+
 typedef struct
 {
     int running;
@@ -244,6 +303,7 @@ typedef struct
     Timeline tl;
     TextEdit edit;
     Ui ui;
+    Orbit3d o3;
     char version[96];
 } State;
 

@@ -5,6 +5,13 @@ FrontierSat's passes over RAO, the Earth's shadow and the auroral regions
 to add activities there; edit them; check the agenda; save it; download
 the team's sheet; and preview the picture to post for approval.
 
+**3D orbit** (or `O`) swaps the timeline for a globe with the track over
+it, for the timeline's window: right-click the track to add an activity
+there, at the time rounded to the snap chosen above it (30 s to 30 min
+on the clock, or half orbits, orbits and days from the uplink pass's
+LOS). The globe is NASA's Blue Marble (`assets/nasa_blue_marble_2048.png`,
+the desktop viewers' map), lit for the time under the pointer.
+
 It is C99 compiled to WebAssembly with raylib for drawing and Clay for
 layout. The plan model, checks, agenda, approval picture and orbit code
 are the same files `mission_planner` and `simple_sat_ops` build

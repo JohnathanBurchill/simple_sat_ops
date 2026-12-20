@@ -95,8 +95,34 @@ typedef enum
     CUSTOM_SPINNER,
     CUSTOM_ELBAR,
     CUSTOM_TOGGLE,
-    CUSTOM_IMAGE_FIT
+    CUSTOM_IMAGE_FIT,
+    CUSTOM_ORBIT3D
 } CustomKind;
+
+// What a time picked on the 3D orbit's track rounds to: the clock steps
+// round to the wall clock, as the timeline's drags do; the half orbit,
+// orbit and day count from the uplink pass's LOS
+typedef enum
+{
+    SNAP_30S,
+    SNAP_1M,
+    SNAP_2M,
+    SNAP_5M,
+    SNAP_10M,
+    SNAP_30M,
+    SNAP_HALF_ORBIT,
+    SNAP_ORBIT,
+    SNAP_DAY,
+    SNAP_COUNT
+} SnapStep;
+
+// What a press in the 3D orbit view turned into
+typedef enum
+{
+    O3_DRAG_NONE,
+    O3_DRAG_PRESS,
+    O3_DRAG_TURN
+} Orbit3dDrag;
 
 typedef enum
 {

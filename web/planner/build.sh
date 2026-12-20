@@ -103,6 +103,7 @@ echo "link $OUT/index.html"
 emcc -O2 $objs build/raylib/libraylib_web.a -o "$OUT/index.html" \
     --shell-file shell.html --js-library src/bridge.js \
     --preload-file assets/fonts@/assets/fonts \
+    --preload-file "$ROOT/assets/nasa_blue_marble_2048.png@/assets/earth.png" \
     -sUSE_GLFW=3 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1MB \
     -sEXPORTED_FUNCTIONS=_main,_web_tle_loaded,_web_file_opened \
     -sEXPORTED_RUNTIME_METHODS=ccall,FS

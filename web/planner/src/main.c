@@ -13,6 +13,7 @@
 #include "gfx.h"
 #include "model.h"
 #include "orbit.h"
+#include "orbit3d.h"
 #include "plan_io.h"
 #include "structs.h"
 #include "timeline.h"
@@ -182,6 +183,7 @@ static void frame(void *arg)
     Clay_SetPointerState((Clay_Vector2) { state->in.x, state->in.y }, state->in.down);
     Clay_UpdateScrollContainers(false, (Clay_Vector2) { -state->in.wheel_px_x, -state->in.wheel_px_y }, GetFrameTime());
     timeline_input(state);
+    orbit3d_input(state);
     ui_keys(state);
     if (state->model.dirty) model_recompute(state);
     ui_model_changed(state);

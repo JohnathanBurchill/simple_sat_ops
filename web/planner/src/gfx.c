@@ -19,8 +19,9 @@ void gfx_fonts_init(State *state)
     Fonts *f = &state->fonts;
     n_codepoints = 0;
     for (int c = 32; c < 127; c++) codepoints[n_codepoints++] = c;
-    // degree, middle dot, multiplication, en and em dash, ellipsis, plus-minus
-    static const int extra[] = { 0xB0, 0xB7, 0xD7, 0x2013, 0x2014, 0x2026, 0xB1 };
+    // degree, middle dot, multiplication, en and em dash, ellipsis,
+    // plus-minus, one half, single angle quotes
+    static const int extra[] = { 0xB0, 0xB7, 0xD7, 0x2013, 0x2014, 0x2026, 0xB1, 0xBD, 0x2039, 0x203A };
     for (int i = 0; i < (int) (sizeof extra / sizeof extra[0]); i++) codepoints[n_codepoints++] = extra[i];
     for (int i = 0; i < FONT_FAMILIES; i++) {
         f->ttf[i] = LoadFileData(FONT_FILES[i], &f->ttf_len[i]);

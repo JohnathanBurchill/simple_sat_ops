@@ -65,6 +65,25 @@
 // The right-click menu of activities: its width and each row's height
 #define ADD_MENU_W 300
 #define ADD_MENU_ROW_H 42
+// The 3D orbit view. The globe's map (NASA's Blue Marble, as the desktop
+// viewers' globe), in the page's preloaded files
+#define EARTH_MAP_PATH "assets/earth.png"
+// The track is sampled at no finer than this, in at most O3_MAX_PTS
+// points; it covers the timeline's window, widened to at least an orbit
+#define O3_MAX_PTS 2500
+#define O3_MIN_STEP_MS 20000LL
+// The camera: its vertical field of view (degrees), and how far it may
+// come in to or back off from the Earth's centre (Earth radii)
+#define O3_FOV_DEG 30.0
+#define O3_DIST_MIN 1.25
+#define O3_DIST_MAX 10.0
+#define O3_DIST_START 4.6
+// How near the pointer must come to the track or a marker, CSS pixels
+#define O3_PICK_PX 12.0f
+#define O3_MARKER_PICK_PX 9.0f
+// Earth's equatorial radius, km (sgp4sdp4's xkmper)
+#define EARTH_KM 6378.135
+
 // A field's help shows as a tooltip once the pointer has rested on its
 // name this long
 #define HELP_TIP_DELAY_S 2.0
@@ -150,5 +169,10 @@
 #define COL_AURORA ((Clay_Color) { 74, 222, 128, 255 })
 #define COL_STEVE ((Clay_Color) { 192, 132, 252, 255 })
 #define COL_NOW ((Clay_Color) { 244, 63, 94, 255 })
+
+// The 3D orbit's track: in sunlight, in the penumbra, in the umbra
+#define COL_TRACK_SUN ((Clay_Color) { 253, 230, 138, 235 })
+#define COL_TRACK_PENUMBRA ((Clay_Color) { 150, 140, 220, 235 })
+#define COL_TRACK_UMBRA ((Clay_Color) { 110, 100, 230, 235 })
 
 #endif // DEFINES_H

@@ -274,7 +274,7 @@ static void select_activity(State *state, int act)
 }
 
 // The MPI run selected, snapped to a crossing or umbra span that was clicked
-static void snap_selected(State *state, HitKind hit, int index)
+void timeline_snap_selected(State *state, HitKind hit, int index)
 {
     int act = state->ui.selected_act;
     plan_t *p = &state->model.plan;
@@ -331,7 +331,7 @@ static void click(State *state, HitKind hit, int index)
             break;
         case HIT_XING:
         case HIT_SHADOW:
-            snap_selected(state, hit, index);
+            timeline_snap_selected(state, hit, index);
             break;
         case HIT_FINDING: {
             const plan_finding_t *f = &state->model.findings.v[index];
@@ -358,7 +358,7 @@ void timeline_add_from_menu(State *state, int kind)
     select_activity(state, i);
     // An MPI run added on a crossing or the umbra goes straight to it
     if (strcmp(PLAN_KINDS[kind]->name, "mpi_run") == 0 && (u->menu_hit == HIT_XING || u->menu_hit == HIT_SHADOW))
-        snap_selected(state, u->menu_hit, u->menu_index);
+        timeline_snap_selected(state, u->menu_hit, u->menu_index);
     else
         ui_toast(state, kind_color(kind), "Added %s", PLAN_KINDS[kind]->title);
 }
@@ -383,6 +383,12 @@ void timeline_input(State *state)
         state->ui.menu_open = 0;
         return;
     }
+    // The 3D orbit view has the timeline's place, and its own input; the
+    // timeline only keeps easing to its window
+    if (state->o3.open) {
+        tl->drag = DRAG_NONE;
+        return;
+    }
     // A right click on the plot opens the menu of activities to add there
     // (another one moves it); while it is open, the timeline is still
     if (in->right_pressed && tl->drag == DRAG_NONE && in_plot(tl, in->right_x, in->right_y)) {
@@ -392,6 +398,12 @@ void timeline_input(State *state)
         u->menu_y = in->right_y;
         u->menu_t = snap_to_grid(tl, (long long) x_to_t(tl, in->right_x));
         u->menu_hit = hit_test(state, in->right_x, in->right_y, &u->menu_index);
+        // A pass high enough to uplink on, and not the uplink one already
+        u->menu_pass = -1;
+        if (u->menu_hit == HIT_PASS) {
+            const Pass *p = &state->orbit.passes[u->menu_index];
+            if (p->max_el >= MIN_UPLINK_EL && p->aos_ms / 1000 * 1000 != state->model.plan.aos_ms) u->menu_pass = u->menu_index;
+        }
     }
     if (state->ui.menu_open) return;
     int inside = in_box(tl, in->x, in->y);
@@ -693,7 +705,7 @@ static void draw_regions(State *state, int lane, int hemi)
 }
 
 // A short label for an activity's block
-static void act_label(const plan_activity_t *a, char *out, int n)
+void timeline_act_label(const plan_activity_t *a, char *out, int n)
 {
     const char *k = a->kind->name;
     if (strcmp(k, "raw") == 0) snprintf(out, (size_t) n, "%s", plan_get(a, "cmd"));
@@ -766,7 +778,7 @@ static void draw_activities(State *state)
         gfx_rect(state, r.x, r.y + 2, 3, r.height - 4, col_mix(c, COL_BG0, 0.45f));
         if (sel) gfx_rrect_line(state, r.x - 1, r.y - 1, r.width + 2, r.height + 2, 6, 1.5f, COL_TEXT);
         char lbl[160];
-        act_label(&m->plan.act[i], lbl, sizeof lbl);
+        timeline_act_label(&m->plan.act[i], lbl, sizeof lbl);
         if (r.width > 24 && r.height >= 12) {
             gfx_clip_push(state, r.x + 5, r.y, r.width - 7, r.height);
             gfx_text(state, FONT_SANS_SEMI, r.height >= 20 ? FS_SMALL : FS_TINY, r.x + 7, r.y + r.height / 2 - (r.height >= 20 ? 7.5f : 6.5f), COL_BG0, lbl, (int) strlen(lbl));
@@ -858,14 +870,7 @@ void timeline_draw(State *state, Clay_BoundingBox box)
 
 // ---- overlay ----------------------------------------------------------------------------
 
-typedef struct
-{
-    char line[8][200];
-    Clay_Color color[8];
-    int n;
-} Tip;
-
-static void tip_add(Tip *t, Clay_Color c, const char *fmt, const char *a)
+void tip_add(Tip *t, Clay_Color c, const char *fmt, const char *a)
 {
     if (t->n >= 8) return;
     snprintf(t->line[t->n], sizeof t->line[t->n], fmt, a);
@@ -952,7 +957,7 @@ static void build_tip(State *state, Tip *t)
     }
 }
 
-static void draw_tip(State *state, float px, float py, Tip *t)
+void tip_draw(State *state, float px, float py, Tip *t)
 {
     if (t->n == 0) return;
     float maxw = 340, w = 0, h = 12;
@@ -1001,7 +1006,7 @@ void timeline_draw_overlay(State *state)
 {
     Timeline *tl = &state->tl;
     Input *in = &state->in;
-    if (!tl->inited || state->ui.modal != MODAL_NONE) return;
+    if (!tl->inited || state->ui.modal != MODAL_NONE || state->o3.open) return;
     float top = tl->box.y + OVERVIEW_H, bottom = tl->box.y + tl->lanes_bottom;
     // The right-click menu shows its own time
     if (state->ui.menu_open) return;
@@ -1035,6 +1040,6 @@ void timeline_draw_overlay(State *state)
     if (tl->drag == DRAG_NONE && tl->hover != HIT_NONE) {
         Tip t = { 0 };
         build_tip(state, &t);
-        draw_tip(state, in->x, in->y, &t);
+        tip_draw(state, in->x, in->y, &t);
     }
 }
