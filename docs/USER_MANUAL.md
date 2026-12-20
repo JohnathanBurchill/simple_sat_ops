@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on the `planner` branch, commit
-`9d34a96` (2026-12-20). This is a working draft.
+`1305673` (2026-12-20). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -2361,17 +2361,26 @@ selected activity's fields.
   window (at least one orbit of it). The track is pale yellow in
   sunlight and violet in the umbra, with the auroral regions and the
   passes over the station in their timeline colours, each activity as
-  a band from its first command to its last, and the local time along
-  it. Right-click the track and choose from the same menu; the
-  activity goes at the time there rounded to the snap chosen above
-  the globe: 30 s, 1, 2, 5, 10 or 30 minutes on the clock, or half
-  orbits, orbits or days counted from the uplink pass's LOS (the
-  menu shows the time as `los+…`). Right-clicking a pass also offers
+  a band from its first command to its last with its marker at its
+  start, and the local time along it, the labels finer (down to every
+  minute) as you zoom in. Labels that would overlap give way, the
+  selected or hovered activity's last. Right-click the track and
+  choose from the same menu; the activity goes at the time there
+  rounded to the snap chosen above the globe: 30 s, 1, 2, 5, 10 or 30
+  minutes on the clock, or half orbits, orbits or days counted from
+  the uplink pass's LOS (the menu shows the time as `los+…`).
+  Shift-drag an activity's marker to move it along the track, snapped
+  the same way, with the globe held still; a pill by the pointer shows
+  where it goes and by how much. Right-clicking a pass also offers
   to make it the uplink pass, as double-clicking it does, and the
   `‹ ›` beside **UPLINK** step to the pass before or after, moving the
-  view with it. Dragging turns the globe and scrolling zooms;
-  scrolling sideways, with shift, or the `‹ ›` beside **ORBIT** move
-  along the orbit. The globe is lit for the time under the pointer.
+  view with it. Dragging turns the globe; scrolling zooms in on what
+  is under the pointer, the point of the track when it is on the
+  track, else the ground. Scrolling sideways or with shift moves
+  along the orbit. Beside **ORBITS**, `‹ ›` step the stretch shown an
+  orbit earlier or later, and the slider sets how many orbits it shows
+  (1 to 15), on from the first shown. The globe is lit for the time
+  under the pointer.
   **Sun at left** puts the Sun straight to the left, as it stands now
   (or, when now is off the track shown, at the track's middle), with
   the line between day and night down the middle of the globe. It looks
