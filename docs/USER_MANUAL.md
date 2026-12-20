@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on `main`, commit
-`4d2b85a` (2026-12-19). This is a working draft.
+`4382331` (2026-12-20). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -2219,6 +2219,17 @@ pointing at `packet_query --format=raw`, if it overflows the visible
 rows) and wraps each decoded-body line across as many rows as it needs,
 so a long `tcmd_response` is readable rather than clipped at the right
 edge.
+
+The list runs newest first and reaches every packet in the store. It
+holds a thousand at a time and loads more as you scroll near either end,
+so the number at the left of each row counts from the newest packet of
+all, and the top bar says which rows are loaded (`rows 501-1500, more
+below`, with the total once you reach the oldest). `G` goes to the oldest
+packet that passes the filters and `g` back to the newest; with a type
+filter or a search, `G` takes a second or so on the full store while it
+counts the matches. While you are scrolled back, packets arriving from a
+pass wait above the list and appear when you return to the top. Changing
+a filter or the search starts again from the newest.
 
 A telecommand response is text ended by a zero byte; the decoded display
 stops at that end marker, so trailing framing/parity bytes don't show up
