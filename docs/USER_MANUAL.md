@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on `main`, commit
-`ffd7ef1` (2026-12-20). This is a working draft.
+`7e81a3e` (2026-12-20). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -609,7 +609,7 @@ come from the flight firmware at all. It is sent by a small program - a
 `exec_blob_from_fs`, which reschedules itself and so keeps beaconing at
 whatever interval it was given until a reboot or an
 `agenda_delete_by_name(exec_blob_from_fs)`. Its first 130 bytes are the
-basic beacon field for field, with `"END"` replaced by `" X2"` to `" X6"`
+basic beacon field for field, with `"END"` replaced by `" X2"` to `" X7"`
 to say which version of the blob sent it; after that come the
 fields the built-in beacon leaves out:
 
@@ -631,22 +631,26 @@ fields the built-in beacon leaves out:
   satellite's **attitude**, as roll, pitch and yaw of the body frame with
   respect to the orbit frame.
 
-**Version 5** (from 2026-11-03) and **version 6** (from 2026-11-30) send
-packet type `0x21`. Every field stays where it was except the friendly
-message, whose 42 bytes now hold the reaction wheel speeds, the pointing
-error, the Kalman filter's innovation and gyro bias, the ADCS's and the GNSS
-receiver's power, the fifth solar-panel channel, the time since the clock
-was last set, the number of distinct telecommands pending, and the first
-three bytes of the SHA-256 of the path of any file being bulk-downlinked.
+**Version 5** (from 2026-11-03), **version 6** (from 2026-11-30) and
+**version 7** (from 2026-12-18) send packet type `0x21`. Every field stays
+where it was except the friendly message, whose 42 bytes now hold the
+reaction wheel speeds, the pointing error, the Kalman filter's innovation
+and gyro bias, the ADCS's and the GNSS receiver's power, the fifth
+solar-panel channel, the time since the clock was last set, the number of
+distinct telecommands pending, and the first three bytes of the SHA-256 of
+the path of any file being bulk-downlinked.
 The MPI temperature's `-97` now means the last MPI data is over half an hour
 old. These versions also keep every beacon in a ring of files on board
 (about nine hours of them at a 9 s interval) and, after each live beacon,
-send back a few stored ones as **history**, marked `" S5"` or `" S6"`
-instead of `" X5"` or `" X6"`. A history beacon is one the satellite made
+send back a few stored ones as **history**, marked `" S5"` to `" S7"`
+instead of `" X5"` to `" X7"`. A history beacon is one the satellite made
 hours earlier, so its uptime, counts and clock are from then. Version 6
 also stores a beacon every 1.5 s while the MPI is sensing and sends those
 back first, which gives the attitude through MPI runs that no ground
-station hears.
+station hears. Version 7 changes nothing in the packet but the version
+digit, and sends back the beacons version 6 stored still marked `" S6"`.
+The `get_stored_beacons` blob sends stored beacons back the same way, on
+demand.
 
 The three angles are turns taken one after another, and the order
 matters once yaw is combined with either of the others. The ADCS uses
