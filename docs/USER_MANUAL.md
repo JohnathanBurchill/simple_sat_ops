@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on `main`, commit
-`78e5148` (2026-12-20). This is a working draft.
+`ff6ef6b` (2026-12-20). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -2377,9 +2377,10 @@ telemetry_browser --fields=batt_v+obc_t,pcu_in       # + shares a panel
 telemetry_browser --help                             # every field, by name
 ```
 
-It opens on the most recent pass with the battery voltage, solar power in
-and computer temperature in three panels, which is the one screen that
-says whether the satellite is well.
+The first time, it opens on the most recent pass with the battery
+voltage, solar power in and computer temperature in three panels, which
+is the one screen that says whether the satellite is well. After that it
+opens on the view you quit from (see **The view is kept** below).
 
 **Panels.** The slider above the panels (or `-` and `=`) sets how many
 there are, from one to eight, and their sizes depend on that setting
@@ -2478,6 +2479,17 @@ however many panels it is in), `basic`, `ext` or `history` in the second column,
 and an empty cell where a field had no reading. `F5` re-reads the
 database, `q` quits. Read-only on the database and safe to run while a
 receiver fills it.
+
+**The view is kept** between sessions. Quitting writes the panels and the
+fields in each (hidden ones too), the focused panel, follow mode, the
+list cursor, the time window and the window's size to
+`~/.local/state/simple_sat_ops/telemetry_browser.state`, and the next
+start opens on them. A time window that reached the newest beacon when you
+quit is stretched to the newest one there is now, so the whole record
+(`g`) or the latest pass takes in what has arrived since. `--fields` still
+chooses the panels when you give it, with the rest of the view kept. The
+file is plain `key = value` lines; delete it to start again from the
+defaults.
 
 ### `cam_reconstruct`
 
