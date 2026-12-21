@@ -9,6 +9,7 @@
 #include "raymath.h"
 #include "rlgl.h"
 
+#include "board.h"
 #include "gfx.h"
 #include "model.h"
 #include "orbit.h"
@@ -159,40 +160,6 @@ static int track_at(const Orbit3d *v, long long t, float out[3])
     float u = dt > 0 ? (float) ((double) (t - v->t[k]) / dt) : 0.0f;
     for (int i = 0; i < 3; i++) out[i] = v->p[k][i] + (v->p[k + 1][i] - v->p[k][i]) * u;
     return 1;
-}
-
-// What lies under a moment: the crossing, the stretch of umbra, the pass
-// over RAO (indices into the orbit's lists), or -1
-static int xing_at(const Orbit *o, long long t)
-{
-    double jd = ms_to_jd(t);
-    for (int i = 0; i < o->n_xing; i++)
-        if (jd >= o->xing[i].jd0 && jd <= o->xing[i].jd1) return i;
-    return -1;
-}
-
-static int umbra_at(const Orbit *o, long long t)
-{
-    double jd = ms_to_jd(t);
-    for (int i = 0; i < o->n_shadow; i++)
-        if (o->shadow[i].shadow == SHADOW_UMBRA && jd >= o->shadow[i].jd0 && jd <= o->shadow[i].jd1) return i;
-    return -1;
-}
-
-static int shadow_at(const Orbit *o, long long t)
-{
-    double jd = ms_to_jd(t);
-    int best = SHADOW_SUNLIT;
-    for (int i = 0; i < o->n_shadow; i++)
-        if (jd >= o->shadow[i].jd0 && jd <= o->shadow[i].jd1 && o->shadow[i].shadow > best) best = o->shadow[i].shadow;
-    return best;
-}
-
-static int pass_at(const Orbit *o, long long t)
-{
-    for (int i = 0; i < o->n_passes; i++)
-        if (t >= o->passes[i].aos_ms && t <= o->passes[i].los_ms) return i;
-    return -1;
 }
 
 static int is_uplink(const State *state, int pass)
@@ -473,6 +440,8 @@ typedef struct
     Clay_Color bar;
     int backing, dot;
     int prio, must;
+    // The command it names, plus one (0: none), to pick it by its label
+    int ref;
     float w, h;
     Rectangle r;
     int placed;
@@ -483,11 +452,30 @@ static int n_labels;
 // Where no label may go: markers, the caption
 static Rectangle keep[O3_MAX_KEEP];
 static int n_keep;
+// The commands as drawn last frame, to pick: their labels where they were
+// placed, and their dots (indices into the model's commands)
+#define O3_MAX_CMD_HITS 512
+static struct
+{
+    Rectangle r;
+    int cmd;
+} cmd_label[O3_MAX_CMD_HITS];
+static int n_cmd_label;
+static struct
+{
+    float x, y;
+    int cmd;
+} cmd_dot[O3_MAX_CMD_HITS];
+static int n_cmd_dot;
+// The switch that shows or hides the commands, at the globe's top right
+static Rectangle cmds_btn;
 
 static void labels_reset(void)
 {
     n_labels = 0;
     n_keep = 0;
+    n_cmd_label = 0;
+    n_cmd_dot = 0;
 }
 
 static void label_keep(float x, float y, float w, float h)
@@ -580,6 +568,10 @@ static void labels_flush(State *state)
             l->placed = 1;
         }
         if (l->placed) placed[n_placed++] = l->r;
+        if (l->placed && l->ref > 0 && n_cmd_label < O3_MAX_CMD_HITS) {
+            cmd_label[n_cmd_label].r = l->r;
+            cmd_label[n_cmd_label++].cmd = l->ref - 1;
+        }
     }
     // The least important first, so the most important lie on top
     for (int k = n_labels - 1; k >= 0; k--)
@@ -732,9 +724,10 @@ static void draw_rao(State *state)
     label_add(state, "RAO", &how);
 }
 
-// Each activity's first time as a marker with its label, and each
-// command's time as a dot. The selected, hovered or moving activity's
-// label always shows; the rest where there is room.
+// Each activity's first time as a marker with its label, and each command
+// (once by its @tssent) where it runs, as a dot with its time and name.
+// The selected, hovered or moving activity's label always shows, and the
+// hovered command's; the rest where there is room.
 static void draw_activities(State *state)
 {
     Orbit3d *v = &state->o3;
@@ -752,15 +745,32 @@ static void draw_activities(State *state)
         v->act_shown = shown;
         v->act_cap = cap;
     }
-    for (int i = 0; i < m->entries.n; i++) {
-        const plan_entry_t *e = &m->entries.v[i];
-        if (e->tsexec_ms == 0 || e->random_copy || e->row < 0 || e->row >= m->rows.n) continue;
-        int a = m->rows.v[e->row].act;
+    // The commands dim once they have run
+    long long now = now_ms();
+    for (int i = 0; i < m->n_cmds && !v->hide_cmds; i++) {
+        const Cmd *c = &m->cmds[i];
         float p[3];
         int hid;
-        if (a < 0 || a >= n || !track_at(v, e->tsexec_ms, p)) continue;
+        if (c->act < 0 || c->act >= n || !track_at(v, c->t, p)) continue;
         Vector2 s = project(v, p, &hid);
-        if (!hid) gfx_circle(state, s.x, s.y, 2.2f, kind_color(kind_index(m->plan.act[a].kind)));
+        if (hid) continue;
+        int hov = v->hover_cmd == i;
+        float al = c->t <= now ? 0.5f : 1.0f;
+        Clay_Color kc = col_alpha(kind_color(kind_index(m->plan.act[c->act].kind)), al);
+        if (hov) gfx_circle(state, s.x, s.y, 5.5f, COL_BG0);
+        gfx_circle(state, s.x, s.y, hov ? 4.0f : 2.6f, kc);
+        if (n_cmd_dot < O3_MAX_CMD_HITS) {
+            cmd_dot[n_cmd_dot].x = s.x;
+            cmd_dot[n_cmd_dot].y = s.y;
+            cmd_dot[n_cmd_dot++].cmd = i;
+        }
+        char name[96], t[16], lbl[120];
+        board_cmd_name(state, i, name, sizeof name);
+        fmt_local(c->t, "%H:%M:%S", t, sizeof t);
+        snprintf(lbl, sizeof lbl, "%s %s", t, name);
+        Label how = { .x = s.x, .y = s.y, .dx = 6, .dy = -8, .font = FONT_MONO, .size = FS_TINY, .fg = col_alpha(COL_TEXT, hov ? 1.0f : 0.8f * al),
+                      .bar = kc, .backing = 1, .prio = hov ? 80 : 30, .must = hov, .ref = i + 1 };
+        label_add(state, lbl, &how);
     }
     int sel = state->ui.selected_act;
     int moving = v->drag == O3_DRAG_MOVE ? v->move_act : -1;
@@ -857,6 +867,10 @@ void orbit3d_draw(State *state, Clay_BoundingBox box)
     snprintf(s, sizeof s, "%s \xE2\x80\x93 %s  \xC2\xB7  %.1f orbits  \xC2\xB7  snap %s", a, b, p > 0 ? (double) (v->tb - v->ta) / (double) p : 0.0, orbit3d_snap_label(v->snap));
     labels_reset();
     label_keep(ix + 8, iy + 6, gfx_measure(state, FONT_SANS_SEMI, FS_SMALL, s, (int) strlen(s)) + 8, 20);
+    const char *cl = "Commands";
+    float bw = gfx_measure(state, FONT_SANS_SEMI, FS_SMALL, cl, (int) strlen(cl)) + 30;
+    cmds_btn = (Rectangle) { ix + iw - bw - 8, iy + 6, bw, 22 };
+    label_keep(cmds_btn.x - 4, cmds_btn.y, cmds_btn.width + 4, cmds_btn.height + 4);
     gfx_clip_push(state, ix, iy, iw, ih);
     draw_globe(state);
     draw_rao(state);
@@ -867,10 +881,10 @@ void orbit3d_draw(State *state, Clay_BoundingBox box)
     // On a pass under the pointer: the look from RAO, at the snapped time
     // when that is in the pass too, else where the pointer is
     v->look = 0;
-    if (v->hover_track && !state->ui.menu_open && state->ui.modal == MODAL_NONE && v->drag != O3_DRAG_TURN) {
+    if (v->hover_track && v->hover_cmd < 0 && !state->ui.menu_open && state->ui.modal == MODAL_NONE && v->drag != O3_DRAG_TURN) {
         long long ts = v->hover_snap_ok ? v->hover_snap : v->hover_t;
-        long long tl = pass_at(o, ts) >= 0 ? ts : v->hover_t;
-        if (pass_at(o, tl) >= 0 && draw_look(state, tl, &v->look_az, &v->look_el, &v->look_range)) {
+        long long tl = orbit_pass_during(o, ts) >= 0 ? ts : v->hover_t;
+        if (orbit_pass_during(o, tl) >= 0 && draw_look(state, tl, &v->look_az, &v->look_el, &v->look_range)) {
             v->look = 1;
             v->look_t = tl;
         }
@@ -881,6 +895,13 @@ void orbit3d_draw(State *state, Clay_BoundingBox box)
     // Where the right-click menu will add
     if (state->ui.menu_open) snap_ring(state, state->ui.menu_t);
     gfx_text(state, FONT_SANS_SEMI, FS_SMALL, ix + 12, iy + 10, COL_MUTED, s, (int) strlen(s));
+    // The commands' switch: lit while they show
+    int on = !v->hide_cmds;
+    Rectangle r = cmds_btn;
+    gfx_rrect(state, r.x, r.y, r.width, r.height, 6, on ? col_alpha(COL_ACCENT, 0.18f) : v->hover_btn ? COL_CARD_HI : COL_CARD);
+    gfx_rrect_line(state, r.x, r.y, r.width, r.height, 6, 1, on ? col_alpha(COL_ACCENT, 0.7f) : COL_BORDER);
+    gfx_circle(state, r.x + 11, r.y + r.height / 2, 3.5f, on ? COL_ACCENT : COL_FAINT);
+    gfx_text(state, FONT_SANS_SEMI, FS_SMALL, r.x + 20, r.y + 4, on ? COL_ACCENT : COL_MUTED, cl, (int) strlen(cl));
     gfx_clip_pop(state);
 }
 
@@ -1024,6 +1045,7 @@ static void pick(State *state, float x, float y, int markers)
     Orbit3d *v = &state->o3;
     PlanModel *m = &state->model;
     v->hover_act = -1;
+    v->hover_cmd = -1;
     v->hover_track = 0;
     v->hover_snap_ok = 0;
     v->hover_why = NULL;
@@ -1039,6 +1061,23 @@ static void pick(State *state, float x, float y, int markers)
             }
         }
         if (v->hover_act >= 0) return;
+        // A command, by its label or its dot; the track under it is still
+        // picked, so a right-click there adds as anywhere on the track
+        if (!v->hide_cmds) {
+            for (int i = 0; i < n_cmd_label && v->hover_cmd < 0; i++)
+                if (CheckCollisionPointRec((Vector2) { x, y }, cmd_label[i].r)) v->hover_cmd = cmd_label[i].cmd;
+            float bd = O3_CMD_PICK_PX * O3_CMD_PICK_PX;
+            int near = -1;
+            for (int i = 0; i < n_cmd_dot; i++) {
+                float dx = x - cmd_dot[i].x, dy = y - cmd_dot[i].y, d2 = dx * dx + dy * dy;
+                if (d2 < bd) {
+                    bd = d2;
+                    near = cmd_dot[i].cmd;
+                }
+            }
+            if (v->hover_cmd < 0) v->hover_cmd = near;
+            if (v->hover_cmd >= m->n_cmds) v->hover_cmd = -1;
+        }
     }
     float best = O3_PICK_PX * O3_PICK_PX, bu = 0;
     int bk = -1;
@@ -1080,10 +1119,10 @@ static void open_menu(State *state, float x, float y)
     u->menu_x = x;
     u->menu_y = y;
     u->menu_t = v->hover_snap;
-    int xi = xing_at(o, u->menu_t), ui = umbra_at(o, u->menu_t);
+    int xi = orbit_xing_at(o, u->menu_t), ui = orbit_umbra_at(o, u->menu_t);
     u->menu_hit = xi >= 0 ? HIT_XING : ui >= 0 ? HIT_SHADOW : HIT_NONE;
     u->menu_index = xi >= 0 ? xi : ui;
-    int p = pass_at(o, v->hover_t);
+    int p = orbit_pass_during(o, v->hover_t);
     u->menu_pass = p >= 0 && o->passes[p].max_el >= MIN_UPLINK_EL && !is_uplink(state, p) ? p : -1;
 }
 
@@ -1096,6 +1135,11 @@ static void click(State *state)
         ui_select(state, v->press_act, -1);
         return;
     }
+    if (v->press_cmd >= 0 && v->press_cmd < m->n_cmds) {
+        int a = m->cmds[v->press_cmd].act;
+        ui_select(state, a >= 0 && a < m->plan.n_act ? a : -1, -1);
+        return;
+    }
     if (!v->press_track) {
         ui_select(state, -1, -1);
         return;
@@ -1105,13 +1149,13 @@ static void click(State *state)
     // on the timeline
     int sel = state->ui.selected_act;
     if (sel >= 0 && sel < m->plan.n_act && strcmp(m->plan.act[sel].kind->name, "mpi_run") == 0) {
-        int x = xing_at(o, t), u = umbra_at(o, t);
+        int x = orbit_xing_at(o, t), u = orbit_umbra_at(o, t);
         if (x >= 0 || u >= 0) {
             timeline_snap_selected(state, x >= 0 ? HIT_XING : HIT_SHADOW, x >= 0 ? x : u);
             return;
         }
     }
-    int p = pass_at(o, t);
+    int p = orbit_pass_during(o, t);
     if (p < 0) {
         v->last_click_pass = -1;
         ui_select(state, -1, -1);
@@ -1137,6 +1181,8 @@ void orbit3d_input(State *state)
     if (!v->open || v->box.width <= 0 || state->orbit.loaded != 1 || v->n < 2) {
         v->drag = O3_DRAG_NONE;
         v->hover_act = -1;
+        v->hover_cmd = -1;
+        v->hover_btn = 0;
         v->hover_track = 0;
         return;
     }
@@ -1144,6 +1190,8 @@ void orbit3d_input(State *state)
         v->drag = O3_DRAG_NONE;
         state->ui.menu_open = 0;
         v->hover_act = -1;
+        v->hover_cmd = -1;
+        v->hover_btn = 0;
         v->hover_track = 0;
         return;
     }
@@ -1152,12 +1200,19 @@ void orbit3d_input(State *state)
     if (in->right_pressed && v->drag == O3_DRAG_NONE && in_box(v, in->right_x, in->right_y)) open_menu(state, in->right_x, in->right_y);
     if (state->ui.menu_open) return;
     int inside = in_box(v, in->x, in->y);
+    // The commands' switch, on the globe: pressed, it shows or hides them
+    v->hover_btn = inside && v->drag == O3_DRAG_NONE && CheckCollisionPointRec((Vector2) { in->x, in->y }, cmds_btn);
+    if (v->hover_btn && in->pressed && !in->taken) {
+        in->taken = 1;
+        v->hide_cmds = !v->hide_cmds;
+    }
     if (v->drag == O3_DRAG_MOVE) {
         // The drag picks the track itself, past the marker it moves
-    } else if (inside && v->drag != O3_DRAG_TURN) {
+    } else if (inside && !v->hover_btn && v->drag != O3_DRAG_TURN) {
         pick(state, in->x, in->y, 1);
     } else {
         v->hover_act = -1;
+        v->hover_cmd = -1;
         v->hover_track = 0;
     }
     // Scroll zooms towards the pointer; sideways, or with shift, it moves
@@ -1185,6 +1240,7 @@ void orbit3d_input(State *state)
         v->press_lat = v->cam_lat;
         v->press_lon = v->cam_lon;
         v->press_act = v->hover_act;
+        v->press_cmd = v->hover_cmd;
         v->press_track = v->hover_track;
         v->press_t = v->hover_t;
         v->press_shift = in->shift;
@@ -1365,6 +1421,12 @@ void orbit3d_draw_overlay(State *state)
         tip_draw(state, in->x, in->y, &t);
         return;
     }
+    if (v->hover_cmd >= 0 && v->hover_cmd < m->n_cmds) {
+        board_cmd_tip(state, &t, v->hover_cmd);
+        tip_add(&t, COL_FAINT, "%s", "Click to select its activity");
+        tip_draw(state, in->x, in->y, &t);
+        return;
+    }
     if (!v->hover_track) return;
     // Where the pointer meets the track, and where that snaps to
     float p[3];
@@ -1393,7 +1455,7 @@ void orbit3d_draw_overlay(State *state)
     }
     tip_add(&t, COL_TEXT, "%s", b);
     // What is there at that time
-    int x = xing_at(o, ts), sh = shadow_at(o, ts), pi = pass_at(o, v->hover_t);
+    int x = orbit_xing_at(o, ts), sh = orbit_shadow_at(o, ts), pi = orbit_pass_during(o, v->hover_t);
     s[0] = '\0';
     if (x >= 0) snprintf(s, sizeof s, "%s %s  \xC2\xB7  ", o->regions[o->xing[x].region].name, o->xing[x].hemi > 0 ? "north" : "south");
     size_t n = strlen(s);

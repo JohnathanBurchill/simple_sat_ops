@@ -457,6 +457,72 @@ static void compute_extents(State *state, int built)
     }
 }
 
+// An entry's @tssent and place in the agenda, to gather its copies
+typedef struct
+{
+    long long sent;
+    int i;
+} SentKey;
+
+static int by_sent(const void *a, const void *b)
+{
+    const SentKey *x = a, *y = b;
+    if (x->sent != y->sent) return x->sent < y->sent ? -1 : 1;
+    return (x->i > y->i) - (x->i < y->i);
+}
+
+static int by_run(const void *a, const void *b)
+{
+    const Cmd *x = a, *y = b;
+    if (x->t != y->t) return x->t < y->t ? -1 : 1;
+    return (x->entry > y->entry) - (x->entry < y->entry);
+}
+
+// The commands as they run: the entries gathered by @tssent, ordered by
+// when they run
+static void compute_cmds(State *state, int built)
+{
+    PlanModel *m = &state->model;
+    m->n_cmds = 0;
+    int n = built ? m->entries.n : 0;
+    if (n == 0) return;
+    if (m->cmds_cap < n) {
+        Cmd *g = realloc(m->cmds, (size_t) n * sizeof *g);
+        if (g == NULL) return;
+        m->cmds = g;
+        m->cmds_cap = n;
+    }
+    SentKey *k = malloc((size_t) n * sizeof *k);
+    if (k == NULL) return;
+    for (int i = 0; i < n; i++) {
+        k[i].sent = m->entries.v[i].tssent_ms;
+        k[i].i = i;
+    }
+    qsort(k, (size_t) n, sizeof *k, by_sent);
+    for (int i = 0; i < n;) {
+        // An @tssent of 0 always runs: each such entry stands alone
+        int j = i + 1;
+        if (k[i].sent != 0)
+            while (j < n && k[j].sent == k[i].sent) j++;
+        Cmd c = { 0 };
+        c.entry = -1;
+        for (int q = i; q < j; q++) {
+            const plan_entry_t *e = &m->entries.v[k[q].i];
+            if (e->random_copy) c.randoms++;
+            else if (c.entry < 0) c.entry = k[q].i;
+        }
+        if (c.entry < 0) c.entry = k[i].i;
+        c.copies = j - i;
+        const plan_entry_t *e = &m->entries.v[c.entry];
+        c.t = e->tsexec_ms ? e->tsexec_ms : m->plan.aos_ms;
+        c.act = e->row >= 0 && e->row < m->rows.n ? m->rows.v[e->row].act : -1;
+        m->cmds[m->n_cmds++] = c;
+        i = j;
+    }
+    free(k);
+    qsort(m->cmds, (size_t) m->n_cmds, sizeof *m->cmds, by_run);
+}
+
 void model_recompute(State *state)
 {
     PlanModel *m = &state->model;
@@ -500,6 +566,7 @@ void model_recompute(State *state)
     text_reset(&m->file);
     plan_agenda_file_render(&m->plan, built ? &m->rows : NULL, built ? &m->entries : NULL, m->hold[0] ? m->hold : NULL, &m->file);
     compute_extents(state, built);
+    compute_cmds(state, built);
     if (m->plan.aos_ms) fmt_local(m->plan.aos_ms, "%Y-%m-%d-T%H%ML", m->name, sizeof m->name);
     else snprintf(m->name, sizeof m->name, "unscheduled");
     m->built_at_ms = now_ms();

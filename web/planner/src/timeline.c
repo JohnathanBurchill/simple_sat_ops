@@ -383,9 +383,9 @@ void timeline_input(State *state)
         state->ui.menu_open = 0;
         return;
     }
-    // The 3D orbit view has the timeline's place, and its own input; the
-    // timeline only keeps easing to its window
-    if (state->o3.open) {
+    // The 3D orbit view or the board has the timeline's place, and its own
+    // input; the timeline only keeps easing to its window
+    if (state->o3.open || state->board.open) {
         tl->drag = DRAG_NONE;
         return;
     }
@@ -1041,7 +1041,7 @@ void timeline_draw_overlay(State *state)
 {
     Timeline *tl = &state->tl;
     Input *in = &state->in;
-    if (!tl->inited || state->ui.modal != MODAL_NONE || state->o3.open) return;
+    if (!tl->inited || state->ui.modal != MODAL_NONE || state->o3.open || state->board.open) return;
     float top = tl->box.y + OVERVIEW_H, bottom = tl->box.y + tl->lanes_bottom;
     // The right-click menu shows its own time
     if (state->ui.menu_open) return;

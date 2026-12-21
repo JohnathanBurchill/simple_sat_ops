@@ -15,6 +15,12 @@ shows 1 to 15 orbits at once. The globe is NASA's Blue Marble
 (`assets/nasa_blue_marble_2048.png`, the desktop viewers' map), lit for
 the time under the pointer.
 
+**Departures** (or `B`) shows the agenda as an airport departures board:
+one row per command in the order they run, each `@tssent` once however
+many copies the agenda sends, with what the satellite is over at the
+time and a countdown. What has run sits above the line for now. The 3D
+view labels the same commands on the track, with the same tooltip.
+
 It is C99 compiled to WebAssembly with raylib for drawing and Clay for
 layout. The plan model, checks, agenda, approval picture and orbit code
 are the same files `mission_planner` and `simple_sat_ops` build

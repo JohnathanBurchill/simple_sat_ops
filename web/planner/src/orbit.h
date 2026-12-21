@@ -16,6 +16,14 @@ double ms_to_jd(long long ms);
 const Pass *orbit_next_pass(State *state, long long t, double min_el);
 int orbit_pass_at(State *state, long long aos_ms);
 
+// What lies under a moment: the crossing, the stretch of umbra, the pass
+// over RAO (indices into the orbit's lists), or -1; and the deepest
+// shadow (SHADOW_*)
+int orbit_xing_at(const Orbit *o, long long t);
+int orbit_umbra_at(const Orbit *o, long long t);
+int orbit_pass_during(const Orbit *o, long long t);
+int orbit_shadow_at(const Orbit *o, long long t);
+
 // An MPI run's candidate windows after the uplink LOS, as mission_planner's
 // snap lists them. Returns how many (at most max).
 int orbit_candidates(State *state, const plan_activity_t *act, Candidate *out, int max);

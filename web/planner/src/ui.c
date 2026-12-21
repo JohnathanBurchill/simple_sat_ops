@@ -6,6 +6,7 @@
 
 #include "raylib.h"
 
+#include "board.h"
 #include "bridge.h"
 #include "gfx.h"
 #include "model.h"
@@ -527,18 +528,29 @@ static void orbit3d_bar(State *state)
     }
 }
 
+// Show the timeline (0), the 3D orbit (1) or the departures board (2)
+static void set_view(State *state, int view)
+{
+    state->ui.menu_open = 0;
+    state->o3.open = view == 1;
+    if ((view == 2) != state->board.open) board_open(state, view == 2);
+}
+
 static void timeline_panel(State *state)
 {
     PlanModel *m = &state->model;
-    int o3 = state->o3.open;
+    int bd = state->board.open;
+    int o3 = state->o3.open && !bd;
     CLAY(CLAY_ID("tlpanel"), { .layout = { .sizing = { SZ_GROW, SZ_GROW }, .layoutDirection = CLAY_TOP_TO_BOTTOM },
                                .backgroundColor = COL_PANEL, .cornerRadius = CLAY_CORNER_RADIUS(RADIUS), .border = { .color = COL_BORDER, .width = CLAY_BORDER_OUTSIDE(1) } }) {
         float cw = state->screen.css_w - state->ui.left_w - state->ui.right_w - 4 * GAP;
         CLAY(CLAY_ID("tlhead"), { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .padding = { 14, 10, 10, 2 }, .childGap = 12, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } } }) {
             CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM } }) {
                 text(state, m->plan.title[0] ? m->plan.title : "Untitled plan", FONT_SANS_BOLD, FS_TITLE, COL_TEXT);
-                if (o3)
-                    text_wrap(state, "Right-click the track to add an activity there, at the snapped time \xC2\xB7 shift-drag an activity to move it along the track \xC2\xB7 drag to turn the globe \xC2\xB7 scroll to zoom where the pointer is \xC2\xB7 scroll sideways or with shift to move along the orbit \xC2\xB7 double-click a pass to make it the uplink", FONT_SANS, FS_TINY, COL_FAINT);
+                if (bd)
+                    text_wrap(state, "The agenda as it runs: each command once, by its @tssent \xC2\xB7 scroll or drag back for what has run \xC2\xB7 hover a row for the whole command \xC2\xB7 click it to select its activity", FONT_SANS, FS_TINY, COL_FAINT);
+                else if (o3)
+                    text_wrap(state, "Right-click the track to add an activity there, at the snapped time \xC2\xB7 shift-drag an activity to move it along the track \xC2\xB7 hover a command's label for the whole command \xC2\xB7 drag to turn the globe \xC2\xB7 scroll to zoom where the pointer is \xC2\xB7 scroll sideways or with shift to move along the orbit \xC2\xB7 double-click a pass to make it the uplink", FONT_SANS, FS_TINY, COL_FAINT);
                 else
                     text_wrap(state, "Right-click to add an activity there \xC2\xB7 scroll to zoom \xC2\xB7 drag to pan \xC2\xB7 drag a block to move it \xC2\xB7 select an MPI run, then click a crossing to snap it", FONT_SANS, FS_TINY, COL_FAINT);
             }
@@ -549,40 +561,53 @@ static void timeline_panel(State *state)
                 snprintf(s, sizeof s, "TLE %.1f d old", age_d);
                 chip(state, CLAY_ID("tlechip2"), age_d < 2 ? COL_OK : age_d < 5 ? COL_WARN : COL_ERROR, s, 0);
             }
-            if (cw >= 900) {
+            if (cw >= 1000) {
                 legend_dot(state, COL_CUSP, "cusp");
                 legend_dot(state, COL_AURORA, "aurora");
                 legend_dot(state, COL_STEVE, "STEVE");
-                legend_dot(state, o3 ? COL_TRACK_UMBRA : COL_UMBRA, "umbra");
+                legend_dot(state, o3 || bd ? COL_TRACK_UMBRA : COL_UMBRA, "umbra");
                 legend_dot(state, COL_UPLINK, "uplink");
             }
             if (o3 && button(state, CLAY_ID("sunleft"), "Sun at left", BTN_SUBTLE, state->orbit.loaded == 1)) orbit3d_sun_left(state);
             // Once the axis leans, a way to stand it up again
             if (o3 && fabs(state->o3.cam_roll) > 0.01 && button(state, CLAY_ID("northup"), "North up", BTN_SUBTLE, 1)) state->o3.cam_roll = 0.0;
-            if (button(state, CLAY_ID("view3d"), o3 ? "Timeline" : "3D orbit", BTN_SUBTLE, 1)) {
-                state->o3.open = !o3;
-                state->ui.menu_open = 0;
+            CLAY(CLAY_ID("views"), { .layout = { .sizing = { SZ_FIT, SZ_FIT }, .childGap = 3 } }) {
+                if (seg_chip(state, CLAY_ID("vtl"), "Timeline", !o3 && !bd)) set_view(state, 0);
+                if (seg_chip(state, CLAY_ID("v3d"), "3D orbit", o3)) set_view(state, 1);
+                if (seg_chip(state, CLAY_ID("vbd"), "Departures", bd)) set_view(state, 2);
             }
-            if (button(state, CLAY_ID("zfit"), "Fit plan", BTN_SUBTLE, 1)) timeline_fit_plan(state);
+            if (!bd && button(state, CLAY_ID("zfit"), "Fit plan", BTN_SUBTLE, 1)) timeline_fit_plan(state);
             if (button(state, CLAY_ID("znow"), "Now", BTN_SUBTLE, 1)) {
-                double span = state->tl.goal_t1 - state->tl.goal_t0;
-                double t = (double) now_ms();
-                timeline_goto(state, t - span * 0.2, t + span * 0.8);
+                if (bd) {
+                    board_follow_now(state);
+                } else {
+                    double span = state->tl.goal_t1 - state->tl.goal_t0;
+                    double t = (double) now_ms();
+                    timeline_goto(state, t - span * 0.2, t + span * 0.8);
+                }
             }
-            if (button(state, CLAY_ID("zweek"), "Week", BTN_SUBTLE, state->orbit.loaded == 1)) timeline_goto(state, (double) state->orbit.t0_ms, (double) state->orbit.t1_ms);
+            if (!bd && button(state, CLAY_ID("zweek"), "Week", BTN_SUBTLE, state->orbit.loaded == 1)) timeline_goto(state, (double) state->orbit.t0_ms, (double) state->orbit.t1_ms);
         }
-        if (o3) {
+        if (bd) {
+            CLAY(CLAY_ID("board"), { .layout = { .sizing = { SZ_GROW, SZ_GROW } }, .custom = { .customData = custom(state, CUSTOM_BOARD, 0, 0, 0, NULL) } }) {}
+        } else if (o3) {
             orbit3d_bar(state);
             CLAY(CLAY_ID("orbit3d"), { .layout = { .sizing = { SZ_GROW, SZ_GROW } }, .custom = { .customData = custom(state, CUSTOM_ORBIT3D, 0, 0, 0, NULL) } }) {}
         } else {
             CLAY(CLAY_ID("timeline"), { .layout = { .sizing = { SZ_GROW, SZ_GROW } }, .custom = { .customData = custom(state, CUSTOM_TIMELINE, 0, 0, 0, NULL) } }) {}
         }
     }
+    if (bd) {
+        Board *b = &state->board;
+        if (b->dragging) state->ui.cursor = CURSOR_GRABBING;
+        else if (b->hover >= 0) state->ui.cursor = CURSOR_POINTER;
+        return;
+    }
     if (o3) {
         Orbit3d *v = &state->o3;
         if (v->drag == O3_DRAG_TURN || v->drag == O3_DRAG_MOVE) state->ui.cursor = CURSOR_GRABBING;
         else if (v->hover_act >= 0 && state->in.shift) state->ui.cursor = CURSOR_GRAB;
-        else if (v->hover_act >= 0 || v->hover_track) state->ui.cursor = CURSOR_POINTER;
+        else if (v->hover_act >= 0 || v->hover_cmd >= 0 || v->hover_track) state->ui.cursor = CURSOR_POINTER;
         return;
     }
     Timeline *tl = &state->tl;
@@ -1252,7 +1277,8 @@ static void help_body(State *state)
         { "Rest on a field's name", "for 2 s to see what the field means" },
         { "MPI run + crossing", "select the run, then click an auroral crossing or the umbra" },
         { "Double-click a pass", "to make it the uplink pass, in the list, on the timeline or on the 3D track; or right-click it and choose \"Make this the uplink pass\"" },
-        { "3D orbit  (O)", "the track over the Earth for the timeline's window. Right-click the track to add an activity there, at the time snapped to the step chosen above it (the half orbit, orbit and day count from the uplink LOS); shift-drag an activity's marker to move it along the track, snapped the same way. Drag turns the globe, scrolling zooms in on what is under the pointer, scrolling sideways or with shift moves along the orbit. Beside ORBITS, \xE2\x80\xB9 \xE2\x80\xBA step an orbit earlier or later and the slider sets how many orbits show (1 to 15), on from the first shown; the \xE2\x80\xB9 \xE2\x80\xBA beside UPLINK step to the pass before or after; Sun at left puts the Sun straight to the left, the Earth's axis leaning by its declination until North up" },
+        { "3D orbit  (O)", "the track over the Earth for the timeline's window. Right-click the track to add an activity there, at the time snapped to the step chosen above it (the half orbit, orbit and day count from the uplink LOS); shift-drag an activity's marker to move it along the track, snapped the same way. Each command, once by its @tssent, is a dot where it runs, labelled with its time and name where there is room (zoom in for more); hover one for the whole command, as on the departures board, and Commands at the globe's top right hides them. Drag turns the globe, scrolling zooms in on what is under the pointer, scrolling sideways or with shift moves along the orbit. Beside ORBITS, \xE2\x80\xB9 \xE2\x80\xBA step an orbit earlier or later and the slider sets how many orbits show (1 to 15), on from the first shown; the \xE2\x80\xB9 \xE2\x80\xBA beside UPLINK step to the pass before or after; Sun at left puts the Sun straight to the left, the Earth's axis leaning by its declination until North up" },
+        { "Departures  (B)", "the agenda as an airport departures board: one row per command, in the order they run, each @tssent once however many copies the agenda sends (the copies are counted beside its @tssent). The time is in split-flap tiles; OVER says what the satellite is over then (the pass, a region it crosses, sunlight or umbra); STATUS counts down to it, NEXT marks the next one, HELD the ones the checks hold back. What has run sits above the red line for now; the board keeps now in sight until you scroll or drag it, and Now brings it back. Hover a row for the whole command, click it to select its activity" },
         { "Scroll / pinch", "zoom about the pointer; sideways or shift-scroll pans" },
         { "Drag the background", "pan; drag in the week strip to jump" },
         { "F  U  N  W", "fit the plan, the uplink, now, the whole week" },
@@ -1260,12 +1286,16 @@ static void help_body(State *state)
         { "Left  Right", "nudge the selected activity 10 s (shift: a minute)" },
         { "Esc", "close, or clear the selection" },
     };
-    for (int i = 0; i < (int) (sizeof rows / sizeof rows[0]); i++) {
-        CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .childGap = 12 } }) {
-            CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIXED(170), SZ_FIT } } }) {
-                text(state, rows[i][0], FONT_SANS_BOLD, FS_LABEL, COL_TEXT);
+    // The rows scroll once the card is as tall as the page
+    CLAY(CLAY_ID("helprows"), { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 12 },
+                                .clip = { .vertical = true, .childOffset = Clay_GetScrollOffset() } }) {
+        for (int i = 0; i < (int) (sizeof rows / sizeof rows[0]); i++) {
+            CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .childGap = 12 } }) {
+                CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIXED(170), SZ_FIT } } }) {
+                    text(state, rows[i][0], FONT_SANS_BOLD, FS_LABEL, COL_TEXT);
+                }
+                text_wrap(state, rows[i][1], FONT_SANS, FS_LABEL, COL_MUTED);
             }
-            text_wrap(state, rows[i][1], FONT_SANS, FS_LABEL, COL_MUTED);
         }
     }
     divider();
@@ -1290,7 +1320,7 @@ static void modal(State *state)
     CLAY(CLAY_ID("scrim"), { .layout = { .sizing = { SZ_FIXED(sw), SZ_FIXED(sh) }, .childAlignment = { .x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_CENTER } },
                              .backgroundColor = { 2, 5, 12, 170 },
                              .floating = { .attachTo = CLAY_ATTACH_TO_ROOT, .zIndex = 100, .pointerCaptureMode = CLAY_POINTER_CAPTURE_MODE_CAPTURE } }) {
-        CLAY(card, { .layout = { .sizing = { SZ_FIXED(w), h > 0 ? SZ_FIXED(h) : SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .padding = { 20, 20, 16, 18 }, .childGap = 12 },
+        CLAY(card, { .layout = { .sizing = { SZ_FIXED(w), h > 0 ? SZ_FIXED(h) : CLAY_SIZING_FIT(0, sh - 40) }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .padding = { 20, 20, 16, 18 }, .childGap = 12 },
                      .backgroundColor = { 15, 23, 42, 255 }, .cornerRadius = CLAY_CORNER_RADIUS(14), .border = { .color = COL_BORDER_HI, .width = CLAY_BORDER_OUTSIDE(1) } }) {
             CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }, .childGap = 10 } }) {
                 CLAY_AUTO_ID({ .layout = { .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 2 } }) {
@@ -1604,15 +1634,14 @@ static void shortcut(State *state, int key, int shift)
         }
     }
     if (c == 'f' || c == 'F') timeline_fit_plan(state);
-    if (c == 'o' || c == 'O') {
-        state->o3.open = !state->o3.open;
-        u->menu_open = 0;
-    }
+    if (c == 'o' || c == 'O') set_view(state, state->o3.open && !state->board.open ? 0 : 1);
+    if (c == 'b' || c == 'B') set_view(state, state->board.open ? 0 : 2);
     if ((c == 'u' || c == 'U') && m->plan.aos_ms) timeline_goto(state, (double) m->plan.aos_ms - 20 * 60000.0, (double) m->plan.los_ms + 60 * 60000.0);
     if (c == 'n' || c == 'N') {
         double span = state->tl.goal_t1 - state->tl.goal_t0;
         double t = (double) now_ms();
         timeline_goto(state, t - span * 0.2, t + span * 0.8);
+        board_follow_now(state);
     }
     if ((c == 'w' || c == 'W') && state->orbit.loaded == 1) timeline_goto(state, (double) state->orbit.t0_ms, (double) state->orbit.t1_ms);
 }
@@ -1766,6 +1795,9 @@ void ui_draw_custom(State *state, void *data, Clay_BoundingBox b)
         case CUSTOM_TIMELINE:
             timeline_draw(state, b);
             break;
+        case CUSTOM_BOARD:
+            board_draw(state, b);
+            break;
         case CUSTOM_ORBIT3D:
             orbit3d_draw(state, b);
             break;
@@ -1821,6 +1853,7 @@ void ui_draw_overlay(State *state)
 {
     timeline_draw_overlay(state);
     orbit3d_draw_overlay(state);
+    board_draw_overlay(state);
     double now = GetTime();
     float y = state->screen.css_h - 24;
     for (int i = MAX_TOASTS - 1; i >= 0; i--) {

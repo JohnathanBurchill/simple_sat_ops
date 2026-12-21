@@ -96,6 +96,20 @@ typedef struct
     double umbra_s, mlt;
 } Candidate;
 
+// One command as it runs on board. The agenda's entries that share an
+// @tssent are copies of one command, which the firmware runs once; an
+// @tssent of 0 always runs, so each such entry is a command of its own.
+typedef struct
+{
+    // Its first entry in the agenda, how many entries carry it, and how
+    // many of those are scattered at random
+    int entry, copies, randoms;
+    // When it runs: its @tsexec, or the uplink AOS when it runs on arrival
+    long long t;
+    // The activity that built it
+    int act;
+} Cmd;
+
 // One activity's extent on the timeline: its first and last @tsexec
 typedef struct
 {
@@ -123,6 +137,9 @@ typedef struct
     // Extents per activity, sized with the plan
     Extent *ext;
     int ext_cap;
+    // The commands as they run, in order (Cmd)
+    Cmd *cmds;
+    int n_cmds, cmds_cap;
     // "2026-11-28-T2325L": the agenda's name without its suffix
     char name[64];
     long long built_at_ms;
@@ -274,12 +291,20 @@ typedef struct
     int hover_snap_ok;
     // Why there is no snapped time, when there is none
     const char *hover_why;
+    // A command's dot or label under the pointer (an index into the
+    // model's commands), else -1; whether the commands are hidden, by the
+    // switch at the globe's top right; and whether the pointer is on it
+    int hover_cmd;
+    int hide_cmds;
+    int hover_btn;
     Orbit3dDrag drag;
     float press_x, press_y;
     double press_lat, press_lon;
     // What the press was on: a marker, or the track at a time; with shift
     // on a marker, a drag moves that activity
     int press_act, press_track, press_shift;
+    // A command's dot or label the press was on, or -1
+    int press_cmd;
     long long press_t;
     // The activity being moved: its fields and first time as the drag
     // began, and how far it has moved
@@ -304,6 +329,24 @@ typedef struct
     int loc_sun;
 } Orbit3d;
 
+// The agenda as an airport departures board, in place of the timeline
+typedef struct
+{
+    int open;
+    Clay_BoundingBox box;
+    // The rows' area as last drawn, and how far it is scrolled (CSS px),
+    // easing to goal
+    float rows_y, rows_h;
+    float scroll, goal;
+    // Keeps now in sight until the board is scrolled by hand; jump there
+    // (rather than ease) on the next frame
+    int follow, jump;
+    // The command under the pointer, and the one a press began on; a
+    // press that moves drags the board
+    int hover, press, dragging;
+    float press_x, press_y, press_scroll;
+} Board;
+
 typedef struct
 {
     int running;
@@ -316,6 +359,7 @@ typedef struct
     TextEdit edit;
     Ui ui;
     Orbit3d o3;
+    Board board;
     char version[96];
 } State;
 

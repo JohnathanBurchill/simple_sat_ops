@@ -283,3 +283,37 @@ void orbit_candidate_text(State *state, const Candidate *c, char *out, int n)
     if (c->region < 0) snprintf(out, (size_t) n, "umbra %s %s", t0, t1);
     else snprintf(out, (size_t) n, "%s %c %s %s", state->orbit.regions[c->region].name, c->hemi > 0 ? 'N' : 'S', t0, t1);
 }
+
+// What lies under a moment: the crossing, the stretch of umbra, the pass
+// over RAO (indices into the orbit's lists), or -1
+int orbit_xing_at(const Orbit *o, long long t)
+{
+    double jd = ms_to_jd(t);
+    for (int i = 0; i < o->n_xing; i++)
+        if (jd >= o->xing[i].jd0 && jd <= o->xing[i].jd1) return i;
+    return -1;
+}
+
+int orbit_umbra_at(const Orbit *o, long long t)
+{
+    double jd = ms_to_jd(t);
+    for (int i = 0; i < o->n_shadow; i++)
+        if (o->shadow[i].shadow == SHADOW_UMBRA && jd >= o->shadow[i].jd0 && jd <= o->shadow[i].jd1) return i;
+    return -1;
+}
+
+int orbit_shadow_at(const Orbit *o, long long t)
+{
+    double jd = ms_to_jd(t);
+    int best = SHADOW_SUNLIT;
+    for (int i = 0; i < o->n_shadow; i++)
+        if (jd >= o->shadow[i].jd0 && jd <= o->shadow[i].jd1 && o->shadow[i].shadow > best) best = o->shadow[i].shadow;
+    return best;
+}
+
+int orbit_pass_during(const Orbit *o, long long t)
+{
+    for (int i = 0; i < o->n_passes; i++)
+        if (t >= o->passes[i].aos_ms && t <= o->passes[i].los_ms) return i;
+    return -1;
+}

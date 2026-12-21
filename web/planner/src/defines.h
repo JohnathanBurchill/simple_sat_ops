@@ -81,10 +81,21 @@
 // How near the pointer must come to the track or a marker, CSS pixels
 #define O3_PICK_PX 12.0f
 #define O3_MARKER_PICK_PX 9.0f
+// A command's dot on the globe, picked this near, CSS px
+#define O3_CMD_PICK_PX 6.0f
 // The most orbits the slider shows at once: about a day
 #define O3_MAX_ORBITS 15
 // A slider's track stops this far in from its ends, CSS pixels
 #define SLIDER_PAD 8.0f
+// The departures board, CSS px: a row, the gap the line for now opens,
+// the header and the column titles; a split-flap tile and its gap
+#define BOARD_ROW_H 30.0f
+#define BOARD_NOW_GAP 22.0f
+#define BOARD_HEAD_H 50.0f
+#define BOARD_COLS_H 22.0f
+#define FLAP_W 11.0f
+#define FLAP_H 20.0f
+#define FLAP_GAP 1.5f
 // Times along the track come no closer than this, CSS pixels
 #define O3_TICK_PX 64.0
 // Earth's equatorial radius, km (sgp4sdp4's xkmper)
@@ -175,6 +186,12 @@
 #define COL_AURORA ((Clay_Color) { 74, 222, 128, 255 })
 #define COL_STEVE ((Clay_Color) { 192, 132, 252, 255 })
 #define COL_NOW ((Clay_Color) { 244, 63, 94, 255 })
+// The departures board: its face, the striped rows, a split-flap tile
+// and the amber on it
+#define COL_BOARD ((Clay_Color) { 6, 9, 16, 255 })
+#define COL_BOARD_ROW ((Clay_Color) { 11, 16, 28, 255 })
+#define COL_FLAP ((Clay_Color) { 24, 26, 33, 255 })
+#define COL_FLAP_INK ((Clay_Color) { 255, 196, 64, 255 })
 
 // The 3D orbit's track: in sunlight, in the penumbra, in the umbra
 #define COL_TRACK_SUN ((Clay_Color) { 253, 230, 138, 235 })
