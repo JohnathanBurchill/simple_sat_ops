@@ -30,8 +30,8 @@ static const char *const RING_KEYWORDS[] = {
 
 #define BEACON(v) { "blobs/extended_beacon_" v ".blob", "uu", 1, NULL, BLOB_RESCHEDULES, \
     "<interval_ms>[;<history_count>]", \
-    "Extended beacon every interval (0: once; at least 2500 ms); v5 also downlinks " \
-    "history_count stored beacons per run." }
+    "Extended beacon every interval (0: once; at least 2500 ms); v5 and later also " \
+    "downlink history_count stored beacons per run." }
 
 const blob_info_t BLOB_CATALOG[] = {
     { "blobs/hello_world_v1.blob", "*", 0, NULL, 0, "<anything>", "Answers 'Hello world from blob'." },
@@ -46,6 +46,8 @@ const blob_info_t BLOB_CATALOG[] = {
     BEACON("v3"),
     BEACON("v4"),
     BEACON("v5"),
+    BEACON("v6"),
+    BEACON("v7"),
     { "blobs/adcs_get_latest_sd_file_v1.blob", "u", 1, NULL, BLOB_DOWNLINKS, "0",
       "Copy the newest ADCS SD-card file into LittleFS and downlink it." },
     { "blobs/adcs_get_latest_sd_file_v2.blob", "u", 1, NULL, BLOB_DOWNLINKS, "0",

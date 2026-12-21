@@ -182,9 +182,10 @@ static const plan_kind_t KIND_RAW = {
 // ---- preamble ---------------------------------------------------------------
 
 // The defaults are what the team sends at the start of every pass in its
-// sheets of 2026-11-28 (Noon) and 2026-11-29 (Midnight #1); the clock
-// sync, HSE clock, EPS time and UHF logging steps of earlier agendas stay
-// as switches, off.
+// sheets of 2026-11-28 (Noon) and 2026-11-29 (Midnight #1), with the
+// extended-beacon blob it has sent since 2026-12-18 (v7, 9000;8); the
+// clock sync, HSE clock, EPS time and UHF logging steps of earlier agendas
+// stay as switches, off.
 static const plan_field_t PREAMBLE_FIELDS[] = {
     { "at", "Start", F_TIME, "los+60s", 0, -1, NULL, "when the first timed step runs" },
     { "spacing", "Spacing", F_DUR, "10s", 1, 600, NULL, "between timed steps" },
@@ -194,9 +195,9 @@ static const plan_field_t PREAMBLE_FIELDS[] = {
       "SSO+sync_sat_time_to_ground() on arrival (simple_sat_ops fills in the time)" },
     { "ext_beacon", "Extended beacon", F_BOOL, "1", 0, -1, NULL,
       "re-arm the extended-beacon blob (safe to repeat)" },
-    { "ext_beacon_blob", "Beacon blob", F_TEXT, "blobs/extended_beacon_v5.blob", 0, -1, NULL, "" },
-    { "ext_beacon_args", "Beacon args", F_TEXT, "9000;5", 0, -1, NULL,
-      "interval_ms[;history_count] (v5 sends that many stored beacons per run)" },
+    { "ext_beacon_blob", "Beacon blob", F_TEXT, "blobs/extended_beacon_v7.blob", 0, -1, NULL, "" },
+    { "ext_beacon_args", "Beacon args", F_TEXT, "9000;8", 0, -1, NULL,
+      "interval_ms[;history_count] (v5 and later send that many stored beacons per run)" },
     { "gnss_ring", "GNSS ring", F_BOOL, "1", 0, -1, NULL,
       "re-arm the GNSS BESTXYZB ring blob (safe to repeat)" },
     { "gnss_ring_blob", "Ring blob", F_TEXT, "blobs/gnss_bestxyzb_ring_v2.blob", 0, -1, NULL, "" },

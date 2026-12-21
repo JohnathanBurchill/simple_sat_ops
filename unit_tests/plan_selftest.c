@@ -357,7 +357,7 @@ static void test_firehose(void)
     plan_set(&p.act[0], "ring_stop_by", "delete_blobs", err, sizeof err);
     plan_build_rows(&p, &rows, err, sizeof err);
     tap_okf(rows.n == 9 && strcmp(rows.v[0].cmd, "CTS1+agenda_delete_by_name(exec_blob_from_fs)") == 0
-            && strcmp(rows.v[1].cmd, "CTS1+exec_blob_from_fs(blobs/extended_beacon_v5.blob,0,9000;5)") == 0
+            && strcmp(rows.v[1].cmd, "CTS1+exec_blob_from_fs(blobs/extended_beacon_v7.blob,0,9000;8)") == 0
             && rows.v[1].exec_ms == rows.v[0].exec_ms + 10000,
             "delete_blobs: delete, then the beacon re-armed 10 s later");
     plan_rows_free(&rows);
@@ -426,7 +426,8 @@ static void test_values(void)
 // The preamble's defaults against the team's sheet of 2026-11-28, section
 // "Overpass - Noon" (19:15-19:23 UTC): its standard steps, as typed, at
 // LOS + 60 s, 10 s apart. That pass also switched the OBC to the HSE clock
-// and set a 15-day maximum uptime, so those two are set here; the orbit
+// and set a 15-day maximum uptime, so those two are set here, as is the
+// beacon blob of the day (v5, 9000;5; the default is now v7); the orbit
 // parameters are the ones typed there, given as the app would give them.
 static void test_preamble_team(void)
 {
@@ -437,7 +438,8 @@ static void test_preamble_team(void)
     snprintf(p.sgp4_params, sizeof p.sgp4_params, "%s",
              "97.3828,0.0007645,227.6668,171.3515,0.00021335,15.23826190,188.7856,26332.46764043");
     add(&p, "preamble", (const char *const[]) {
-        "hse_clock", "1", "reset_interval_s", "1296000", NULL });
+        "hse_clock", "1", "reset_interval_s", "1296000",
+        "ext_beacon_blob", "blobs/extended_beacon_v5.blob", "ext_beacon_args", "9000;5", NULL });
     plan_rows_t rows = {0};
     char err[256] = "";
     tap_okf(plan_build_rows(&p, &rows, err, sizeof err) == 0, "the team's preamble builds (%s)", err);

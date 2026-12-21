@@ -79,11 +79,11 @@ static const plan_field_t BEACON_FIELDS[] = {
       "message: the beacon's friendly text; stop_blobs: agenda_delete_by_name(exec_blob_from_fs), "
       "which stops EVERY self-rescheduling blob (beacon and GNSS ring alike)" },
     { "at", "At", F_TIME, "los+60s", 0, -1, NULL, "" },
-    { "blob", "Blob", F_TEXT, "blobs/extended_beacon_v5.blob", 0, -1, NULL, "" },
+    { "blob", "Blob", F_TEXT, "blobs/extended_beacon_v7.blob", 0, -1, NULL, "" },
     { "interval_ms", "Interval ms", F_INT, "9000", 1000, 3600000, NULL,
       "extended beacon or basic beacon period" },
-    { "extra_args", "Extra blob args", F_TEXT, "5", 0, -1, NULL,
-      "appended after the interval with ';' (v5: stored beacons sent per run)" },
+    { "extra_args", "Extra blob args", F_TEXT, "8", 0, -1, NULL,
+      "appended after the interval with ';' (v5 and later: stored beacons sent per run)" },
     { "message", "Message", F_TEXT, "Hello from CalgaryToSpace FrontierSat", 0, -1, NULL,
       "at most 41 characters" },
     { "repeat", "Repeat", F_INT, "1", 1, 100, NULL, "" },
@@ -577,7 +577,7 @@ static const plan_field_t GNSS_FIELDS[] = {
       "agenda_delete_by_name(exec_blob_from_fs), which also stops the extended beacon, "
       "then re-arms the beacon" },
     { "beacon_rearm", "Beacon re-arm", F_TEXT,
-      "exec_blob_from_fs(blobs/extended_beacon_v5.blob,0,9000;5)", 0, -1, NULL,
+      "exec_blob_from_fs(blobs/extended_beacon_v7.blob,0,9000;8)", 0, -1, NULL,
       "sent after delete_blobs" },
     { "boot_wait", "Receiver boot wait", F_DUR, "60s", 0, 600, NULL,
       "from power-on to the first log request; OEM7 log requests do not survive a power cycle" },
