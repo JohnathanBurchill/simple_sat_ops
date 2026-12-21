@@ -20,6 +20,10 @@ void orbit3d_draw_overlay(State *state);
 // time (now, when that is on the track shown, else the track's middle),
 // is at the left
 void orbit3d_sun_left(State *state);
+// Turn the globe to put the satellite, where it is now, in the middle
+void orbit3d_face_now(State *state);
+// Keep the Earth's axis upright in the plane of the screen (or let it go)
+void orbit3d_set_axis_lock(State *state, int on);
 // The stretch shown moved an orbit earlier (dir < 0) or later
 void orbit3d_step(State *state, int dir);
 // How many orbits the stretch shown covers, rounded, at least 1; and that

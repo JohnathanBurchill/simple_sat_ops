@@ -198,7 +198,9 @@
 // The departures board: its face, the striped rows, a split-flap tile
 // and the amber on it
 #define COL_BOARD ((Clay_Color) { 6, 9, 16, 255 })
-#define COL_BOARD_ROW ((Clay_Color) { 11, 16, 28, 255 })
+// Rows of one agenda share a faint tint, the next agenda's the other
+#define COL_BOARD_A ((Clay_Color) { 11, 17, 30, 255 })
+#define COL_BOARD_B ((Clay_Color) { 20, 15, 30, 255 })
 #define COL_FLAP ((Clay_Color) { 24, 26, 33, 255 })
 #define COL_FLAP_INK ((Clay_Color) { 255, 196, 64, 255 })
 

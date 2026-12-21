@@ -584,14 +584,18 @@ static void timeline_panel(State *state)
             }
             // The buttons for this view first, then the ones every view has,
             // the view switch last: those stay put as the view changes
+            // A switch: the Earth's axis held upright in the plane of the screen
+            if (o3 && seg_chip(state, CLAY_ID("axisv"), "Axis vertical", state->o3.axis_lock)) orbit3d_set_axis_lock(state, !state->o3.axis_lock);
             if (o3 && button(state, CLAY_ID("sunleft"), "Sun at left", BTN_SUBTLE, state->orbit.loaded == 1)) orbit3d_sun_left(state);
             // Once the axis leans, a way to stand it up again
-            if (o3 && fabs(state->o3.cam_roll) > 0.01 && button(state, CLAY_ID("northup"), "North up", BTN_SUBTLE, 1)) state->o3.cam_roll = 0.0;
+            if (o3 && !state->o3.axis_lock && fabs(state->o3.cam_roll) > 0.01 && button(state, CLAY_ID("northup"), "North up", BTN_SUBTLE, 1)) state->o3.cam_roll = 0.0;
             if (!bd && button(state, CLAY_ID("zfit"), "Fit plan", BTN_SUBTLE, 1)) timeline_fit_plan(state);
             if (!bd && button(state, CLAY_ID("zweek"), "Week", BTN_SUBTLE, state->orbit.loaded == 1)) timeline_goto(state, (double) state->orbit.t0_ms, (double) state->orbit.t1_ms);
             if (button(state, CLAY_ID("znow"), "Now", BTN_SUBTLE, 1)) {
                 // This week's orbit again, after an old one
                 record_home(state);
+                // The globe turned to the satellite, where it is now
+                orbit3d_face_now(state);
                 if (bd) {
                     board_follow_now(state);
                 } else {
@@ -1295,8 +1299,8 @@ static void help_body(State *state)
         { "Rest on a field's name", "for 2 s to see what the field means" },
         { "MPI run + crossing", "select the run, then click an auroral crossing or the umbra" },
         { "Double-click a pass", "to make it the uplink pass, in the list, on the timeline or on the 3D track; or right-click it and choose \"Make this the uplink pass\"" },
-        { "3D orbit  (O)", "the track over the Earth for the timeline's window. Right-click the track to add an activity there, at the time snapped to the step chosen above it (the half orbit, orbit and day count from the uplink LOS); shift-drag an activity's marker to move it along the track, snapped the same way. Each command, once by its @tssent, is a dot where it runs, labelled with its time and name where there is room (zoom in for more); hover one for the whole command, as on the departures board, and Commands at the globe's top right hides them. Drag turns the globe, scrolling zooms in on what is under the pointer, scrolling sideways or with shift moves along the orbit. Beside ORBITS, \xE2\x80\xB9 \xE2\x80\xBA step an orbit earlier or later and the slider sets how many orbits show (1 to 15), on from the first shown; the \xE2\x80\xB9 \xE2\x80\xBA beside UPLINK step to the pass before or after; Sun at left puts the Sun straight to the left, the Earth's axis leaning by its declination until North up" },
-        { "Departures  (B)", "what was sent and what is to come, as an airport departures board: one row per command, in the order they run, each once however many copies were sent (counted beside its @tssent). Served by serve.sh, it shows every agenda in rao's pass folders (~/FrontierSat/Operations) with this plan's own commands marked DRAFT; elsewhere this plan alone. The time is in split-flap tiles; FROM gives the pass it went up in or the activity that built it; OVER what the satellite is over then; NEXT marks the next command sent, HELD this plan's when the checks hold them. What is due sits above the red line for now: sent, not confirmed on board. The board keeps now in sight until you scroll, drag or pull its scrollbar; Now brings it back. Hover a row for the whole command; click it to show it on the timeline and the globe, with an old week's orbit from the TLE nearest it" },
+        { "3D orbit  (O)", "the track over the Earth for the timeline's window. Right-click the track to add an activity there, at the time snapped to the step chosen above it (the half orbit, orbit and day count from the uplink LOS); shift-drag an activity's marker to move it along the track, snapped the same way. Each command, once by its @tssent, is a dot where it runs, labelled with its time and name where there is room (zoom in for more); hover one for the whole command, as on the departures board, and Commands at the globe's top right hides them. Drag turns the globe, scrolling zooms in on what is under the pointer, scrolling sideways or with shift moves along the orbit. Beside ORBITS, \xE2\x80\xB9 \xE2\x80\xBA step an orbit earlier or later and the slider sets how many orbits show (1 to 15), on from the first shown; the \xE2\x80\xB9 \xE2\x80\xBA beside UPLINK step to the pass before or after; Now turns the globe to put the satellite, where it is now, in the middle; Axis vertical keeps the Earth's axis upright in the plane of the screen, so a drag only spins the globe; Sun at left puts the Sun straight to the left, the Earth's axis leaning by its declination until North up (or upright, with Axis vertical on)" },
+        { "Departures  (B)", "what was sent and what is to come, as an airport departures board: one row per command, in the order they run, each once however many copies were sent (counted beside its @tssent). Served by serve.sh, it shows every agenda in rao's pass folders (~/FrontierSat/Operations) with this plan's own commands marked DRAFT; elsewhere this plan alone. The time is in split-flap tiles; FROM gives the pass it went up in or the activity that built it; OVER what the satellite is over then; the rows of one agenda share a faint tint and the next agenda's rows the other; NEXT marks the next command sent, HELD this plan's when the checks hold them. What is due sits above the red line for now: sent, not confirmed on board. The board keeps now in sight until you scroll, drag or pull its scrollbar; Now brings it back. Hover a row for the whole command; click it to show it on the timeline and the globe, with an old week's orbit from the TLE nearest it" },
         { "Scroll / pinch", "zoom about the pointer; sideways or shift-scroll pans" },
         { "Drag the background", "pan; drag in the week strip to jump" },
         { "F  U  N  W", "fit the plan, the uplink, now, the whole week" },
@@ -1657,6 +1661,7 @@ static void shortcut(State *state, int key, int shift)
     if ((c == 'u' || c == 'U') && m->plan.aos_ms) timeline_goto(state, (double) m->plan.aos_ms - 20 * 60000.0, (double) m->plan.los_ms + 60 * 60000.0);
     if (c == 'n' || c == 'N') {
         record_home(state);
+        orbit3d_face_now(state);
         double span = state->tl.goal_t1 - state->tl.goal_t0;
         double t = (double) now_ms();
         timeline_goto(state, t - span * 0.2, t + span * 0.8);

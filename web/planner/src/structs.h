@@ -110,7 +110,8 @@ typedef struct
     // it, and how many of those are scattered at random
     int entry, copies, randoms;
     // Its first line in the record (or -1), and how many agendas sent it
-    int rec, agendas;
+    // and which of the board's two tints its agenda's run of rows takes
+    int rec, agendas, band;
     // When it runs: its @tsexec, or the uplink AOS when it runs on arrival
     long long t;
     // The activity that built it, or -1
@@ -309,6 +310,13 @@ typedef struct
     // towards the right): "Sun at left" leans the Earth's axis as the
     // Sun's declination does
     double cam_lat, cam_lon, cam_dist, cam_roll;
+    // Turning to face a point (Now: the satellite), eased there; cleared
+    // by a drag or a zoom
+    int cam_goal;
+    double goal_lat, goal_lon;
+    // The Earth's axis kept upright in the plane of the screen: the camera
+    // over the equator, north up, so a drag only spins the globe
+    int axis_lock;
     Matrix view, proj, view_proj;
     Vector3 eye;
     // The track: the window and TLE it was sampled for, and the samples,

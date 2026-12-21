@@ -26,7 +26,10 @@ Pages) it shows the plan alone. What is due sits above the line for now;
 the record says what was sent, not what arrived. Clicking a row shows its
 time on the timeline and the globe, loading an old week's orbit from the
 element set nearest it; **Now** brings back this week. The 3D view
-labels the same commands on the track, with the same tooltip.
+labels the same commands on the track, with the same tooltip. One
+agenda's rows share a faint tint, the next agenda's the other. On the
+globe, **Now** turns it to the satellite and **Axis vertical** keeps the
+Earth's axis upright so a drag only spins it.
 
 It is C99 compiled to WebAssembly with raylib for drawing and Clay for
 layout. The plan model, checks, agenda, approval picture and orbit code

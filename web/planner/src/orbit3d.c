@@ -216,7 +216,7 @@ static void camera(Orbit3d *v)
     if (v->cam_dist <= 0) {
         // Over RAO, a little to the south, so the northern auroral zone shows
         v->cam_dist = O3_DIST_START;
-        v->cam_lat = 38.0;
+        v->cam_lat = v->axis_lock ? 0.0 : 38.0;
         v->cam_lon = RAO_LONGITUDE;
     }
     double la = v->cam_lat * DEG, lo = v->cam_lon * DEG, d = v->cam_dist;
@@ -378,10 +378,68 @@ void orbit3d_sun_left(State *state)
     double sun_lon = atan2(e[1], e[0]) / DEG;
     v->cam_lat = 0.0;
     v->cam_lon = fmod(sun_lon + 90.0 + 540.0, 360.0) - 180.0;
-    v->cam_roll = asin(e[2] / r) / DEG;
+    v->cam_roll = v->axis_lock ? 0.0 : asin(e[2] / r) / DEG;
     char l[40];
     fmt_local(t, "%a %d %b %H:%M L", l, sizeof l);
     ui_toast(state, COL_SUNLIT, "The Sun at the left, as it stands at %s", l);
+}
+
+void orbit3d_face_now(State *state)
+{
+    Orbit3d *v = &state->o3;
+    Orbit *o = &state->orbit;
+    if (o->loaded != 1) return;
+    double jd = ms_to_jd(now_ms());
+    update_satellite_position(&o->ctx.pred, jd);
+    const vector_t *p = &o->ctx.pred.satellite_ephem.position;
+    double e[3];
+    eci_to_ecef(jd, p->x, p->y, p->z, e);
+    double lat = atan2(e[2], hypot(e[0], e[1])) / DEG;
+    double lon = atan2(e[1], e[0]) / DEG;
+    // As far towards a pole as a drag can turn it
+    if (lat > 85.0) lat = 85.0;
+    if (lat < -85.0) lat = -85.0;
+    v->goal_lat = v->axis_lock ? 0.0 : lat;
+    v->goal_lon = lon;
+    if (v->open && v->cam_dist > 0) {
+        v->cam_goal = 1;
+    } else {
+        // Out of sight: straight there
+        if (v->cam_dist <= 0) v->cam_dist = O3_DIST_START;
+        v->cam_lat = v->goal_lat;
+        v->cam_lon = lon;
+        v->cam_goal = 0;
+    }
+}
+
+void orbit3d_set_axis_lock(State *state, int on)
+{
+    Orbit3d *v = &state->o3;
+    v->axis_lock = on;
+    if (!on || v->cam_dist <= 0) return;
+    // North up at once, and a turn down to the equator
+    v->cam_roll = 0.0;
+    v->goal_lat = 0.0;
+    v->goal_lon = v->cam_lon;
+    v->cam_goal = 1;
+}
+
+// A step of the turn to the goal, the short way round in longitude
+static void ease_camera(Orbit3d *v)
+{
+    if (!v->cam_goal) return;
+    double k = GetFrameTime() * 7.0;
+    if (k > 1.0) k = 1.0;
+    double dl = fmod(v->goal_lon - v->cam_lon + 540.0, 360.0) - 180.0;
+    double da = v->goal_lat - v->cam_lat;
+    if (fabs(dl) < 0.05 && fabs(da) < 0.05) {
+        v->cam_lat = v->goal_lat;
+        v->cam_lon = v->goal_lon;
+        v->cam_goal = 0;
+        return;
+    }
+    v->cam_lon = fmod(v->cam_lon + dl * k + 540.0, 360.0) - 180.0;
+    v->cam_lat += da * k;
 }
 
 static void draw_globe(State *state)
@@ -926,6 +984,8 @@ static void turn(Orbit3d *v, double lat0, double lon0, double dx, double dy)
     if (v->cam_lat > 85.0) v->cam_lat = 85.0;
     if (v->cam_lat < -85.0) v->cam_lat = -85.0;
     v->cam_lon = fmod(v->cam_lon + 540.0, 360.0) - 180.0;
+    // Held over the equator, the axis upright: the globe only spins
+    if (v->axis_lock) v->cam_lat = 0.0;
 }
 
 // The ground under the screen point (x, y), Earth-fixed, Earth radii.
@@ -967,6 +1027,7 @@ static void zoom_at(State *state, float x, float y, double f)
         have = !hid;
     }
     if (!have) have = ground_at(v, x, y, a);
+    v->cam_goal = 0;
     v->cam_dist = 1.0 + (v->cam_dist - 1.0) * f;
     if (v->cam_dist < O3_DIST_MIN) v->cam_dist = O3_DIST_MIN;
     if (v->cam_dist > O3_DIST_MAX) v->cam_dist = O3_DIST_MAX;
@@ -1187,6 +1248,7 @@ void orbit3d_input(State *state)
         v->hover_track = 0;
         return;
     }
+    ease_camera(v);
     if (state->ui.modal != MODAL_NONE) {
         v->drag = O3_DRAG_NONE;
         state->ui.menu_open = 0;
@@ -1238,6 +1300,7 @@ void orbit3d_input(State *state)
         v->drag = O3_DRAG_PRESS;
         v->press_x = in->x;
         v->press_y = in->y;
+        v->cam_goal = 0;
         v->press_lat = v->cam_lat;
         v->press_lon = v->cam_lon;
         v->press_act = v->hover_act;

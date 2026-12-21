@@ -530,6 +530,17 @@ static void merge_record(State *state, int np)
     free(plan);
     free(match);
     free(taken);
+    // The record's rows alternate between two tints from one agenda's run
+    // to the next, in the order they run
+    int band = 0, last = -1;
+    for (int k = 0; k < m->n_cmds; k++) {
+        Cmd *c = &m->cmds[k];
+        if (c->rec < 0) continue;
+        int a = r->lines[c->rec].agenda;
+        if (last >= 0 && a != last) band ^= 1;
+        last = a;
+        c->band = band;
+    }
 }
 
 // The commands as they run: the entries gathered by @tssent, ordered by

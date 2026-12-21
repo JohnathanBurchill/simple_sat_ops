@@ -524,10 +524,14 @@ static void draw_row(State *state, const Cols *c, int i, float y, int n_past, in
     int sel = cm->act >= 0 && cm->act == state->ui.selected_act;
     float al = past ? 0.5f : 1.0f;
     float x0 = c->x_time - 6, x1 = c->x_status + c->status;
-    Clay_Color bg = i % 2 ? COL_BOARD_ROW : COL_BOARD;
+    // An agenda's run of rows on one of two faint tints, the next run on
+    // the other; this plan's drafts on the board's own colour; every other
+    // row a shade lighter, to follow a row across
+    Clay_Color bg = g ? (cm->band ? COL_BOARD_B : COL_BOARD_A) : COL_BOARD;
     if (sel) bg = col_alpha(COL_ACCENT, 0.12f);
     if (b->hover == i) bg = COL_CARD_HI;
     gfx_rect(state, x0, y, x1 - x0, BOARD_ROW_H, bg);
+    if (i % 2 && !sel && b->hover != i) gfx_rect(state, x0, y, x1 - x0, BOARD_ROW_H, col_alpha(COL_TEXT, 0.025f));
     if (sel) gfx_rect(state, x0, y, 2, BOARD_ROW_H, COL_ACCENT);
     float ty = y + (BOARD_ROW_H - FLAP_H) / 2;
     float my = y + 8;
