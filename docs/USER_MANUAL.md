@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on the `planner` branch, commit
-`1305673` (2026-12-20). This is a working draft.
+`f72e75f` (2026-12-20). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -2381,6 +2381,12 @@ selected activity's fields.
   orbit earlier or later, and the slider sets how many orbits it shows
   (1 to 15), on from the first shown. The globe is lit for the time
   under the pointer.
+  Each command is a dot on the track where it runs, once by its
+  `@tssent` as on the departures board below, labelled with its time
+  and name where there is room (zoom in for more) and dimmed once it
+  has run. Hover a label or dot for the same tooltip as the board's
+  rows; click it to select its activity. **Commands**, at the globe's
+  top right, hides them.
   **Sun at left** puts the Sun straight to the left, as it stands now
   (or, when now is off the track shown, at the track's middle), with
   the line between day and night down the middle of the globe. It looks
@@ -2392,6 +2398,22 @@ selected activity's fields.
   satellite, with the elevation drawn as an arc up from the ground
   beneath it and the azimuth as an arc round from north, both labelled
   at the station; the tooltip gives them too, with the range.
+- **Departures** (or `B`) puts the agenda in the timeline's place as an
+  airport departures board: one row per command, in the order they
+  run, with the local time in split-flap tiles, then UTC, the command
+  and its arguments, the activity that built it, what the satellite
+  is over then (the pass over the station, a region it crosses,
+  sunlight or umbra), its `@tssent`, and how long until it runs or
+  since it did. Copies of a command share its `@tssent`, and the
+  firmware runs each `@tssent` once, so a command the agenda sends
+  four times is one row, marked `×4`. A command with no `@tsexec`
+  runs on arrival, at the uplink pass. **NEXT** marks the next one to
+  run and **HELD** the ones the checks hold back. What has run sits
+  dimmed above a red line for now. The board keeps now in sight until
+  you scroll or drag it; **Now** (or `N`) brings it back. Hover a row
+  for the whole command, with its copies and notes; click it to
+  select its activity. The header gives the time and how many
+  commands have run and are to come.
 - **Save agenda** downloads `YYYY-MM-DD-THHMML_agenda.txt`, the same
   file `w` saves in the terminal planner, with the plan in its `#:`
   lines. While the checks report an error its commands are held.
