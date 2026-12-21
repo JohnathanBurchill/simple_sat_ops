@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on the `planner` branch, commit
-`544d342` (2026-12-20). This is a working draft.
+`78f3eb8` (2026-12-20). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -2394,7 +2394,12 @@ selected activity's fields.
   from over the equator, and the Earth's axis leans as it does towards
   or away from the Sun, by the Sun's declination (up to 23.4° at the
   solstices); with north straight up the Sun would sit that far off
-  the left. **North up** stands the axis up again.
+  the left. **North up** stands the axis up again. **Axis vertical**
+  keeps the Earth's axis upright in the plane of the screen: the view
+  stays over the equator with north up, so a drag only spins the globe
+  about its axis (and Sun at left keeps the axis upright too). **Now**
+  (or `N`) turns the globe to put the satellite, where it is now, in
+  the middle.
   With the pointer on a pass, a line runs from the station to the
   satellite, with the elevation drawn as an arc up from the ground
   beneath it and the azimuth as an arc round from north, both labelled
@@ -2423,7 +2428,10 @@ selected activity's fields.
   the record says what rao sent, not what the satellite received. An
   agenda named `*NOT_SENT*` is left out; folders that keep several
   versions of their agenda have them all read. Without the record (on
-  GitHub Pages) the board shows this plan alone.
+  GitHub Pages) the board shows this plan alone. The rows of one
+  agenda share a faint tint, and the next agenda's rows take the other,
+  so where one agenda's commands end and the next begin shows at a
+  glance.
 
   The board keeps now in sight until you scroll, drag or pull its
   scrollbar; **Now** (or `N`) brings it back. Hover a row for the
