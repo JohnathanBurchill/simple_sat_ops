@@ -171,6 +171,10 @@ void mp_recompute(mp_app_t *a)
     if (a->orbit.sgp4_params[0])
         snprintf(a->plan.sgp4_params, sizeof a->plan.sgp4_params, "%s", a->orbit.sgp4_params);
     pthread_mutex_unlock(&a->orbit.mu);
+    // The last orbit sent in an earlier pass, for the preamble's new_tle
+    plan_status_last_orbit(&a->status,
+                           (a->plan.aos_ms ? a->plan.aos_ms : now_ms()) - PLAN_ORBIT_BEFORE_MS,
+                           &a->plan);
     char err[256] = "";
     if (plan_build_rows(&a->plan, &a->rows, err, sizeof err) != 0
         || plan_expand(&a->plan, &a->rows, &a->entries, err, sizeof err) != 0) {

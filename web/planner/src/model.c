@@ -623,6 +623,30 @@ static void compute_cmds(State *state, int built)
     mark_pass_firsts(state);
 }
 
+// The last ADCS orbit the record sent in an earlier pass than the plan's,
+// for the preamble's new_tle: from the agenda of the latest such pass, its
+// last orbit line. Unknown (empty) until the record is read.
+static void last_orbit(State *state)
+{
+    const Record *r = &state->record;
+    plan_t *p = &state->model.plan;
+    p->last_orbit[0] = '\0';
+    p->last_orbit_ms = 0;
+    long long before = (p->aos_ms ? p->aos_ms : now_ms()) - PLAN_ORBIT_BEFORE_MS;
+    long long best_aos = 0;
+    for (int i = 0; i < r->n_lines; ++i) {
+        const RecLine *l = &r->lines[i];
+        if (l->agenda < 0) continue;
+        long long aos = r->agendas[l->agenda].aos_ms;
+        if (aos <= 0 || aos >= before || aos < best_aos) continue;
+        char args[sizeof p->last_orbit];
+        if (!plan_orbit_args(l->line, args, sizeof args)) continue;
+        snprintf(p->last_orbit, sizeof p->last_orbit, "%s", args);
+        p->last_orbit_ms = l->tsexec_ms ? l->tsexec_ms : aos;
+        best_aos = aos;
+    }
+}
+
 void model_recompute(State *state)
 {
     PlanModel *m = &state->model;
@@ -636,6 +660,7 @@ void model_recompute(State *state)
     // to look back at the record, leaves the plan's alone.
     if (state->orbit.loaded == 1 && state->orbit.home && state->orbit.sgp4[0])
         snprintf(m->plan.sgp4_params, sizeof m->plan.sgp4_params, "%s", state->orbit.sgp4);
+    last_orbit(state);
     char err[256] = "";
     int built = plan_build_rows(&m->plan, &m->rows, err, sizeof err) == 0
                 && plan_expand(&m->plan, &m->rows, &m->entries, err, sizeof err) == 0;

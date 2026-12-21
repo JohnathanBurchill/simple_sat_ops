@@ -38,6 +38,7 @@
 #define STATUS_SERIES   10
 #define STATUS_BINS     24
 #define STATUS_REBOOTS  8
+#define STATUS_ORBITS   200
 #define STATUS_WINDOW_MS (24LL * 3600 * 1000)
 
 // Where a packet came from: this station (capture_origin 'cts_ground', or
@@ -61,6 +62,13 @@ typedef struct {
     // How long it had been up before
     double up_before_h;
 } status_reboot_t;
+
+// An ADCS orbit this station sent: when, and adcs_set_sgp4_orbit_params'
+// arguments
+typedef struct {
+    long long ms;
+    char args[160];
+} status_orbit_t;
 
 typedef struct {
     long long now_ms;
@@ -89,6 +97,10 @@ typedef struct {
     status_reboot_t reboots[STATUS_REBOOTS];
     int n_reboots;
 
+    // The newest ADCS orbits this station sent, copies and all, newest first
+    status_orbit_t orbits[STATUS_ORBITS];
+    int n_orbits;
+
     // ---- SatNOGS hour caches
     int sn_hours_listed;
     long long sn_newest_listing_ms;
@@ -113,6 +125,10 @@ void plan_status_load_satnogs(plan_status_t *s, const char *archive, long norad)
 // extended beacon running, all only when the beacon is recent; and the
 // telecommands queued on board (-1 when no beacon in the last 6 hours).
 void plan_status_sim_init(const plan_status_t *s, plan_sim_init_t *init, int *pending);
+
+// The newest ADCS orbit this station sent before before_ms, into the plan's
+// last_orbit and last_orbit_ms (both cleared when there is none).
+void plan_status_last_orbit(const plan_status_t *s, long long before_ms, plan_t *p);
 
 // The newest time anything was heard, from any source (0: never).
 long long plan_status_last_heard(const plan_status_t *s);

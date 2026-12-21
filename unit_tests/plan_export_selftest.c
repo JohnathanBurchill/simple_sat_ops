@@ -715,6 +715,7 @@ static void check_sgp4_round_trip(void)
     plan_parse_iso_ms("2026-11-29T17:30:00Z", &p.los_ms);
     snprintf(p.sgp4_params, sizeof p.sgp4_params, "%s", SGP4);
     plan_add(&p, plan_kind_find("preamble"));
+    plan_set(&p.act[0], "adcs_orbit", "always", err, sizeof err);
     plan_rows_t rows = {0};
     plan_entries_t ent = {0};
     plan_text_t file = {0};

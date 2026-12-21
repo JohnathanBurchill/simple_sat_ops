@@ -142,6 +142,50 @@ void plan_format_iso(long long ms, char *out, size_t n)
     strftime(out, n, "%Y-%m-%dT%H:%M:%SZ", &tm);
 }
 
+// ---- the ADCS orbit -----------------------------------------------------------
+
+int plan_orbit_args(const char *line, char *out, size_t n)
+{
+    static const char NAME[] = "+adcs_set_sgp4_orbit_params(";
+    const char *a = strstr(line, NAME);
+    if (a == NULL) return 0;
+    a += sizeof NAME - 1;
+    const char *z = strchr(a, ')');
+    if (z == NULL || (size_t)(z - a) >= n) return 0;
+    snprintf(out, n, "%.*s", (int)(z - a), a);
+    return 1;
+}
+
+int plan_orbit_epoch_ms(const char *args, long long *ms)
+{
+    const char *c = strrchr(args, ',');
+    if (c == NULL) return -1;
+    char *end;
+    double e = strtod(c + 1, &end);
+    if (end == c + 1 || e < 1.0 || e >= 100000.0) return -1;
+    int yy = (int)(e / 1000.0);
+    double doy = e - yy * 1000.0;
+    if (doy < 1.0 || doy >= 367.0) return -1;
+    // The TLE's two-digit year: 57-99 is the 1900s
+    struct tm tm = {0};
+    tm.tm_year = (yy < 57 ? 2000 + yy : 1900 + yy) - 1900;
+    tm.tm_mday = 1;
+    *ms = (long long) timegm(&tm) * 1000LL + llround((doy - 1.0) * 86400000.0);
+    return 0;
+}
+
+int plan_orbit_due(const plan_t *p, const plan_activity_t *preamble)
+{
+    const char *mode = plan_get(preamble, "adcs_orbit");
+    if (p->sgp4_params[0] == '\0' || strcmp(mode, "off") == 0) return 0;
+    if (strcmp(mode, "always") == 0 || p->last_orbit[0] == '\0') return 1;
+    long long now, last;
+    if (plan_orbit_epoch_ms(p->sgp4_params, &now) != 0
+        || plan_orbit_epoch_ms(p->last_orbit, &last) != 0)
+        return 1;
+    return now - last >= PLAN_ORBIT_NEWER_MS;
+}
+
 int plan_dur_s(const char *text, double *s)
 {
     // "90", "2m", "1.5h", or parts with units run together: "1h30m",

@@ -204,6 +204,11 @@ int plan_read_text(plan_t *p, const char *text, const char *name, char *err, siz
         } else {
             snprintf(val, sizeof val, "%s", v);
         }
+        // The preamble's ADCS orbit was a switch before 2026-12-20: on sent
+        // it every pass
+        if (strcmp(cur->kind->name, "preamble") == 0 && strcmp(key, "adcs_orbit") == 0
+            && (strcmp(val, "1") == 0 || strcmp(val, "0") == 0))
+            snprintf(val, sizeof val, "%s", val[0] == '1' ? "always" : "off");
         char e[200];
         if (plan_set(cur, key, val, e, sizeof e) != 0) {
             snprintf(err, errn, "%s:%d: %s", name, line_no, e);
@@ -335,20 +340,13 @@ static const char *take_line(const char *s, char *line, size_t n)
 // commands (held or not) into p->sgp4_params; left alone when there is none.
 static void sgp4_from_commands(plan_t *p, const char *text)
 {
-    static const char NAME[] = "+adcs_set_sgp4_orbit_params(";
     char line[PLAN_LINE_MAX + 64];
     for (const char *s = text; (s = take_line(s, line, sizeof line)) != NULL;) {
         const char *c = line;
         while (*c == ' ' || *c == '\t') c++;
         if (strncmp(c, PLAN_HELD_TAG, strlen(PLAN_HELD_TAG)) == 0) c += strlen(PLAN_HELD_TAG);
         else if (*c == '#') continue;
-        const char *a = strstr(c, NAME);
-        if (a == NULL) continue;
-        a += sizeof NAME - 1;
-        const char *z = strchr(a, ')');
-        if (z == NULL || (size_t)(z - a) >= sizeof p->sgp4_params) continue;
-        snprintf(p->sgp4_params, sizeof p->sgp4_params, "%.*s", (int)(z - a), a);
-        return;
+        if (plan_orbit_args(c, p->sgp4_params, sizeof p->sgp4_params)) return;
     }
 }
 

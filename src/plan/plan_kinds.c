@@ -181,42 +181,61 @@ static const plan_kind_t KIND_RAW = {
 
 // ---- preamble ---------------------------------------------------------------
 
-// The defaults are what the team sends at the start of every pass in its
-// sheets of 2026-11-28 (Noon) and 2026-11-29 (Midnight #1), with the
-// extended-beacon blob it has sent since 2026-12-18 (v7, 9000;8); the
-// clock sync, HSE clock, EPS time and UHF logging steps of earlier agendas
-// stay as switches, off.
+// What the team sends at the start of a pass. Since December only
+// TCMD_require_unique_tssent goes up every pass (30 of the 30 agendas of
+// 6-20 December), so it alone is on, with the ADCS orbit when the TLE is a
+// day or more newer than the last one uploaded (the team sends one about
+// daily). The rest go up when needed, so they are switches, off, sending
+// what the team sent last: the setup after a reboot (extended beacon, GNSS
+// ring, maximum uptime, MPI cut-out off, HSE clock, AX100 UART FIFO, ADCS
+// time and orbit, as on 18 and 19 December). The GNSS ring blob sets
+// the OBC, EPS and ADCS clocks from GNSS time itself, at most every 10
+// minutes while the receiver is on. The ADCS run mode and power steps have
+// not been sent since 2026-12-03; the clock sync, EPS time and UHF logging
+// steps of earlier agendas are older still.
+static const char *const ORBIT_MODES[] = { "new_tle", "always", "off", NULL };
+
 static const plan_field_t PREAMBLE_FIELDS[] = {
     { "at", "Start", F_TIME, "los+60s", 0, -1, NULL, "when the first timed step runs" },
     { "spacing", "Spacing", F_DUR, "10s", 1, 600, NULL, "between timed steps" },
     { "unique_tssent", "Unique tssent", F_BOOL, "1", 0, -1, NULL,
-      "config_set_int_var(TCMD_require_unique_tssent,1) on arrival, so copies run once" },
+      "config_set_int_var(TCMD_require_unique_tssent,1) on arrival, so copies run once; "
+      "every pass" },
     { "time_sync", "Clock sync", F_BOOL, "0", 0, -1, NULL,
       "SSO+sync_sat_time_to_ground() on arrival (simple_sat_ops fills in the time)" },
-    { "ext_beacon", "Extended beacon", F_BOOL, "1", 0, -1, NULL,
-      "re-arm the extended-beacon blob (safe to repeat)" },
+    { "ext_beacon", "Extended beacon", F_BOOL, "0", 0, -1, NULL,
+      "re-arm the extended-beacon blob (safe to repeat): after a reboot, or if it stopped" },
     { "ext_beacon_blob", "Beacon blob", F_TEXT, "blobs/extended_beacon_v7.blob", 0, -1, NULL, "" },
     { "ext_beacon_args", "Beacon args", F_TEXT, "9000;8", 0, -1, NULL,
       "interval_ms[;history_count] (v5 and later send that many stored beacons per run)" },
-    { "gnss_ring", "GNSS ring", F_BOOL, "1", 0, -1, NULL,
-      "re-arm the GNSS BESTXYZB ring blob (safe to repeat)" },
+    { "gnss_ring", "GNSS ring", F_BOOL, "0", 0, -1, NULL,
+      "re-arm the GNSS BESTXYZB ring blob (safe to repeat): after a reboot, or if it stopped" },
     { "gnss_ring_blob", "Ring blob", F_TEXT, "blobs/gnss_bestxyzb_ring_v2.blob", 0, -1, NULL, "" },
-    { "gnss_ring_args", "Ring args", F_TEXT, "9000;5", 0, -1, NULL, "interval_ms;records" },
-    { "reset_interval", "Max uptime", F_BOOL, "1", 0, -1, NULL,
-      "config_set_int_var(STM32_system_reset_interval_sec,...)" },
-    { "reset_interval_s", "Max uptime s", F_INT, "2592000", 3600, 31536000, NULL, "30 days" },
-    { "mpi_temp_off", "MPI cut-out off", F_BOOL, "1", 0, -1, NULL,
+    { "gnss_ring_args", "Ring args", F_TEXT, "8000;8;TRACK_MPI", 0, -1, NULL,
+      "interval_ms;records[;flags]" },
+    { "reset_interval", "Max uptime", F_BOOL, "0", 0, -1, NULL,
+      "config_set_int_var(STM32_system_reset_interval_sec,...): after a reboot" },
+    { "reset_interval_s", "Max uptime s", F_INT, "1296000", 3600, 31536000, NULL, "15 days" },
+    { "mpi_temp_off", "MPI cut-out off", F_BOOL, "0", 0, -1, NULL,
       "config_set_int_var(MPI_max_temperature_shutoff_celcius,0): the firmware's 60 C "
-      "cut-out off, as the team sends every pass" },
-    { "hse_clock", "HSE clock", F_BOOL, "0", 0, -1, NULL, "obc_set_stm32_sysclk_to_hse()" },
+      "cut-out off, after a reboot" },
+    { "hse_clock", "HSE clock", F_BOOL, "0", 0, -1, NULL,
+      "obc_set_stm32_sysclk_to_hse(): after a reboot" },
+    { "ax100_fifo", "AX100 UART FIFO", F_BOOL, "0", 0, -1, NULL,
+      "exec_blob_from_fs(blobs/enable_ax100_uart_fifo_v1.blob,0,0): turns on the FIFO the "
+      "firmware leaves off, without which uplinked commands can arrive garbled; after a reboot" },
     { "eps_time", "EPS time", F_BOOL, "0", 0, -1, NULL, "set_eps_time_based_on_obc_time()" },
     { "uhf_logging", "UHF logging", F_BOOL, "0", 0, -1, NULL, "log_set_sink_enabled_state(1,1)" },
-    { "adcs_on", "ADCS on", F_BOOL, "1", 0, -1, NULL,
+    { "adcs_on", "ADCS on", F_BOOL, "0", 0, -1, NULL,
       "adcs_set_run_mode(1), then adcs_set_power_control(1,1,0,0,0,1,1,1,0,0): CubeControl "
-      "and the three wheels" },
-    { "adcs_time", "ADCS time", F_BOOL, "1", 0, -1, NULL, "adcs_synchronize_unix_time()" },
-    { "adcs_orbit", "ADCS orbit", F_BOOL, "1", 0, -1, NULL,
-      "adcs_set_sgp4_orbit_params from the planner's TLE, so the ADCS propagates a fresh orbit" },
+      "and the three wheels (not sent since 2026-12-03: the ADCS stays on)" },
+    { "adcs_time", "ADCS time", F_BOOL, "0", 0, -1, NULL,
+      "adcs_synchronize_unix_time(): after a reboot; the GNSS ring blob also sets the ADCS "
+      "clock from GNSS time" },
+    { "adcs_orbit", "ADCS orbit", F_ENUM, "new_tle", 0, -1, ORBIT_MODES,
+      "adcs_set_sgp4_orbit_params from the planner's TLE, so the ADCS propagates a fresh "
+      "orbit. new_tle: when that TLE is a day or more newer than the last one uploaded "
+      "before this pass (or that one is not known); always: as after a reboot" },
     { "repeat", "Repeat", F_INT, "1", 1, 100, NULL, "" },
     { "random", "Random", F_INT, "3", 0, 100, NULL, "" },
 };
@@ -267,6 +286,12 @@ static int build_preamble(const plan_t *p, const plan_activity_t *a, int act, pl
                       err, errn, "CTS1+obc_set_stm32_sysclk_to_hse()") != 0) return -1;
         t += step;
     }
+    if (pk_bool(a, "ax100_fifo")) {
+        if (pk_single(out, act, t, rep, rnd, "Enable the AX100 UART FIFO", err, errn,
+                      "CTS1+exec_blob_from_fs(blobs/enable_ax100_uart_fifo_v1.blob,0,0)") != 0)
+            return -1;
+        t += step;
+    }
     if (pk_bool(a, "eps_time")) {
         if (pk_single(out, act, t, rep, rnd, "Update EPS time", err, errn,
                       "CTS1+set_eps_time_based_on_obc_time()") != 0) return -1;
@@ -290,8 +315,9 @@ static int build_preamble(const plan_t *p, const plan_activity_t *a, int act, pl
                       "CTS1+adcs_synchronize_unix_time()") != 0) return -1;
         t += step;
     }
-    // Left out while no TLE is loaded; plan_check holds the commands then
-    if (pk_bool(a, "adcs_orbit") && p->sgp4_params[0]) {
+    // Left out while no TLE is loaded (plan_check holds the commands then if
+    // it is set to always), and on new_tle while the TLE is not new
+    if (plan_orbit_due(p, a)) {
         if (pk_single(out, act, t, rep, rnd, "ADCS orbit parameters from the latest TLE", err,
                       errn, "CTS1+adcs_set_sgp4_orbit_params(%s)", p->sgp4_params) != 0)
             return -1;
@@ -301,8 +327,10 @@ static int build_preamble(const plan_t *p, const plan_activity_t *a, int act, pl
 
 static const plan_kind_t KIND_PREAMBLE = {
     "preamble", "Pass preamble",
-    "The team's standard start: unique tssent, extended beacon, GNSS ring, maximum uptime, "
-    "MPI cut-out off, ADCS on, ADCS time and the ADCS orbit from the latest TLE.",
+    "The team's start of a pass: unique tssent, every pass. Switch on the rest when needed: "
+    "after a reboot the extended beacon, GNSS ring, maximum uptime, MPI cut-out off, HSE "
+    "clock, AX100 UART FIFO, ADCS time, and the ADCS orbit set to always. The ADCS orbit "
+    "goes up by itself when the TLE is a day or more newer than the last one uploaded.",
     PREAMBLE_FIELDS, (int)(sizeof PREAMBLE_FIELDS / sizeof PREAMBLE_FIELDS[0]), build_preamble,
 };
 

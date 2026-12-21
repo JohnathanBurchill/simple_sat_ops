@@ -48,6 +48,9 @@ const blob_info_t BLOB_CATALOG[] = {
     BEACON("v5"),
     BEACON("v6"),
     BEACON("v7"),
+    { "blobs/enable_ax100_uart_fifo_v1.blob", "*", 0, NULL, 0, "0 (ignored)",
+      "Turn on the AX100 UART's FIFO, which the flight firmware leaves off by mistake; "
+      "nothing when it is on." },
     { "blobs/adcs_get_latest_sd_file_v1.blob", "u", 1, NULL, BLOB_DOWNLINKS, "0",
       "Copy the newest ADCS SD-card file into LittleFS and downlink it." },
     { "blobs/adcs_get_latest_sd_file_v2.blob", "u", 1, NULL, BLOB_DOWNLINKS, "0",

@@ -339,14 +339,29 @@ int plan_check(const plan_t *p, const plan_rows_t *rows, const plan_entries_t *e
     }
 
     // ---- a preamble whose ADCS orbit step has no TLE to come from (the
-    // builder leaves the step out)
-    if (p->sgp4_params[0] == '\0')
-        for (int i = 0; i < p->n_act; ++i)
-            if (strcmp(p->act[i].kind->name, "preamble") == 0
-                && strcmp(plan_get(&p->act[i], "adcs_orbit"), "1") == 0)
-                plan_findings_add(out, SEV_ERROR, "no-tle", i, -1, 0,
-                                  "no TLE is loaded for the ADCS orbit parameters; load one, or "
-                                  "turn 'ADCS orbit' off");
+    // builder leaves the step out); and one on new_tle that leaves it out
+    // because the TLE is not a day newer than the last orbit uploaded
+    for (int i = 0; i < p->n_act; ++i) {
+        if (strcmp(p->act[i].kind->name, "preamble") != 0) continue;
+        const char *mode = plan_get(&p->act[i], "adcs_orbit");
+        if (p->sgp4_params[0] == '\0' && strcmp(mode, "always") == 0)
+            plan_findings_add(out, SEV_ERROR, "no-tle", i, -1, 0,
+                              "no TLE is loaded for the ADCS orbit parameters; load one, or "
+                              "set 'ADCS orbit' to new_tle or off");
+        long long now_ep, last_ep;
+        if (strcmp(mode, "new_tle") == 0 && p->sgp4_params[0] && !plan_orbit_due(p, &p->act[i])
+            && plan_orbit_epoch_ms(p->sgp4_params, &now_ep) == 0
+            && plan_orbit_epoch_ms(p->last_orbit, &last_ep) == 0) {
+            char a[24], b[24], c[24];
+            plan_format_iso(now_ep, a, sizeof a);
+            plan_format_iso(last_ep, b, sizeof b);
+            plan_format_iso(p->last_orbit_ms, c, sizeof c);
+            plan_findings_add(out, SEV_INFO, "orbit-current", i, -1, 0,
+                              "the ADCS orbit is not sent: the TLE (epoch %.16sZ) is less than "
+                              "a day newer than the orbit uploaded %.16sZ (epoch %.16sZ); set "
+                              "'ADCS orbit' to always to send it", a, c, b);
+        }
+    }
 
     // ---- a @tssent shared by two different commands
     int nv = 0;

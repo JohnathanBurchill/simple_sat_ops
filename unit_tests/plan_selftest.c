@@ -103,11 +103,12 @@ static void test_sept17(void)
     add(&p, "preamble", (const char *const[]) {
         "at", "2026-09-17T05:47:00Z", "time_sync", "1", "hse_clock", "1", "eps_time", "1",
         "ext_beacon", "0", "gnss_ring", "0", "reset_interval", "0", "mpi_temp_off", "0",
-        "adcs_on", "0", "adcs_orbit", "0", NULL });
+        "adcs_on", "0", "adcs_time", "1", "adcs_orbit", "off", NULL });
     add(&p, "preamble", (const char *const[]) {
         "at", "2026-09-17T05:47:30Z", "unique_tssent", "0", "gnss_ring", "0",
-        "mpi_temp_off", "0", "adcs_on", "0", "adcs_time", "0", "adcs_orbit", "0",
-        "ext_beacon_blob", "blobs/extended_beacon_v4.blob", "ext_beacon_args", "9000", NULL });
+        "mpi_temp_off", "0", "adcs_on", "0", "adcs_time", "0", "adcs_orbit", "off",
+        "ext_beacon", "1", "ext_beacon_blob", "blobs/extended_beacon_v4.blob", "ext_beacon_args", "9000",
+        "reset_interval", "1", "reset_interval_s", "2592000", NULL });
     add(&p, "adcs", (const char *const[]) {
         "at", "2026-09-17T05:47:50Z", "run_mode", "enabled", "power", "wheels",
         "est_params", "0.0002,0.000000001,10,0.0001,0.0001,0.001,0.0000001,0,0,0,0,0,0,0,2,0,0",
@@ -423,12 +424,11 @@ static void test_values(void)
     plan_free(&p);
 }
 
-// The preamble's defaults against the team's sheet of 2026-11-28, section
-// "Overpass - Noon" (19:15-19:23 UTC): its standard steps, as typed, at
-// LOS + 60 s, 10 s apart. That pass also switched the OBC to the HSE clock
-// and set a 15-day maximum uptime, so those two are set here, as is the
-// beacon blob of the day (v5, 9000;5; the default is now v7); the orbit
-// parameters are the ones typed there, given as the app would give them.
+// The preamble against the team's sheet of 2026-11-28, section "Overpass -
+// Noon" (19:15-19:23 UTC): the steps it sent every pass then, as typed, at
+// LOS + 60 s, 10 s apart, with that day's beacon (v5, 9000;5) and ring
+// (9000;5) arguments; the orbit parameters are the ones typed there, given
+// as the app would give them.
 static void test_preamble_team(void)
 {
     plan_t p;
@@ -438,7 +438,9 @@ static void test_preamble_team(void)
     snprintf(p.sgp4_params, sizeof p.sgp4_params, "%s",
              "97.3828,0.0007645,227.6668,171.3515,0.00021335,15.23826190,188.7856,26332.46764043");
     add(&p, "preamble", (const char *const[]) {
-        "hse_clock", "1", "reset_interval_s", "1296000",
+        "ext_beacon", "1", "gnss_ring", "1", "reset_interval", "1", "mpi_temp_off", "1",
+        "hse_clock", "1", "adcs_on", "1", "adcs_time", "1", "adcs_orbit", "always",
+        "reset_interval_s", "1296000", "gnss_ring_args", "9000;5",
         "ext_beacon_blob", "blobs/extended_beacon_v5.blob", "ext_beacon_args", "9000;5", NULL });
     plan_rows_t rows = {0};
     char err[256] = "";
@@ -472,6 +474,131 @@ static void test_preamble_team(void)
     tap_okf(rows.n == 9 && orbit == 0, "without a TLE the orbit step is left out (%d rows)", rows.n);
     plan_rows_free(&rows);
     plan_free(&p);
+}
+
+// The preamble's defaults against the team's practice since December: by
+// itself, with its TLE already uploaded, only unique tssent on arrival; and with the reboot steps switched
+// on, the setup of the agenda for the pass of 2026-12-20 05:19-05:28 UTC
+// (Operations/20261219/2319LT), as sent, at LOS + 12 s, 10 s apart, with its
+// orbit parameters
+static void test_preamble_now(void)
+{
+    plan_t p;
+    plan_init(&p);
+    p.aos_ms = T("2026-12-20T05:19:37Z");
+    p.los_ms = T("2026-12-20T05:28:25Z");
+    snprintf(p.sgp4_params, sizeof p.sgp4_params, "%s",
+             "97.3829,0.0009438,247.8394,107.8371,0.00010944,15.24058928,252.3897,26352.95391352");
+    snprintf(p.last_orbit, sizeof p.last_orbit, "%s", p.sgp4_params);
+    add(&p, "preamble", (const char *const[]) { NULL });
+    plan_rows_t rows = {0};
+    char err[256] = "";
+    tap_okf(plan_build_rows(&p, &rows, err, sizeof err) == 0, "the default preamble builds (%s)", err);
+    tap_okf(rows.n == 1 && rows.v[0].exec_ms == 0
+            && strcmp(rows.v[0].cmd, "CTS1+config_set_int_var(TCMD_require_unique_tssent,1)") == 0,
+            "by default: unique tssent on arrival and nothing else (%d rows)", rows.n);
+    plan_rows_free(&rows);
+
+    plan_free(&p);
+    plan_init(&p);
+    p.aos_ms = T("2026-12-20T05:19:37Z");
+    p.los_ms = T("2026-12-20T05:28:25Z");
+    snprintf(p.sgp4_params, sizeof p.sgp4_params, "%s",
+             "97.3829,0.0009438,247.8394,107.8371,0.00010944,15.24058928,252.3897,26352.95391352");
+    add(&p, "preamble", (const char *const[]) {
+        "at", "los+12s", "gnss_ring", "1", "reset_interval", "1", "mpi_temp_off", "1",
+        "hse_clock", "1", "ax100_fifo", "1", "adcs_time", "1", "adcs_orbit", "always", NULL });
+    tap_okf(plan_build_rows(&p, &rows, err, sizeof err) == 0, "the reboot steps build (%s)", err);
+    const step_t sent[] = {
+        { "2026-12-20T05:28:37Z", "CTS1+exec_blob_from_fs(blobs/gnss_bestxyzb_ring_v2.blob,0,8000;8;TRACK_MPI)" },
+        { "2026-12-20T05:28:47Z", "CTS1+config_set_int_var(STM32_system_reset_interval_sec,1296000)" },
+        { "2026-12-20T05:28:57Z", "CTS1+config_set_int_var(MPI_max_temperature_shutoff_celcius,0)" },
+        { "2026-12-20T05:29:07Z", "CTS1+obc_set_stm32_sysclk_to_hse()" },
+        { "2026-12-20T05:29:17Z", "CTS1+exec_blob_from_fs(blobs/enable_ax100_uart_fifo_v1.blob,0,0)" },
+        { "2026-12-20T05:29:27Z", "CTS1+adcs_synchronize_unix_time()" },
+        { "2026-12-20T05:29:37Z", "CTS1+adcs_set_sgp4_orbit_params(97.3829,0.0009438,247.8394,"
+                                  "107.8371,0.00010944,15.24058928,252.3897,26352.95391352)" },
+    };
+    expect_steps("2026-12-20 05:28 setup", &rows, sent, (int)(sizeof sent / sizeof sent[0]));
+    tap_okf(rows.n == 8, "... with unique tssent on arrival (%d rows)", rows.n);
+    plan_rows_free(&rows);
+    plan_free(&p);
+}
+
+// The preamble's ADCS orbit on new_tle, the default, against December's
+// uploads: on 2026-12-20 at 05:29Z the team sent the TLE of epoch 352.95,
+// 1.5 days after the one it had sent on 12-19 at 07:14Z (epoch 351.44)
+static void test_orbit_new_tle(void)
+{
+    static const char NEW[] =
+        "97.3829,0.0009438,247.8394,107.8371,0.00010944,15.24058928,252.3897,26352.95391352";
+    static const char PRE[] = "97.3825,0.0009354,246.3524,112.3244,0.00015712,15.24050000,247.8986,";
+    static const struct { const char *mode, *last_epoch; int sent; const char *what; } C[] = {
+        { "new_tle", "26351.44381266", 1, "1.5 days newer than the last one uploaded: sent" },
+        { "new_tle", "26352.95391352", 0, "the one uploaded last: not sent" },
+        { "new_tle", "26351.95391352", 1, "exactly a day newer: sent" },
+        { "new_tle", "26351.95391353", 0, "just under a day newer: not sent" },
+        { "new_tle", "26353.50000000", 0, "older than the last one uploaded: not sent" },
+        { "new_tle", NULL, 1, "the last upload not known: sent" },
+        { "always", "26352.95391352", 1, "always, the one uploaded last: sent" },
+        { "off", NULL, 0, "off: not sent" },
+    };
+    for (int k = 0; k < (int)(sizeof C / sizeof C[0]); ++k) {
+        plan_t p;
+        plan_init(&p);
+        p.aos_ms = T("2026-12-20T05:19:37Z");
+        p.los_ms = T("2026-12-20T05:28:25Z");
+        snprintf(p.sgp4_params, sizeof p.sgp4_params, "%s", NEW);
+        if (C[k].last_epoch)
+            snprintf(p.last_orbit, sizeof p.last_orbit, "%s%s", PRE, C[k].last_epoch);
+        add(&p, "preamble", (const char *const[]) { "adcs_orbit", C[k].mode, NULL });
+        plan_rows_t rows = {0};
+        char err[256] = "";
+        int rc = plan_build_rows(&p, &rows, err, sizeof err);
+        int sent = 0, at = 0;
+        for (int i = 0; i < rows.n; ++i)
+            if (strstr(rows.v[i].cmd, "+adcs_set_sgp4_orbit_params(") != NULL) {
+                sent++;
+                at = rows.v[i].exec_ms == T("2026-12-20T05:29:25Z")
+                     && strstr(rows.v[i].cmd, NEW) != NULL;
+            }
+        tap_okf(rc == 0 && sent == C[k].sent && (!sent || at), "ADCS orbit %s, %s (%d rows%s%s)",
+                C[k].mode, C[k].what, rows.n, err[0] ? "; " : "", err);
+        plan_rows_free(&rows);
+        plan_free(&p);
+    }
+}
+
+// The epoch in the orbit's arguments, against the TLE: 26352.95391352 is
+// day 352 of 2026 (18 December) and 0.95391352 of a day, 82418.128 s
+static void test_orbit_epoch(void)
+{
+    long long ms = 0;
+    tap_okf(plan_orbit_epoch_ms("97.3829,0.0009438,247.8394,107.8371,0.00010944,15.24058928,"
+                                "252.3897,26352.95391352", &ms) == 0
+            && ms == T("2026-12-18T22:53:38Z") + 128, "epoch 26352.95391352 is 2026-12-18 22:53:38.128");
+    tap_okf(plan_orbit_epoch_ms("1,2,57001.5", &ms) == 0 && ms == T("1957-01-01T12:00:00Z"),
+            "a two-digit year of 57 is 1957");
+    tap_okf(plan_orbit_epoch_ms("1,2,26000.5", &ms) != 0, "day 0: not an epoch");
+    tap_okf(plan_orbit_epoch_ms("26352.95", &ms) != 0 && plan_orbit_epoch_ms("1,x", &ms) != 0,
+            "no arguments before it, or no number: not an epoch");
+}
+
+// Plans saved while the ADCS orbit was a switch open with it as always or off
+static void test_orbit_old_switch(void)
+{
+    static const char *const V[][2] = { { "1", "always" }, { "0", "off" } };
+    for (int k = 0; k < 2; ++k) {
+        char text[256], err[256] = "";
+        snprintf(text, sizeof text, "format 1\nuplink_aos 2026-12-01T05:00:00Z\n"
+                 "uplink_los 2026-12-01T05:10:00Z\n[preamble]\nadcs_orbit %s\n", V[k][0]);
+        plan_t p;
+        plan_init(&p);
+        int rc = plan_read_text(&p, text, "test", err, sizeof err);
+        tap_okf(rc == 0 && p.n_act == 1 && strcmp(plan_get(&p.act[0], "adcs_orbit"), V[k][1]) == 0,
+                "an old plan's 'adcs_orbit %s' reads as %s (%s)", V[k][0], V[k][1], err);
+        plan_free(&p);
+    }
 }
 
 // A fixed-pointing run against the agenda flown on 2026-11-29
@@ -604,6 +731,10 @@ int main(void)
     test_sept17();
     test_pitch_scan();
     test_preamble_team();
+    test_preamble_now();
+    test_orbit_new_tle();
+    test_orbit_epoch();
+    test_orbit_old_switch();
     test_mpi_pointing();
     test_yaw_sweep();
     test_field_room();

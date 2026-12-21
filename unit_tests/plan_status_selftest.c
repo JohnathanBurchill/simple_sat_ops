@@ -153,6 +153,23 @@ int main(void)
     st.source_run = "pass0";
     st.ts_transmitted = tx;
     packet_db_insert_sent_tcmd(db, &st);
+    // Two ADCS orbits, before the 24-hour window: the second stamped with a
+    // @tssent an hour before it went up, as the pass-start stamp can be
+    char tx_a[40], tx_b[40];
+    iso(NOW_MS - 50 * H, tx_a, sizeof tx_a);
+    st.ts_sent_ms = NOW_MS - 50 * H;
+    st.command_text = "CTS1+adcs_set_sgp4_orbit_params(97.3828,0.0009111,242.9257,122.5349,"
+                      "0.00017357,15.24017769,237.6770,26347.96396888)@tssent=1!";
+    st.source_run = "pass-a";
+    st.ts_transmitted = tx_a;
+    packet_db_insert_sent_tcmd(db, &st);
+    iso(NOW_MS - 26 * H, tx_b, sizeof tx_b);
+    st.ts_sent_ms = NOW_MS - 27 * H;
+    st.command_text = "CTS1+adcs_set_sgp4_orbit_params(97.3829,0.0009438,247.8394,107.8371,"
+                      "0.00010944,15.24058928,252.3897,26352.95391352)@tssent=1!";
+    st.source_run = "pass-b";
+    st.ts_transmitted = tx_b;
+    packet_db_insert_sent_tcmd(db, &st);
     packet_db_close(db);
 
     plan_status_t s;
@@ -193,6 +210,20 @@ int main(void)
             "passes: 2 here, 2 SatNOGS in the window (got %d, %d)",
             s.passes[ORIGIN_GROUND], s.passes[ORIGIN_SATNOGS]);
     tap_okf(s.sent_24h == 1 && s.last_sent_ms == NOW_MS - 3 * H, "one telecommand sent, 3 h ago");
+
+    // The last ADCS orbit sent before a time, by when it went up
+    plan_t pl;
+    plan_init(&pl);
+    plan_status_last_orbit(&s, NOW_MS, &pl);
+    tap_okf(s.n_orbits == 2 && pl.last_orbit_ms == NOW_MS - 26 * H
+            && strcmp(pl.last_orbit, "97.3829,0.0009438,247.8394,107.8371,0.00010944,"
+                      "15.24058928,252.3897,26352.95391352") == 0,
+            "the last orbit sent: the one that went up 26 h ago (%s)", pl.last_orbit);
+    plan_status_last_orbit(&s, NOW_MS - 26 * H - 30 * 60000LL, &pl);
+    tap_okf(pl.last_orbit_ms == NOW_MS - 50 * H,
+            "half an hour before it went up, the one before (not by its @tssent)");
+    plan_status_last_orbit(&s, NOW_MS - 50 * H, &pl);
+    tap_okf(pl.last_orbit[0] == '\0' && pl.last_orbit_ms == 0, "before both, none");
 
     plan_sim_init_t init;
     int pending;

@@ -588,7 +588,7 @@ static void test_no_tle(void)
 {
     plan_t p;
     base_plan(&p);
-    add(&p, "preamble", (const char *const[]) { NULL });
+    add(&p, "preamble", (const char *const[]) { "adcs_orbit", "always", NULL });
     result_t r;
     run(&p, 0, &r);
     tap_okf(count_code(&r, "no-tle") == 1 && count_sev(&r, SEV_ERROR) >= 1,
@@ -601,9 +601,39 @@ static void test_no_tle(void)
     done(&r);
     p.sgp4_params[0] = '\0';
     char err[128];
-    plan_set(&p.act[0], "adcs_orbit", "0", err, sizeof err);
+    plan_set(&p.act[0], "adcs_orbit", "off", err, sizeof err);
     run(&p, 0, &r);
     tap_okf(count_code(&r, "no-tle") == 0, "with 'ADCS orbit' off: none");
+    done(&r);
+    plan_free(&p);
+}
+
+// A preamble on new_tle whose TLE is not a day newer than the last orbit
+// uploaded leaves the orbit out, and a note says so, with the times
+static void test_orbit_note(void)
+{
+    plan_t p;
+    base_plan(&p);
+    add(&p, "preamble", (const char *const[]) { NULL });
+    snprintf(p.sgp4_params, sizeof p.sgp4_params, "%s",
+             "97.3829,0.0009438,247.8394,107.8371,0.00010944,15.24058928,252.3897,26352.95391352");
+    snprintf(p.last_orbit, sizeof p.last_orbit, "%s",
+             "97.3825,0.0009354,246.3524,112.3244,0.00015712,15.24050000,247.8986,26352.44381266");
+    p.last_orbit_ms = T("2026-12-19T07:14:01Z");
+    result_t r;
+    run(&p, 0, &r);
+    const char *msg = "";
+    for (int i = 0; i < r.f.n; ++i)
+        if (strcmp(r.f.v[i].code, "orbit-current") == 0) msg = r.f.v[i].msg;
+    tap_okf(count_code(&r, "orbit-current") == 1 && count_sev(&r, SEV_ERROR) == 0
+            && strstr(msg, "2026-12-18T22:53Z") && strstr(msg, "2026-12-19T07:14Z")
+            && strstr(msg, "2026-12-18T10:39Z"),
+            "half a day newer: a note with the TLE's epoch, the upload and its epoch (%s)", msg);
+    done(&r);
+    snprintf(p.last_orbit, sizeof p.last_orbit, "%s",
+             "97.3825,0.0009354,246.3524,112.3244,0.00015712,15.24050000,247.8986,26351.44381266");
+    run(&p, 0, &r);
+    tap_okf(count_code(&r, "orbit-current") == 0, "a day and a half newer: sent, no note");
     done(&r);
     plan_free(&p);
 }
@@ -611,6 +641,7 @@ static void test_no_tle(void)
 int main(void)
 {
     test_no_tle();
+    test_orbit_note();
     test_line_rules();
     test_tssent_and_capacity();
     test_uplink();

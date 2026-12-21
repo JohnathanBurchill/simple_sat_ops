@@ -35,6 +35,12 @@
 #define PLAN_VAL_MAX    512
 #define PLAN_MAX_FIELDS 40
 #define PLAN_LINE_MAX   512
+// An orbit uploaded at least this long before the uplink AOS went up in an
+// earlier pass
+#define PLAN_ORBIT_BEFORE_MS (20LL * 60 * 1000)
+// The preamble's ADCS orbit, on new_tle, goes up when the TLE's epoch is
+// at least this much after that of the last orbit uploaded
+#define PLAN_ORBIT_NEWER_MS (24LL * 3600 * 1000)
 
 // The MPI answers commands and sends telemetry about this long after its
 // power comes on; mpi_enable_active_mode switches the power on itself and
@@ -159,6 +165,11 @@ typedef struct plan {
     // propagates with (orbit_sgp4_params), for the preamble; empty while
     // none is loaded. The app sets it; plan files do not keep it.
     char sgp4_params[160];
+    // The orbit last uploaded before the uplink pass (adcs_set_sgp4_orbit_params'
+    // arguments) and when it went up; empty while not known. The app sets
+    // them from its record of what was sent; plan files do not keep them.
+    char last_orbit[160];
+    long long last_orbit_ms;
     plan_activity_t *act;
     int n_act, cap_act;
 } plan_t;
@@ -199,6 +210,20 @@ int plan_dur_s(const char *text, double *s);
 // to Unix ms. Returns 0 or -1.
 int plan_parse_iso_ms(const char *text, long long *ms);
 void plan_format_iso(long long ms, char *out, size_t n);
+
+// ---- the ADCS orbit -----------------------------------------------------------
+
+// The arguments of an adcs_set_sgp4_orbit_params command in a line, into
+// out. Returns 1, or 0 when the line has none (or they do not fit).
+int plan_orbit_args(const char *line, char *out, size_t n);
+// The element set's epoch, as Unix ms, from those arguments: the last one,
+// YYDDD.DDDDDDDD. Returns 0 or -1.
+int plan_orbit_epoch_ms(const char *args, long long *ms);
+// Whether a preamble's ADCS orbit step goes up: never without a TLE; on
+// "always", always; on "new_tle", when the TLE's epoch is at least
+// PLAN_ORBIT_NEWER_MS after that of the last orbit uploaded, or when that
+// one is not known.
+int plan_orbit_due(const plan_t *p, const plan_activity_t *preamble);
 
 // ---- rows and entries -------------------------------------------------------
 

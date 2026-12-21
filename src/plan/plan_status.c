@@ -67,6 +67,18 @@ long long plan_status_last_heard(const plan_status_t *s)
     return t;
 }
 
+void plan_status_last_orbit(const plan_status_t *s, long long before_ms, plan_t *p)
+{
+    p->last_orbit[0] = '\0';
+    p->last_orbit_ms = 0;
+    for (int i = 0; i < s->n_orbits; ++i)
+        if (s->orbits[i].ms < before_ms) {
+            snprintf(p->last_orbit, sizeof p->last_orbit, "%s", s->orbits[i].args);
+            p->last_orbit_ms = s->orbits[i].ms;
+            return;
+        }
+}
+
 // ---- the packet database ------------------------------------------------------
 
 #ifdef WITH_SQLITE3
@@ -194,6 +206,23 @@ int plan_status_load_db(plan_status_t *s, const char *db_path)
         if (sqlite3_step(st) == SQLITE_ROW) s->last_sent_ms = (long long) sqlite3_column_double(st, 0);
         sqlite3_finalize(st);
     }
+
+    // The ADCS orbits it sent
+    if (sqlite3_prepare_v2(db, "SELECT ROUND((julianday(ts_transmitted) - 2440587.5) * 86400000.0), "
+                           "command_text FROM sent_tcmd WHERE command_text LIKE "
+                           "'%+adcs_set_sgp4_orbit_params(%' AND julianday(ts_transmitted) "
+                           "IS NOT NULL ORDER BY julianday(ts_transmitted) DESC LIMIT ?1",
+                           -1, &st, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(st, 1, STATUS_ORBITS);
+        while (sqlite3_step(st) == SQLITE_ROW && s->n_orbits < STATUS_ORBITS) {
+            status_orbit_t *o = &s->orbits[s->n_orbits];
+            const char *text = (const char *) sqlite3_column_text(st, 1);
+            if (text == NULL || !plan_orbit_args(text, o->args, sizeof o->args)) continue;
+            o->ms = (long long) sqlite3_column_double(st, 0);
+            s->n_orbits++;
+        }
+    }
+    sqlite3_finalize(st);
 
     // The newest clean beacons, whenever they were
     if (sqlite3_prepare_v2(db, "SELECT " MS_OF_TS ", capture_origin, payload FROM packet WHERE "
