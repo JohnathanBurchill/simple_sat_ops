@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on the `planner` branch, commit
-`78f3eb8` (2026-12-20). This is a working draft.
+`d99ab52` (2026-12-20). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -2346,7 +2346,17 @@ On the left are this week's passes over the station: double-click one
 to make it the uplink pass. In the middle is the timeline (the passes,
 sunlight, the magnetic regions, and a row for each subsystem), with the
 agenda, the findings and the agenda file under it. On the right are the
-selected activity's fields.
+selected activity's fields. A red line with a NOW tag marks the
+present on the timeline. When the present is outside the stretch shown,
+the tag sits at that edge with an arrow pointing toward it and says how
+far past the edge it is.
+
+The browser's zoom (⌘+ and ⌘−, or Ctrl+ and Ctrl− elsewhere) makes
+everything bigger or smaller, and the planner stays sharp at any zoom.
+It needs a page of at least 1200 × 640 CSS pixels. Zooming in further
+than that, or shrinking the window below it, draws the planner smaller
+to fit instead of crowding its panels, so past that point ⌘+ changes
+nothing. On a 1512 × 807 window that point is about 125%.
 
 - **Adding an activity.** Right-click the timeline where it should go
   (on a Mac, control-click or click with two fingers) and choose it from
@@ -2434,7 +2444,12 @@ selected activity's fields.
   glance.
 
   The board keeps now in sight until you scroll, drag or pull its
-  scrollbar; **Now** (or `N`) brings it back. Hover a row for the
+  scrollbar; **Now** (or `N`) brings it back. The **PASS** arrows in
+  the header step the board an uplink pass at a time. ▼ brings the
+  next pass's first command to the top. ▲ goes back to the start of the
+  pass in view, or to the pass before when the board is already there.
+  A command from an earlier pass that runs among a later one's does not
+  count as a stop. Hover a row for the
   whole command, its copies, the agenda that sent it and that
   agenda's summary. Click it to show its time on the timeline and the
   globe, and to select its activity if it has one. For a time outside
