@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on the `planner` branch, commit
-`f72e75f` (2026-12-20). This is a working draft.
+`544d342` (2026-12-20). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -2339,7 +2339,8 @@ any computer without building `simple_sat_ops`. It lives in
 `web/planner`. It is the same plan, check, agenda and orbit code,
 compiled to WebAssembly and drawn with raylib and Clay, so its agendas
 are the ones the terminal planner writes. Everything runs in the page;
-the only thing it fetches is the latest TLE.
+all it fetches is the latest TLE, and from the local server the
+operations record (see Departures below).
 
 On the left are this week's passes over the station: double-click one
 to make it the uplink pass. In the middle is the timeline (the passes,
@@ -2398,22 +2399,42 @@ selected activity's fields.
   satellite, with the elevation drawn as an arc up from the ground
   beneath it and the azimuth as an arc round from north, both labelled
   at the station; the tooltip gives them too, with the range.
-- **Departures** (or `B`) puts the agenda in the timeline's place as an
-  airport departures board: one row per command, in the order they
-  run, with the local time in split-flap tiles, then UTC, the command
-  and its arguments, the activity that built it, what the satellite
-  is over then (the pass over the station, a region it crosses,
-  sunlight or umbra), its `@tssent`, and how long until it runs or
-  since it did. Copies of a command share its `@tssent`, and the
-  firmware runs each `@tssent` once, so a command the agenda sends
-  four times is one row, marked `×4`. A command with no `@tsexec`
-  runs on arrival, at the uplink pass. **NEXT** marks the next one to
-  run and **HELD** the ones the checks hold back. What has run sits
-  dimmed above a red line for now. The board keeps now in sight until
-  you scroll or drag it; **Now** (or `N`) brings it back. Hover a row
-  for the whole command, with its copies and notes; click it to
-  select its activity. The header gives the time and how many
-  commands have run and are to come.
+- **Departures** (or `B`) puts what was sent and what is to come in the
+  timeline's place, as an airport departures board: one row per
+  command, in the order they run, with the local time in split-flap
+  tiles, then UTC, the command and its arguments, where it came from
+  (the pass it went up in, or the activity that built it), what the
+  satellite is over then (the pass over the station, a region it
+  crosses, sunlight or umbra), its `@tssent`, and how long until it
+  runs or since it was due. Copies of a command share its `@tssent`,
+  and the firmware runs each `@tssent` once, so a command sent four
+  times is one row, marked `×4`. A command with no `@tsexec` runs on
+  arrival, at the uplink pass.
+
+  Served by `web/planner/serve.sh`, the board reads the operations
+  record: every agenda in rao's pass folders,
+  `~/FrontierSat/Operations/yyyymmdd/hhmmLT/*agenda*.txt` (or under
+  `$FRONTIERSAT_ROOT`), synced from rao, which `record.sh` gathers
+  every minute. The same line sent again, as a copy or in a later
+  agenda, is one row. This plan's own commands are mixed in and marked
+  **DRAFT** until an agenda that carries them is in the record. **NEXT**
+  marks the next command sent, and **HELD** this plan's when the checks
+  hold them back. What is due sits dimmed above a red line for now:
+  the record says what rao sent, not what the satellite received. An
+  agenda named `*NOT_SENT*` is left out; folders that keep several
+  versions of their agenda have them all read. Without the record (on
+  GitHub Pages) the board shows this plan alone.
+
+  The board keeps now in sight until you scroll, drag or pull its
+  scrollbar; **Now** (or `N`) brings it back. Hover a row for the
+  whole command, its copies, the agenda that sent it and that
+  agenda's summary. Click it to show its time on the timeline and the
+  globe, and to select its activity if it has one. For a time outside
+  this week the planner loads that week's orbit from the FrontierSat
+  element set nearest it, from `~/FrontierSat/TLEs/` and the packet
+  database's `tle` table; the header says so, and **Now** brings back
+  this week. The plan's own orbit command keeps the newest set
+  throughout.
 - **Save agenda** downloads `YYYY-MM-DD-THHMML_agenda.txt`, the same
   file `w` saves in the terminal planner, with the plan in its `#:`
   lines. While the checks report an error its commands are held.
