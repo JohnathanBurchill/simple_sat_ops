@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on the `planner` branch, commit
-`a3fdc95` (2026-12-20). This is a working draft.
+`56d58e2` (2026-12-20). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -1921,12 +1921,13 @@ is under [Activities](#activities).
    If anything looks wrong, sort that out before you plan a run. Press
    `2` to go back to the Plan tab.
 3. **Leave the preamble as it is.**
-   - It is the team's standard start. It sets unique tssent and syncs
-     the clock as soon as it arrives. Then it sets the HSE clock, the
-     EPS and ADCS time, UHF logging, the extended beacon and the 30-day
-     maximum uptime.
-   - Its timed steps start at `los+60s`, one minute after the uplink
-     pass ends, and run 10 s apart.
+   - It is the team's start of a pass. It sets unique tssent as soon as
+     it arrives, so the satellite runs each command once.
+   - It sends the ADCS orbit from the planner's TLE when that is a day
+     or more newer than the last orbit uploaded. Its other steps are
+     switches, off, for the setup after a reboot. Its timed steps start
+     at `los+60s`, one minute after the uplink pass ends, and run 10 s
+     apart.
    - Press `e` to see its fields, and Esc to leave them.
 4. **Add the MPI run.**
    - Press `a`, move down to **MPI run** with `j`, and press Enter.
@@ -2161,7 +2162,7 @@ become the UTC date and `HHMMSS` of the step they belong to.
 
 | Activity | What it sends |
 |----------|---------------|
-| Pass preamble | What the team sends at the start of every pass (its sheets of 28 and 29 November 2026): `TCMD_require_unique_tssent=1` on arrival, then 10 s apart the extended-beacon blob (v7, `9000;8`, as sent since 18 December), the GNSS ring blob (v2, `9000;5`), the 30-day maximum uptime, the MPI's 60 C cut-out off, the ADCS on (run mode 1, then CubeControl and the three wheels), the ADCS time, and the ADCS orbit (`adcs_set_sgp4_orbit_params`) from the planner's TLE. Each step can be switched off. The steps of earlier agendas (the `SSO+` clock sync, the HSE clock, EPS time and UHF logging) are switches too, off. |
+| Pass preamble | What the team sends at the start of a pass. By default `TCMD_require_unique_tssent=1` on arrival, the one step sent every pass since December, and the ADCS orbit (`adcs_set_sgp4_orbit_params`) from the planner's TLE when that TLE's epoch is at least a day after that of the last orbit uploaded before this pass, or when the last one is not known (ADCS orbit `new_tle`; `always` sends it whatever the last one was, `off` never). The web planner finds the last upload in the operations record, `mission_planner` in the packet database's sent telecommands. When the orbit is left out, a note in Findings says which upload it is waiting on. The other steps are switches, off, for when they are needed, and their timed steps run 10 s apart. After a reboot, as on 18 and 19 December 2026, they are the extended-beacon blob (v7, `9000;8`), the GNSS ring blob (v2, `8000;8;TRACK_MPI`), the 15-day maximum uptime, the MPI's 60 C cut-out off, the HSE clock, the AX100 UART FIFO blob, the ADCS time, and the ADCS orbit set to `always`. The GNSS ring blob sets the OBC, EPS and ADCS clocks from GNSS time by itself, at most every 10 minutes while the receiver is on. The ADCS on steps (run mode 1, then CubeControl and the three wheels) have not been sent since 3 December, as the ADCS stays on. The `SSO+` clock sync, EPS time and UHF logging of earlier agendas are older still. Plans saved with the ADCS orbit as an on/off switch open with it `always` or `off`. |
 | Beacon | The extended-beacon blob, the firmware beacon's period or message (41 characters at most), or `agenda_delete_by_name(exec_blob_from_fs)` -- which stops *every* self-rescheduling blob, the GNSS ring as well as the beacon. |
 | ADCS | Run mode, the wheel and CubeControl power preset, estimation parameters, estimation and control modes by name, commanded angles, and SD logging on (the team's `adcs_generic_command(104,...)` preset) or off, in the order the team sets them up. |
 | MPI run | Pointing, the recording (for its Length, 30 s by default; until Stop with a Length of 0) in segments (`on_s`/`off_s`, each segment its own `mpi_data/` file), then the angles back to zero and the SD log stopped. Pointing is `hold`, `fixed` angles (`0,-60,0` by default), a `pitch_scan` of `pitch:seconds` steps, or a `yaw_sweep` (see [Aiming an MPI run](#aiming-an-mpi-run)). `mpi_enable_active_mode` switches the MPI on and waits the 5 s it takes to boot, and each `mpi_disable_active_mode` switches it off, so a run has no power lines. The exception is an MPI command (a configuration): `mpi_5v` and `mpi_12v` come on just before the start, and the command goes once the MPI has booted. A run split into segments has the MPI switched off after each one, so the command reaches only the first; the checks warn of that. |
@@ -2216,7 +2217,7 @@ line. On top of it, as errors (which hold the agenda's commands back) unless not
 
 - a line over the 215 characters the radio frame carries -- the `A`
   modal skips such a line;
-- a preamble that wants the ADCS orbit while no TLE is loaded (the
+- a preamble whose ADCS orbit is `always` while no TLE is loaded (the
   orbit step is left out until one is);
 - an `@resp_fname` the firmware refuses, arguments holding `(`, `)`,
   `@`, `!` or ` #` (the firmware ends the arguments at the first `)`,
@@ -2244,6 +2245,11 @@ line. On top of it, as errors (which hold the agenda's commands back) unless not
   switched off in the middle of a recording, an MPI command that later
   segments of a run go without, a picture without its set-up, and
   power, recording, SD logging or angles left on at the end.
+
+
+A note, which holds nothing back, says when the preamble leaves the ADCS
+orbit out because the TLE is less than a day newer than the last orbit
+uploaded, giving both epochs and when that one went up.
 
 The walk starts from the latest beacon when it is under 6 hours old:
 the MPI's power from its EPS channels, the ADCS control mode, whether
