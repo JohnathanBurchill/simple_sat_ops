@@ -25,6 +25,9 @@ void js_copy_cancel(void);
 void js_pick_file(void);
 // Fetch a URL's text into the file system; web_tle_loaded is told
 void js_fetch_tle(const char *url);
+// Fetch a URL's text into path; web_text_loaded(kind, path) is told only
+// when it differs from the copy fetched before, and never when it is missing
+void js_fetch_text(const char *url, const char *path, int kind);
 void js_set_cursor(int kind);
 // Text pasted since the last call (Cmd/Ctrl+V). Returns its length.
 int js_take_paste(char *out, int n);

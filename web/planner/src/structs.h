@@ -78,6 +78,9 @@ typedef struct
     // How far the region and shadow scan has got
     long long scanned_ms;
     int passes_ready, scan_done;
+    // 1 for this week from the newest element set; 0 for an old week, from
+    // the set closest to it (orbit_load_near)
+    int home;
     Pass passes[MAX_PASSES];
     int n_passes;
     region_crossing_t xing[MAX_XING];
@@ -99,16 +102,56 @@ typedef struct
 // One command as it runs on board. The agenda's entries that share an
 // @tssent are copies of one command, which the firmware runs once; an
 // @tssent of 0 always runs, so each such entry is a command of its own.
+// The operations record's lines gather the same way, by their whole text,
+// across every agenda that sent them.
 typedef struct
 {
-    // Its first entry in the agenda, how many entries carry it, and how
-    // many of those are scattered at random
+    // Its first entry in the plan's agenda (or -1), how many copies carry
+    // it, and how many of those are scattered at random
     int entry, copies, randoms;
+    // Its first line in the record (or -1), and how many agendas sent it
+    int rec, agendas;
     // When it runs: its @tsexec, or the uplink AOS when it runs on arrival
     long long t;
-    // The activity that built it
+    // The activity that built it, or -1
     int act;
 } Cmd;
+
+// One command line of the operations record, and the agenda it was in
+typedef struct
+{
+    char *line;
+    long long tssent_ms, tsexec_ms;
+    int agenda;
+} RecLine;
+
+// One agenda of the record: "20261220/1134LT/2026-12-20-T1134L_agenda.txt",
+// its uplink pass's AOS, and its summary
+typedef struct
+{
+    char path[112];
+    long long aos_ms;
+    char summary[200];
+} RecAgenda;
+
+// The operations record (record.sh), as the local server hands it over:
+// what was sent, from rao's pass folders; and the element sets of old weeks
+typedef struct
+{
+    // The text last read, by its hash, so that an unchanged one is skipped
+    unsigned long hash;
+    RecLine *lines;
+    int n_lines, lines_cap;
+    RecAgenda *agendas;
+    int n_agendas, agendas_cap;
+    // Its commands in the order they run (entry -1, act -1), and their
+    // order by text, to find a command of the plan among them
+    Cmd *cmds;
+    int *by_text;
+    int n_cmds;
+    char *tles;
+    double next_fetch;
+} Record;
 
 // One activity's extent on the timeline: its first and last @tsexec
 typedef struct
@@ -360,6 +403,7 @@ typedef struct
     Ui ui;
     Orbit3d o3;
     Board board;
+    Record record;
     char version[96];
 } State;
 

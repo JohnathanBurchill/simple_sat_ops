@@ -43,6 +43,8 @@ const char *kind_short(int kind);
 // Times. Local time is the team's: America/Edmonton, which stays at
 // UTC-6 from 2026-11-01.
 int local_offset_s(long long ms);
+// Days since 1970-01-01 of a civil date
+long long days_from_civil(int y, int m, int d);
 void fmt_utc(long long ms, const char *fmt, char *out, int n);
 void fmt_local(long long ms, const char *fmt, char *out, int n);
 void fmt_dur(double s, char *out, int n);

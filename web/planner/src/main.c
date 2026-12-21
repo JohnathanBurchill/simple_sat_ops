@@ -16,6 +16,7 @@
 #include "orbit.h"
 #include "orbit3d.h"
 #include "plan_io.h"
+#include "record.h"
 #include "structs.h"
 #include "timeline.h"
 #include "ui.h"
@@ -121,6 +122,11 @@ EMSCRIPTEN_KEEPALIVE void web_tle_loaded(int ok, const char *path_or_err)
     }
 }
 
+EMSCRIPTEN_KEEPALIVE void web_text_loaded(int kind, const char *path)
+{
+    record_loaded(&g_state, kind, path);
+}
+
 EMSCRIPTEN_KEEPALIVE void web_copy_failed(const char *why)
 {
     ui_toast(&g_state, COL_ERROR, "The browser would not copy: %.160s", why);
@@ -181,6 +187,7 @@ static void frame(void *arg)
     read_input(state, v);
     // A slice of the orbit scan each frame until the week is done
     if (orbit_step(state)) state->model.dirty = 1;
+    record_tick(state);
     Clay_SetLayoutDimensions((Clay_Dimensions) { state->screen.css_w, state->screen.css_h });
     Clay_SetPointerState((Clay_Vector2) { state->in.x, state->in.y }, state->in.down);
     Clay_UpdateScrollContainers(false, (Clay_Vector2) { -state->in.wheel_px_x, -state->in.wheel_px_y }, GetFrameTime());

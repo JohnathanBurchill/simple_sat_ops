@@ -7,6 +7,10 @@
 // catalog number), and the passes over RAO for the week ahead. Returns 0,
 // or -1 with orbit.err set.
 int orbit_load_tle(State *state, const char *text, long long now);
+// The week around t (ORBIT_NEAR_MS) from the set in text whose epoch is
+// nearest t, to look back at an old agenda: orbit.home is 0 until
+// orbit_load_tle loads this week again
+int orbit_load_near(State *state, const char *text, long long t);
 // Scan the next slice for the magnetic regions and the Earth's shadow.
 // Returns 1 when it added anything, 0 when the scan is complete.
 int orbit_step(State *state);

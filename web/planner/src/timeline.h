@@ -22,11 +22,11 @@ void timeline_snap_selected(State *state, HitKind hit, int index);
 // A short label for an activity: "MPI aurora N", "Beacon on"
 void timeline_act_label(const plan_activity_t *a, char *out, int n);
 
-// A tooltip: up to eight lines, the first one bold, wrapped to fit
+// A tooltip: up to TIP_LINES lines, the first one bold, wrapped to fit
 typedef struct
 {
-    char line[8][200];
-    Clay_Color color[8];
+    char line[TIP_LINES][200];
+    Clay_Color color[TIP_LINES];
     int n;
 } Tip;
 

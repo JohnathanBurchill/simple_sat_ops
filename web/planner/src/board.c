@@ -1,5 +1,6 @@
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "raylib.h"
@@ -9,6 +10,7 @@
 #include "model.h"
 #include "orbit.h"
 #include "prediction.h"
+#include "record.h"
 #include "ui.h"
 
 // The columns' left edges and widths; a width of 0 drops the column when
@@ -89,13 +91,53 @@ static float max_scroll(const Board *b, const PlanModel *m)
     return s > 0 ? s : 0;
 }
 
+// The command's text: the record's line, or the plan's row
+static const char *cmd_text(const State *state, const Cmd *c)
+{
+    const PlanModel *m = &state->model;
+    if (c->rec >= 0) return state->record.lines[c->rec].line;
+    const plan_entry_t *e = &m->entries.v[c->entry];
+    return e->row >= 0 && e->row < m->rows.n ? m->rows.v[e->row].cmd : e->line;
+}
+
+static long long cmd_tssent(const State *state, const Cmd *c)
+{
+    return c->rec >= 0 ? state->record.lines[c->rec].tssent_ms : state->model.entries.v[c->entry].tssent_ms;
+}
+
+static long long cmd_tsexec(const State *state, const Cmd *c)
+{
+    return c->rec >= 0 ? state->record.lines[c->rec].tsexec_ms : state->model.entries.v[c->entry].tsexec_ms;
+}
+
+// The agenda of the record that first sent it, or NULL for the plan's own
+static const RecAgenda *cmd_agenda(const State *state, const Cmd *c)
+{
+    return c->rec >= 0 ? &state->record.agendas[state->record.lines[c->rec].agenda] : NULL;
+}
+
+// A command of this plan that the record does not have: not sent yet
+static int is_draft(const State *state, const Cmd *c)
+{
+    return c->rec < 0 && state->record.n_cmds > 0;
+}
+
+// The row marked NEXT: the first to come that was sent (the plan's own
+// drafts have not been), or n when none is
+static int next_row(const State *state, int n_past)
+{
+    const PlanModel *m = &state->model;
+    for (int i = n_past; i < m->n_cmds; i++)
+        if (!is_draft(state, &m->cmds[i])) return i;
+    return m->n_cmds;
+}
+
 void board_cmd_name(const State *state, int cmd, char *out, int n)
 {
     const PlanModel *m = &state->model;
     out[0] = '\0';
     if (cmd < 0 || cmd >= m->n_cmds) return;
-    const plan_entry_t *e = &m->entries.v[m->cmds[cmd].entry];
-    const char *s = e->row >= 0 && e->row < m->rows.n ? m->rows.v[e->row].cmd : e->line;
+    const char *s = cmd_text(state, &m->cmds[cmd]);
     // "CTS1+name(args)": the name; an SSO+ command, which the ground
     // station runs, keeps its prefix
     if (strncmp(s, "CTS1+", 5) == 0) s += 5;
@@ -107,20 +149,23 @@ void board_cmd_name(const State *state, int cmd, char *out, int n)
     out[k] = '\0';
 }
 
-// The command's arguments, "(blobs/x.blob,0,9000;5)", or ""
-static const char *cmd_args(const State *state, int cmd)
+// The command's arguments, "(blobs/x.blob,0,9000;5)", or "": from its
+// first '(' to its last ')', before the @ tags of a line of the record
+static void cmd_args(const State *state, int cmd, char *out, int n)
 {
-    const PlanModel *m = &state->model;
-    const plan_entry_t *e = &m->entries.v[m->cmds[cmd].entry];
-    const char *s = e->row >= 0 && e->row < m->rows.n ? m->rows.v[e->row].cmd : "";
+    const char *s = cmd_text(state, &state->model.cmds[cmd]);
     const char *p = strchr(s, '(');
-    return p ? p : "";
+    const char *q = strrchr(s, ')');
+    out[0] = '\0';
+    if (p == NULL || q == NULL || q < p) return;
+    int k = (int) (q - p) + 1;
+    snprintf(out, (size_t) n, "%.*s", k, p);
 }
 
 // What the satellite is over when a command runs, as up to three coloured
-// words: the pass over RAO, the region it crosses, sunlight or shadow.
-// Returns how many.
-static int where_parts(State *state, long long t, char part[3][48], Clay_Color col[3])
+// words: the pass over RAO (the uplink, when it is the pass whose AOS is
+// uplink_ms), the region it crosses, sunlight or shadow. Returns how many.
+static int where_parts(State *state, long long t, long long uplink_ms, char part[3][48], Clay_Color col[3])
 {
     const Orbit *o = &state->orbit;
     int n = 0;
@@ -129,12 +174,14 @@ static int where_parts(State *state, long long t, char part[3][48], Clay_Color c
     int p = orbit_pass_during(o, t);
     if (p < 0) p = orbit_pass_during(o, t + 999);
     if (p >= 0) {
-        int up = state->model.plan.aos_ms && o->passes[p].aos_ms / 1000 * 1000 == state->model.plan.aos_ms;
+        // An old agenda's AOS may be only its folder's minute
+        int up = uplink_ms && llabs(o->passes[p].aos_ms - uplink_ms) < 90000;
         snprintf(part[n], sizeof part[n], "%s %.0f\xC2\xB0", up ? "uplink" : "pass", o->passes[p].max_el);
         col[n++] = up ? COL_UPLINK : COL_PASS;
     }
-    // Regions and shadow are known only as far as the scan has got
-    if (t > o->scanned_ms) return n;
+    // Regions and shadow are known only within the orbit's week, as far as
+    // the scan has got
+    if (t < o->t0_ms || t > o->scanned_ms) return n;
     int x = orbit_xing_at(o, t);
     if (x >= 0) {
         static const Clay_Color rc[MAG_REGION_COUNT] = { COL_CUSP, COL_AURORA, COL_STEVE };
@@ -160,26 +207,35 @@ static void countdown(long long dt_ms, char *out, int n)
     else snprintf(out, (size_t) n, "%s ago", d);
 }
 
+// The AOS of the pass it went up in: its agenda's, or the plan's uplink
+static long long cmd_uplink(const State *state, const Cmd *c)
+{
+    const RecAgenda *g = cmd_agenda(state, c);
+    return g ? g->aos_ms : state->model.plan.aos_ms;
+}
+
 void board_cmd_tip(State *state, Tip *t, int cmd)
 {
     PlanModel *m = &state->model;
     if (cmd < 0 || cmd >= m->n_cmds) return;
     const Cmd *c = &m->cmds[cmd];
-    const plan_entry_t *e = &m->entries.v[c->entry];
-    const plan_row_t *r = e->row >= 0 && e->row < m->rows.n ? &m->rows.v[e->row] : NULL;
+    const RecAgenda *g = cmd_agenda(state, c);
+    const plan_entry_t *e = c->entry >= 0 ? &m->entries.v[c->entry] : NULL;
+    const plan_row_t *r = e && e->row >= 0 && e->row < m->rows.n ? &m->rows.v[e->row] : NULL;
     Clay_Color kc = c->act >= 0 && c->act < m->plan.n_act ? kind_color(kind_index(m->plan.act[c->act].kind)) : COL_TEXT;
-    char name[96], s[200], a[64], b[64], d[48];
+    char name[96], s[320], a[64], b[64], d[48], args[256];
     board_cmd_name(state, cmd, name, sizeof name);
     tip_add(t, kc, "%s", name);
-    const char *args = cmd_args(state, cmd);
+    cmd_args(state, cmd, args, sizeof args);
     if (args[0]) {
         snprintf(s, sizeof s, "%s%s", name, args);
         tip_add(t, COL_TEXT, "%s", s);
     }
     long long now = now_ms();
+    long long sent = cmd_tssent(state, c);
     countdown(c->t - now, d, sizeof d);
-    if (e->tsexec_ms == 0) {
-        fmt_local(c->t, "%H:%M:%S L", a, sizeof a);
+    if (cmd_tsexec(state, c) == 0) {
+        fmt_local(c->t, "%a %d %b %H:%M:%S L", a, sizeof a);
         snprintf(s, sizeof s, "runs on arrival, in the uplink pass from %s \xC2\xB7 %s", a, d);
     } else {
         fmt_local(c->t, "%a %d %b %H:%M:%S L", a, sizeof a);
@@ -188,10 +244,11 @@ void board_cmd_tip(State *state, Tip *t, int cmd)
     }
     tip_add(t, COL_ACCENT, "%s", s);
     // How it is sent: @tssent, and the copies that carry it
-    if (e->tssent_ms == 0) snprintf(a, sizeof a, "@tssent 0, so every copy runs");
-    else fmt_utc(e->tssent_ms, "@tssent %H:%M:%SZ", a, sizeof a);
+    if (sent == 0) snprintf(a, sizeof a, "@tssent 0, so every copy runs");
+    else fmt_utc(sent, "@tssent %H:%M:%SZ", a, sizeof a);
     if (c->copies == 1) snprintf(b, sizeof b, "sent once");
     else if (c->randoms > 0) snprintf(b, sizeof b, "sent %d times, %d at random", c->copies, c->randoms);
+    else if (c->agendas > 1) snprintf(b, sizeof b, "sent %d times, in %d agendas", c->copies, c->agendas);
     else snprintf(b, sizeof b, "sent %d times", c->copies);
     snprintf(s, sizeof s, "%s \xC2\xB7 %s", a, b);
     tip_add(t, COL_MUTED, "%s", s);
@@ -201,6 +258,15 @@ void board_cmd_tip(State *state, Tip *t, int cmd)
         snprintf(s, sizeof s, "every %d s from %s to %s", r->interval_s, a, b);
         tip_add(t, COL_MUTED, "%s", s);
     }
+    if (g) {
+        const char *file = strrchr(g->path, '/');
+        fmt_local(g->aos_ms, "%a %d %b %H:%M L", a, sizeof a);
+        snprintf(s, sizeof s, "uplinked in the pass of %s \xC2\xB7 %s", a, file ? file + 1 : g->path);
+        tip_add(t, COL_UPLINK, "%s", s);
+        if (g->summary[0]) tip_add(t, COL_FAINT, "%s", g->summary);
+    } else if (is_draft(state, c)) {
+        tip_add(t, COL_ACCENT, "%s", "a draft: in this plan, not in an agenda sent yet");
+    }
     if (c->act >= 0 && c->act < m->plan.n_act) {
         char lbl[160];
         timeline_act_label(&m->plan.act[c->act], lbl, sizeof lbl);
@@ -209,7 +275,7 @@ void board_cmd_tip(State *state, Tip *t, int cmd)
     }
     char part[3][48];
     Clay_Color pc[3];
-    int np = where_parts(state, c->t, part, pc);
+    int np = where_parts(state, c->t, cmd_uplink(state, c), part, pc);
     if (np > 0) {
         int k = snprintf(s, sizeof s, "over");
         for (int i = 0; i < np && k < (int) sizeof s; i++) k += snprintf(s + k, sizeof s - (size_t) k, "%s %s", i ? " \xC2\xB7" : "", part[i]);
@@ -225,6 +291,8 @@ void board_cmd_tip(State *state, Tip *t, int cmd)
         s[k] = '\0';
         tip_add(t, COL_FAINT, "%s", s);
     }
+    // The record says what rao sent; nothing here says what arrived
+    if (g) tip_add(t, COL_FAINT, "%s", "sent, by rao's record; not confirmed on board");
 }
 
 void board_follow_now(State *state)
@@ -250,6 +318,20 @@ void board_open(State *state, int open)
 static int in_rows(const Board *b, float x, float y)
 {
     return x >= b->box.x && x <= b->box.x + b->box.width && y >= b->rows_y && y <= b->rows_y + b->rows_h;
+}
+
+// The scrollbar at the rows' right, a little wider than drawn to be easy
+// to catch
+static int on_bar(const Board *b, float x, float y)
+{
+    float x1 = b->box.x + b->box.width - 22;
+    return x >= x1 + 2 && x <= x1 + 20 && y >= b->rows_y && y <= b->rows_y + b->rows_h;
+}
+
+static float thumb_h(const Board *b, const PlanModel *m)
+{
+    float th = b->rows_h * b->rows_h / content_h(m);
+    return th < 24 ? 24 : th;
 }
 
 // The command in the row at y, as last drawn, or -1
@@ -285,6 +367,20 @@ void board_input(State *state)
         b->goal += in->wheel_px_y;
         b->follow = 0;
     }
+    // The scrollbar: a press on it puts the thumb under the pointer, and
+    // dragging moves it, to go back weeks at once
+    if (in->pressed && !in->taken && on_bar(b, in->x, in->y) && content_h(m) > b->rows_h) {
+        in->taken = 1;
+        b->press = -3;
+        b->dragging = 2;
+    }
+    if (b->press == -3 && in->down) {
+        float th = thumb_h(b, m);
+        float f = (in->y - b->rows_y - th / 2) / (b->rows_h - th);
+        f = f < 0 ? 0 : f > 1 ? 1 : f;
+        b->goal = b->scroll = f * max_scroll(b, m);
+        b->follow = 0;
+    }
     if (in->pressed && !in->taken && in_rows(b, in->x, in->y)) {
         in->taken = 1;
         b->press = row_at(state, in->y);
@@ -295,7 +391,7 @@ void board_input(State *state)
         // Marks the press as the board's, on a row or not
         if (b->press < 0) b->press = -2;
     }
-    if (b->press != -1 && in->down) {
+    if (b->press != -1 && b->press != -3 && in->down) {
         float dx = in->x - b->press_x, dy = in->y - b->press_y;
         if (!b->dragging && dx * dx + dy * dy > DRAG_THRESHOLD_PX * DRAG_THRESHOLD_PX) b->dragging = 1;
         if (b->dragging) {
@@ -305,13 +401,16 @@ void board_input(State *state)
     }
     if (in->released && b->press != -1) {
         if (!b->dragging && b->press >= 0 && b->press == row_at(state, in->y)) {
+            // Its activity, and its time on the timeline and the globe
             int a = m->cmds[b->press].act;
+            long long t = m->cmds[b->press].t;
             ui_select(state, a >= 0 && a < m->plan.n_act ? a : -1, -1);
+            record_goto(state, t);
         }
         b->press = -1;
         b->dragging = 0;
     }
-    if (inside && !b->dragging && in_rows(b, in->x, in->y)) b->hover = row_at(state, in->y);
+    if (inside && !b->dragging && in_rows(b, in->x, in->y) && !on_bar(b, in->x, in->y)) b->hover = row_at(state, in->y);
     // Keep now a row and a half below the top while following it
     int n_past = past_count(m, now_ms());
     if (b->follow) b->goal = row_y(n_past, n_past) - BOARD_NOW_GAP - 1.5f * BOARD_ROW_H;
@@ -367,8 +466,19 @@ static void draw_head(State *state, float x0, float x1, float y, int n_past)
     PlanModel *m = &state->model;
     long long now = now_ms();
     spaced(state, FONT_SANS_BOLD, FS_BIG, x0, y + 2, COL_FLAP_INK, "DEPARTURES", 3);
-    const char *sub = m->hold[0] ? m->hold : "Each command once, by its @tssent, in the order it runs";
-    gfx_text_fit(state, FONT_SANS, FS_SMALL, x0, y + 28, x1 - x0 - 240, m->hold[0] ? COL_ERROR : COL_FAINT, sub);
+    const Record *r = &state->record;
+    char sub[240] = "Each command once, by its @tssent, in the order it runs";
+    if (r->n_cmds > 0) {
+        long long newest = 0;
+        for (int i = 0; i < r->n_agendas; i++)
+            if (r->agendas[i].aos_ms > newest) newest = r->agendas[i].aos_ms;
+        char a[48];
+        fmt_local(newest, "%a %d %b %H:%M L", a, sizeof a);
+        snprintf(sub, sizeof sub, "What rao sent (%d agendas, the newest %s), each command once, with this plan's own marked DRAFT", r->n_agendas, a);
+    }
+    // The checks' hold, when this plan's commands are held
+    int hold = m->hold[0] != 0;
+    gfx_text_fit(state, FONT_SANS, FS_SMALL, x0, y + 28, x1 - x0 - 300, hold ? COL_ERROR : COL_FAINT, hold ? m->hold : sub);
     // The clock, in tiles, and how the plan stands against it
     char l[16], z[24], s[160];
     fmt_local(now, "%H:%M:%S", l, sizeof l);
@@ -377,13 +487,15 @@ static void draw_head(State *state, float x0, float x1, float y, int n_past)
     flaps(state, cx, y + 2, l, COL_FLAP_INK, 1.0f);
     gfx_text(state, FONT_SANS_BOLD, FS_SMALL, cx + cw + 3, y + 5, COL_FLAP_INK, "L", 1);
     fmt_utc(now, "%H:%M:%SZ", z, sizeof z);
+    // Due, not run: the record says what was sent, not what arrived
     int to_come = m->n_cmds - n_past;
-    if (to_come > 0) {
+    int nx = next_row(state, n_past);
+    if (nx < m->n_cmds) {
         char d[48];
-        countdown(m->cmds[n_past].t - now, d, sizeof d);
-        snprintf(s, sizeof s, "%s  \xC2\xB7  %d run, %d to come, next %s", z, n_past, to_come, d);
+        countdown(m->cmds[nx].t - now, d, sizeof d);
+        snprintf(s, sizeof s, "%s  \xC2\xB7  %d due so far, %d to come, next %s", z, n_past, to_come, d);
     } else {
-        snprintf(s, sizeof s, "%s  \xC2\xB7  %d run, none to come", z, n_past);
+        snprintf(s, sizeof s, "%s  \xC2\xB7  %d due so far, %d to come", z, n_past, to_come);
     }
     float sw = gfx_measure(state, FONT_SANS, FS_TINY, s, (int) strlen(s));
     gfx_text(state, FONT_SANS, FS_TINY, x1 - sw, y + 29, COL_MUTED, s, (int) strlen(s));
@@ -395,19 +507,20 @@ static void draw_titles(State *state, const Cols *c, float y)
     {
         float x, w;
         const char *s;
-    } t[] = { { c->x_time, c->time, "TIME (L)" }, { c->x_utc, c->utc, "UTC" }, { c->x_cmd, c->cmd, "COMMAND" }, { c->x_act, c->act, "ACTIVITY" },
+    } t[] = { { c->x_time, c->time, "TIME (L)" }, { c->x_utc, c->utc, "UTC" }, { c->x_cmd, c->cmd, "COMMAND" }, { c->x_act, c->act, "FROM" },
               { c->x_where, c->where, "OVER" }, { c->x_sent, c->sent, "@TSSENT" }, { c->x_status, c->status, "STATUS" } };
     for (int i = 0; i < (int) (sizeof t / sizeof t[0]); i++)
         if (t[i].w > 0) gfx_text(state, FONT_SANS_BOLD, FS_TINY, t[i].x, y + 4, COL_FAINT, t[i].s, (int) strlen(t[i].s));
 }
 
-static void draw_row(State *state, const Cols *c, int i, float y, int n_past, long long now)
+static void draw_row(State *state, const Cols *c, int i, float y, int n_past, int nx, long long now)
 {
     PlanModel *m = &state->model;
     Board *b = &state->board;
     const Cmd *cm = &m->cmds[i];
-    const plan_entry_t *e = &m->entries.v[cm->entry];
-    int past = i < n_past, next = i == n_past, held = !past && m->hold[0];
+    const RecAgenda *g = cmd_agenda(state, cm);
+    int draft = is_draft(state, cm);
+    int past = i < n_past, next = i == nx, held = !past && m->hold[0] && cm->rec < 0;
     int sel = cm->act >= 0 && cm->act == state->ui.selected_act;
     float al = past ? 0.5f : 1.0f;
     float x0 = c->x_time - 6, x1 = c->x_status + c->status;
@@ -420,19 +533,20 @@ static void draw_row(State *state, const Cols *c, int i, float y, int n_past, lo
     float my = y + 8;
     char s[96], d[48];
     fmt_local(cm->t, "%H:%M:%S", s, sizeof s);
-    flaps(state, c->x_time, ty, s, next ? COL_OK : COL_FLAP_INK, al);
+    flaps(state, c->x_time, ty, s, next ? COL_OK : draft ? COL_ACCENT : COL_FLAP_INK, al);
     if (c->utc > 0) {
         fmt_utc(cm->t, "%H:%M:%SZ", s, sizeof s);
         gfx_text(state, FONT_MONO, FS_SMALL, c->x_utc, my, col_alpha(COL_MUTED, al), s, (int) strlen(s));
     }
     // The command: its name bright, its arguments after it, dim
-    char name[96];
+    char name[96], args[256];
     board_cmd_name(state, i, name, sizeof name);
+    cmd_args(state, i, args, sizeof args);
     float nw = gfx_measure(state, FONT_MONO, FS_SMALL, name, (int) strlen(name));
     float cw = c->cmd - 10;
     gfx_text_fit(state, FONT_MONO, FS_SMALL, c->x_cmd, my, cw, col_alpha(COL_TEXT, al), name);
-    if (nw + 20 < cw) gfx_text_fit(state, FONT_MONO, FS_SMALL, c->x_cmd + nw, my, cw - nw, col_alpha(COL_FAINT, al), cmd_args(state, i));
-    // What built it
+    if (nw + 20 < cw) gfx_text_fit(state, FONT_MONO, FS_SMALL, c->x_cmd + nw, my, cw - nw, col_alpha(COL_FAINT, al), args);
+    // What built it: this plan's activity, or the pass it went up in
     if (cm->act >= 0 && cm->act < m->plan.n_act) {
         const plan_activity_t *a = &m->plan.act[cm->act];
         int k = kind_index(a->kind);
@@ -444,11 +558,15 @@ static void draw_row(State *state, const Cols *c, int i, float y, int n_past, lo
         char lbl[160];
         timeline_act_label(a, lbl, sizeof lbl);
         gfx_text_fit(state, FONT_SANS, FS_SMALL, c->x_act + 14 + tw, my, c->act - 22 - tw, col_alpha(COL_MUTED, al), lbl);
+    } else if (g) {
+        gfx_rect(state, c->x_act, y + 7, 3, BOARD_ROW_H - 14, col_alpha(COL_UPLINK, 0.6f * al));
+        fmt_local(g->aos_ms, "%a %d %b %H:%M L", s, sizeof s);
+        gfx_text_fit(state, FONT_SANS, FS_SMALL, c->x_act + 8, my, c->act - 16, col_alpha(COL_MUTED, al), s);
     }
     if (c->where > 0) {
         char part[3][48];
         Clay_Color pc[3];
-        int np = where_parts(state, cm->t, part, pc);
+        int np = where_parts(state, cm->t, cmd_uplink(state, cm), part, pc);
         float x = c->x_where, xe = c->x_where + c->where - 8;
         for (int k = 0; k < np && x < xe; k++) {
             if (k) {
@@ -460,7 +578,8 @@ static void draw_row(State *state, const Cols *c, int i, float y, int n_past, lo
         }
     }
     if (c->sent > 0) {
-        if (e->tssent_ms) fmt_utc(e->tssent_ms, "%H:%M:%SZ", s, sizeof s);
+        long long sent = cmd_tssent(state, cm);
+        if (sent) fmt_utc(sent, "%H:%M:%SZ", s, sizeof s);
         else snprintf(s, sizeof s, "0");
         gfx_text(state, FONT_MONO, FS_SMALL, c->x_sent, my, col_alpha(COL_FAINT, al), s, (int) strlen(s));
         if (cm->copies > 1) {
@@ -469,15 +588,17 @@ static void draw_row(State *state, const Cols *c, int i, float y, int n_past, lo
             gfx_text(state, FONT_SANS_SEMI, FS_SMALL, c->x_sent + sw + 6, my, col_alpha(COL_MUTED, al), d, (int) strlen(d));
         }
     }
-    // Where it stands: run, next, held, on arrival, or how long to go
+    // Where it stands: a draft, held, next, on arrival, or how long to go
     float x = c->x_status;
     float py = y + (BOARD_ROW_H - 17) / 2;
     countdown(cm->t - now, d, sizeof d);
     if (held) {
         x += pill(state, x, py, "HELD", col_alpha(COL_ERROR, 0.2f), COL_ERROR) + 6;
+    } else if (draft) {
+        x += pill(state, x, py, "DRAFT", col_alpha(COL_ACCENT, 0.2f * (past ? 0.5f : 1.0f)), col_alpha(COL_ACCENT, al)) + 6;
     } else if (next) {
         x += pill(state, x, py, "NEXT", COL_OK, COL_ACCENT_INK) + 6;
-    } else if (!past && e->tsexec_ms == 0) {
+    } else if (!past && cmd_tsexec(state, cm) == 0) {
         x += pill(state, x, py, "ON ARRIVAL", col_alpha(COL_UPLINK, 0.2f), COL_UPLINK) + 6;
     }
     gfx_text_fit(state, FONT_SANS_SEMI, FS_SMALL, x, my, c->x_status + c->status - x, past ? col_alpha(COL_MUTED, 0.7f) : next ? COL_OK : COL_TEXT, d);
@@ -490,6 +611,7 @@ void board_draw(State *state, Clay_BoundingBox box)
     b->box = box;
     long long now = now_ms();
     int n_past = past_count(m, now);
+    int nx = next_row(state, n_past);
     gfx_rrect(state, box.x + 4, box.y, box.width - 8, box.height - 4, 6, COL_BOARD);
     float x0 = box.x + 18, x1 = box.x + box.width - 22;
     draw_head(state, x0, x1, box.y + 10, n_past);
@@ -513,7 +635,7 @@ void board_draw(State *state, Clay_BoundingBox box)
         float y = b->rows_y + row_y(i, n_past) - b->scroll;
         if (y > b->rows_y + b->rows_h) break;
         if (y + BOARD_ROW_H < b->rows_y) continue;
-        draw_row(state, &c, i, y, n_past, now);
+        draw_row(state, &c, i, y, n_past, nx, now);
     }
     // The line for now, between what has run and what is to come
     float ny = b->rows_y + row_y(n_past, n_past) - BOARD_NOW_GAP / 2 - b->scroll;
@@ -529,8 +651,7 @@ void board_draw(State *state, Clay_BoundingBox box)
     // Where the rows in sight are among them all
     float total = content_h(m);
     if (total > b->rows_h) {
-        float th = b->rows_h * b->rows_h / total;
-        if (th < 24) th = 24;
+        float th = thumb_h(b, m);
         float ms = max_scroll(b, m);
         float tyy = b->rows_y + (ms > 0 ? b->scroll / ms : 0) * (b->rows_h - th);
         gfx_rrect(state, x1 + 8, b->rows_y, 4, b->rows_h, 2, col_alpha(COL_BORDER, 0.6f));
@@ -544,6 +665,6 @@ void board_draw_overlay(State *state)
     if (!b->open || b->hover < 0 || b->hover >= state->model.n_cmds || state->ui.modal != MODAL_NONE || state->ui.menu_open) return;
     Tip t = { 0 };
     board_cmd_tip(state, &t, b->hover);
-    tip_add(&t, COL_FAINT, "%s", "Click to select its activity");
+    tip_add(&t, COL_FAINT, "%s", state->model.cmds[b->hover].act >= 0 ? "Click to select its activity and show it on the timeline" : "Click to show it on the timeline and the globe");
     tip_draw(state, state->in.x, state->in.y, &t);
 }

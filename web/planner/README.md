@@ -15,18 +15,25 @@ shows 1 to 15 orbits at once. The globe is NASA's Blue Marble
 (`assets/nasa_blue_marble_2048.png`, the desktop viewers' map), lit for
 the time under the pointer.
 
-**Departures** (or `B`) shows the agenda as an airport departures board:
-one row per command in the order they run, each `@tssent` once however
-many copies the agenda sends, with what the satellite is over at the
-time and a countdown. What has run sits above the line for now. The 3D
-view labels the same commands on the track, with the same tooltip.
+**Departures** (or `B`) shows what was sent and what is to come as an
+airport departures board: one row per command in the order they run,
+each once however many copies were sent, with what the satellite is over
+at the time and a countdown. Served by `serve.sh`, it reads the
+operations record, every agenda in rao's pass folders
+(`~/FrontierSat/Operations/yyyymmdd/hhmmLT/`, or under `$FRONTIERSAT_ROOT`),
+and marks the plan's own commands DRAFT; without the record (on GitHub
+Pages) it shows the plan alone. What is due sits above the line for now;
+the record says what was sent, not what arrived. Clicking a row shows its
+time on the timeline and the globe, loading an old week's orbit from the
+element set nearest it; **Now** brings back this week. The 3D view
+labels the same commands on the track, with the same tooltip.
 
 It is C99 compiled to WebAssembly with raylib for drawing and Clay for
 layout. The plan model, checks, agenda, approval picture and orbit code
 are the same files `mission_planner` and `simple_sat_ops` build
 (`src/plan`, `src/proto`, `src/orbit`, `sgp4sdp4`), so the web planner
-and the terminal one agree. Everything runs in the page; the only thing
-it fetches is `tle/latest.tle`.
+and the terminal one agree. Everything runs in the page; all it fetches
+is `tle/latest.tle`, and from the local server the record (below).
 
 ## Run it on this machine
 
@@ -37,6 +44,16 @@ web/planner/serve.sh    # then open http://localhost:8080
 
 `build.sh` puts the newest FrontierSat set from `~/FrontierSat/TLEs/` in
 `dist/tle/latest.tle`; `TLE_FILE=<file>` picks another.
+
+While it runs, `serve.sh` runs `record.sh` every minute, which writes
+`dist/record.txt` (the agendas, their commands, uplink pass and summary)
+and `dist/tles.txt` (every FrontierSat set in `~/FrontierSat/TLEs/` and in
+the packet database's `tle` table), each only when it changes. The page
+looks for them every minute. They exist only on this machine: the Pages
+workflow builds `dist/` afresh and never runs `record.sh`. A pass folder's
+agenda named `*NOT_SENT*` is left out; older folders that keep several
+versions of an agenda (`_v1`, `_v2`) are all read, as the folder holds
+no word of which went up.
 
 ## The files
 

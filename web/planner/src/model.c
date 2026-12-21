@@ -4,9 +4,11 @@
 #include <string.h>
 #include <time.h>
 
+#include "agenda_line.h"
 #include "model.h"
 #include "orbit.h"
 #include "plan_io.h"
+#include "record.h"
 
 long long now_ms(void)
 {
@@ -48,7 +50,7 @@ const char *kind_short(int kind)
 // ---- time ---------------------------------------------------------------------
 
 // Days since 1970-01-01 of a civil date (proleptic Gregorian)
-static long long days_from_civil(int y, int m, int d)
+long long days_from_civil(int y, int m, int d)
 {
     y -= m <= 2;
     long long era = (y >= 0 ? y : y - 399) / 400;
@@ -478,21 +480,74 @@ static int by_run(const void *a, const void *b)
     return (x->entry > y->entry) - (x->entry < y->entry);
 }
 
+// The plan's commands, in run order, merged with the record's: a command
+// of the plan that the record already has (an agenda opened from it) is
+// the record's row, and keeps its activity
+static void merge_record(State *state, int np)
+{
+    PlanModel *m = &state->model;
+    const Record *r = &state->record;
+    Cmd *plan = malloc((size_t) (np ? np : 1) * sizeof *plan);
+    int *match = malloc((size_t) r->n_cmds * sizeof *match);
+    char *taken = calloc((size_t) (np ? np : 1), 1);
+    if (plan == NULL || match == NULL || taken == NULL) {
+        free(plan);
+        free(match);
+        free(taken);
+        return;
+    }
+    memcpy(plan, m->cmds, (size_t) np * sizeof *plan);
+    for (int i = 0; i < r->n_cmds; i++) match[i] = -1;
+    for (int p = 0; p < np; p++) {
+        const char *line = m->entries.v[plan[p].entry].line;
+        size_t n;
+        agenda_find_inline_comment(line, &n);
+        int k = record_find(state, line, n);
+        if (k >= 0 && match[k] < 0) {
+            match[k] = p;
+            taken[p] = 1;
+        }
+    }
+    int i = 0, j = 0, o = 0;
+    while (i < r->n_cmds || j < np) {
+        if (j < np && taken[j]) {
+            j++;
+            continue;
+        }
+        if (j >= np || (i < r->n_cmds && r->cmds[i].t <= plan[j].t)) {
+            Cmd c = r->cmds[i];
+            if (match[i] >= 0) {
+                c.entry = plan[match[i]].entry;
+                c.act = plan[match[i]].act;
+            }
+            m->cmds[o++] = c;
+            i++;
+        } else {
+            m->cmds[o++] = plan[j++];
+        }
+    }
+    m->n_cmds = o;
+    free(plan);
+    free(match);
+    free(taken);
+}
+
 // The commands as they run: the entries gathered by @tssent, ordered by
-// when they run
+// when they run, among the record's
 static void compute_cmds(State *state, int built)
 {
     PlanModel *m = &state->model;
     m->n_cmds = 0;
     int n = built ? m->entries.n : 0;
-    if (n == 0) return;
-    if (m->cmds_cap < n) {
-        Cmd *g = realloc(m->cmds, (size_t) n * sizeof *g);
+    int cap = n + state->record.n_cmds;
+    if (cap == 0) return;
+    if (m->cmds_cap < cap) {
+        Cmd *g = realloc(m->cmds, (size_t) cap * sizeof *g);
         if (g == NULL) return;
         m->cmds = g;
-        m->cmds_cap = n;
+        m->cmds_cap = cap;
     }
-    SentKey *k = malloc((size_t) n * sizeof *k);
+    SentKey *k = malloc((size_t) (n ? n : 1) * sizeof *k);
     if (k == NULL) return;
     for (int i = 0; i < n; i++) {
         k[i].sent = m->entries.v[i].tssent_ms;
@@ -506,6 +561,7 @@ static void compute_cmds(State *state, int built)
             while (j < n && k[j].sent == k[i].sent) j++;
         Cmd c = { 0 };
         c.entry = -1;
+        c.rec = -1;
         for (int q = i; q < j; q++) {
             const plan_entry_t *e = &m->entries.v[k[q].i];
             if (e->random_copy) c.randoms++;
@@ -521,6 +577,7 @@ static void compute_cmds(State *state, int built)
     }
     free(k);
     qsort(m->cmds, (size_t) m->n_cmds, sizeof *m->cmds, by_run);
+    if (state->record.n_cmds > 0) merge_record(state, m->n_cmds);
 }
 
 void model_recompute(State *state)
@@ -532,8 +589,9 @@ void model_recompute(State *state)
     plan_findings_clear(&m->findings);
     m->build_err[0] = '\0';
     // The preamble's ADCS orbit from the latest TLE, once it is loaded;
-    // until then what an opened agenda carried
-    if (state->orbit.loaded == 1 && state->orbit.sgp4[0])
+    // until then what an opened agenda carried. An old week's orbit, loaded
+    // to look back at the record, leaves the plan's alone.
+    if (state->orbit.loaded == 1 && state->orbit.home && state->orbit.sgp4[0])
         snprintf(m->plan.sgp4_params, sizeof m->plan.sgp4_params, "%s", state->orbit.sgp4);
     char err[256] = "";
     int built = plan_build_rows(&m->plan, &m->rows, err, sizeof err) == 0
@@ -548,8 +606,8 @@ void model_recompute(State *state)
         m->cctx.now_ms = now_ms();
         m->cctx.pending = -1;
         plan_check(&m->plan, &m->rows, &m->entries, &m->cctx, &m->findings);
-        plan_simulate(&m->plan, &m->rows, &m->entries, &init, state->orbit.loaded == 1 ? state->orbit.t1_ms : 0,
-                      &m->findings, &m->spans);
+        long long horizon = state->orbit.loaded != 1 ? 0 : state->orbit.home ? state->orbit.t1_ms : now_ms() + ORBIT_AHEAD_MS;
+        plan_simulate(&m->plan, &m->rows, &m->entries, &init, horizon, &m->findings, &m->spans);
         check_snaps(state);
     }
     plan_findings_sort(&m->findings);

@@ -751,12 +751,13 @@ static void draw_activities(State *state)
         const Cmd *c = &m->cmds[i];
         float p[3];
         int hid;
-        if (c->act < 0 || c->act >= n || !track_at(v, c->t, p)) continue;
+        if (c->act >= n || !track_at(v, c->t, p)) continue;
         Vector2 s = project(v, p, &hid);
         if (hid) continue;
         int hov = v->hover_cmd == i;
         float al = c->t <= now ? 0.5f : 1.0f;
-        Clay_Color kc = col_alpha(kind_color(kind_index(m->plan.act[c->act].kind)), al);
+        // The record's in the board's amber, the plan's in their activity's colour
+        Clay_Color kc = col_alpha(c->act >= 0 ? kind_color(kind_index(m->plan.act[c->act].kind)) : COL_FLAP_INK, al);
         if (hov) gfx_circle(state, s.x, s.y, 5.5f, COL_BG0);
         gfx_circle(state, s.x, s.y, hov ? 4.0f : 2.6f, kc);
         if (n_cmd_dot < O3_MAX_CMD_HITS) {
@@ -1423,7 +1424,7 @@ void orbit3d_draw_overlay(State *state)
     }
     if (v->hover_cmd >= 0 && v->hover_cmd < m->n_cmds) {
         board_cmd_tip(state, &t, v->hover_cmd);
-        tip_add(&t, COL_FAINT, "%s", "Click to select its activity");
+        if (m->cmds[v->hover_cmd].act >= 0) tip_add(&t, COL_FAINT, "%s", "Click to select its activity");
         tip_draw(state, in->x, in->y, &t);
         return;
     }

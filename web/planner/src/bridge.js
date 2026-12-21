@@ -238,6 +238,23 @@ addToLibrary({
   },
 
 
+  // A text file into the file system, told to web_text_loaded only when it
+  // differs from the last copy fetched; a missing file is quietly skipped
+  js_fetch_text__deps: ['$FS', '$UTF8ToString'],
+  js_fetch_text: function (urlp, pathp, kind) {
+    const url = UTF8ToString(urlp), path = UTF8ToString(pathp);
+    const seen = (Module.__fetched = Module.__fetched || {});
+    fetch(url, { cache: 'no-cache' })
+      .then((r) => (r.ok ? r.text() : null))
+      .then((t) => {
+        if (t === null || seen[path] === t) return;
+        seen[path] = t;
+        FS.writeFile(path, t);
+        Module.ccall('web_text_loaded', null, ['number', 'string'], [kind, path]);
+      })
+      .catch(() => {});
+  },
+
   js_set_cursor: function (k) {
     const names = ['default', 'pointer', 'text', 'grab', 'grabbing'];
     const c = names[k] || 'default';

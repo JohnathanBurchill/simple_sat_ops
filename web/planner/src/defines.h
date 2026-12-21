@@ -7,11 +7,18 @@
 
 // Where the page finds the latest elements, relative to index.html
 #define TLE_URL "tle/latest.tle"
+// The operations record and old element sets (record.sh), which only the
+// local server has; looked for again every RECORD_FETCH_S
+#define RECORD_URL "record.txt"
+#define TLES_URL "tles.txt"
+#define RECORD_FETCH_S 60.0
 
 // What the orbit lanes cover: from a little before now to a week ahead,
 // worked out a slice per frame so the page never stalls
 #define ORBIT_BEFORE_MS (2LL * 3600 * 1000)
 #define ORBIT_AHEAD_MS (7LL * 86400 * 1000)
+// The week of an old agenda: half before it, half after
+#define ORBIT_NEAR_MS (7LL * 86400 * 1000)
 #define ORBIT_SLICE_MS (6LL * 3600 * 1000)
 #define ORBIT_STEP_S 10.0
 
@@ -83,6 +90,8 @@
 #define O3_MARKER_PICK_PX 9.0f
 // A command's dot on the globe, picked this near, CSS px
 #define O3_CMD_PICK_PX 6.0f
+// Lines in a tooltip
+#define TIP_LINES 12
 // The most orbits the slider shows at once: about a day
 #define O3_MAX_ORBITS 15
 // A slider's track stops this far in from its ends, CSS pixels

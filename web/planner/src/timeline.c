@@ -872,7 +872,7 @@ void timeline_draw(State *state, Clay_BoundingBox box)
 
 void tip_add(Tip *t, Clay_Color c, const char *fmt, const char *a)
 {
-    if (t->n >= 8) return;
+    if (t->n >= TIP_LINES) return;
     snprintf(t->line[t->n], sizeof t->line[t->n], fmt, a);
     t->color[t->n++] = c;
 }

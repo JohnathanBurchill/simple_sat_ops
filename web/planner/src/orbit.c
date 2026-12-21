@@ -86,11 +86,13 @@ static void find_rao_passes(State *state)
     o->passes_ready = 1;
 }
 
-int orbit_load_tle(State *state, const char *text, long long now)
+// Load the element set for NORAD_ID in text whose epoch is nearest pick_ms
+// (the newest, when pick_ms is 0), for the window t0..t1
+static int load(State *state, const char *text, long long pick_ms, long long t0, long long t1, int home)
 {
     Orbit *o = &state->orbit;
     memset(o, 0, sizeof *o);
-    double best_epoch = -1.0;
+    double best = -1.0;
     const char *p = text;
     while (p && *p) {
         if (card_catalog(p, '1') == NORAD_ID) {
@@ -99,10 +101,11 @@ int orbit_load_tle(State *state, const char *text, long long now)
                 char l1[80], l2[80];
                 copy_line(l1, sizeof l1, p);
                 copy_line(l2, sizeof l2, q + 1);
-                double e = card_epoch(l1);
                 // YYDDD: years 57-99 are the 1900s, which never happen here
-                if (e > best_epoch) {
-                    best_epoch = e;
+                double e = card_epoch(l1);
+                double score = pick_ms ? 1e15 - fabs((double) (jd_to_ms(Julian_Date_of_Epoch(e)) - pick_ms)) : e;
+                if (e > 0 && score > best) {
+                    best = score;
                     snprintf(o->l1, sizeof o->l1, "%s", l1);
                     snprintf(o->l2, sizeof o->l2, "%s", l2);
                 }
@@ -111,7 +114,7 @@ int orbit_load_tle(State *state, const char *text, long long now)
         p = strchr(p, '\n');
         if (p) p++;
     }
-    if (best_epoch < 0) {
+    if (best < 0) {
         snprintf(o->err, sizeof o->err, "no elements for catalog number %d in the TLE file", NORAD_ID);
         o->loaded = -1;
         return -1;
@@ -121,8 +124,9 @@ int orbit_load_tle(State *state, const char *text, long long now)
         o->loaded = -1;
         return -1;
     }
-    o->t0_ms = now - ORBIT_BEFORE_MS;
-    o->t1_ms = now + ORBIT_AHEAD_MS;
+    o->t0_ms = t0;
+    o->t1_ms = t1;
+    o->home = home;
     // Before orbit_ctx_ready, which converts the elements' units
     orbit_sgp4_params(&o->ctx, o->sgp4, sizeof o->sgp4);
     // select_ephemeris rewrites the elements in place: exactly once per load
@@ -133,6 +137,16 @@ int orbit_load_tle(State *state, const char *text, long long now)
     o->loaded = 1;
     find_rao_passes(state);
     return 0;
+}
+
+int orbit_load_tle(State *state, const char *text, long long now)
+{
+    return load(state, text, 0, now - ORBIT_BEFORE_MS, now + ORBIT_AHEAD_MS, 1);
+}
+
+int orbit_load_near(State *state, const char *text, long long t)
+{
+    return load(state, text, t, t - ORBIT_NEAR_MS / 2, t + ORBIT_NEAR_MS / 2, 0);
 }
 
 // A crossing or shadow span that the previous slice cut at its end

@@ -12,6 +12,7 @@
 #include "model.h"
 #include "orbit.h"
 #include "orbit3d.h"
+#include "record.h"
 #include "share.h"
 #include "timeline.h"
 #include "ui.h"
@@ -289,7 +290,9 @@ static void top_bar(State *state)
             Clay_Color c = age_d < 2 ? COL_OK : age_d < 5 ? COL_WARN : COL_ERROR;
             char e[32], s[96];
             fmt_utc(o->epoch_ms, "%d %b %H:%MZ", e, sizeof e);
-            snprintf(s, sizeof s, "TLE %s  \xC2\xB7  %.1f d old", e, age_d);
+            if (o->home) snprintf(s, sizeof s, "TLE %s  \xC2\xB7  %.1f d old", e, age_d);
+            else snprintf(s, sizeof s, "TLE %s  \xC2\xB7  the nearest to an old week", e);
+            if (!o->home) c = COL_UPLINK;
             chip(state, CLAY_ID("tlechip"), c, s, 0);
         } else {
             chip(state, CLAY_ID("tlechip"), o->loaded == 0 ? COL_FAINT : COL_ERROR, o->loaded == 0 ? "Loading TLE\xE2\x80\xA6" : "No TLE", 0);
@@ -399,7 +402,8 @@ static void pass_list(State *state)
                 timeline_goto(state, (double) p->peak_ms - span * 0.3, (double) p->peak_ms + span * 0.7);
             }
         }
-        if (shown == 0) text(state, o->loaded == 1 ? "No passes above 5\xC2\xB0 this week" : "Waiting for the TLE", FONT_SANS, FS_SMALL, COL_FAINT);
+        if (shown == 0 && o->loaded == 1 && !o->home) text_wrap(state, "An old week's orbit is loaded, to look back: Now brings back the passes to come", FONT_SANS, FS_SMALL, COL_FAINT);
+        else if (shown == 0) text(state, o->loaded == 1 ? "No passes above 5\xC2\xB0 this week" : "Waiting for the TLE", FONT_SANS, FS_SMALL, COL_FAINT);
     }
 }
 
@@ -544,11 +548,20 @@ static void timeline_panel(State *state)
     CLAY(CLAY_ID("tlpanel"), { .layout = { .sizing = { SZ_GROW, SZ_GROW }, .layoutDirection = CLAY_TOP_TO_BOTTOM },
                                .backgroundColor = COL_PANEL, .cornerRadius = CLAY_CORNER_RADIUS(RADIUS), .border = { .color = COL_BORDER, .width = CLAY_BORDER_OUTSIDE(1) } }) {
         float cw = state->screen.css_w - state->ui.left_w - state->ui.right_w - 4 * GAP;
-        CLAY(CLAY_ID("tlhead"), { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .padding = { 14, 10, 10, 2 }, .childGap = 12, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } } }) {
+        CLAY(CLAY_ID("tlhead"), { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .padding = { 14, 10, 10, 2 }, .childGap = 12, .childAlignment = { .y = CLAY_ALIGN_Y_TOP } } }) {
             CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM } }) {
                 text(state, m->plan.title[0] ? m->plan.title : "Untitled plan", FONT_SANS_BOLD, FS_TITLE, COL_TEXT);
+                // An old week's orbit, loaded to look back at the record
+                if (state->orbit.loaded == 1 && !state->orbit.home) {
+                    char a[40], b[40], e[40], s[240];
+                    fmt_local(state->orbit.t0_ms, "%a %d %b", a, sizeof a);
+                    fmt_local(state->orbit.t1_ms, "%a %d %b", b, sizeof b);
+                    fmt_utc(state->orbit.epoch_ms, "%d %b %H:%MZ", e, sizeof e);
+                    snprintf(s, sizeof s, "Looking back: the orbit from %s to %s, from the TLE of %s, the nearest to it \xC2\xB7 Now brings back this week", a, b, e);
+                    text_wrap(state, s, FONT_SANS_SEMI, FS_TINY, COL_UPLINK);
+                }
                 if (bd)
-                    text_wrap(state, "The agenda as it runs: each command once, by its @tssent \xC2\xB7 scroll or drag back for what has run \xC2\xB7 hover a row for the whole command \xC2\xB7 click it to select its activity", FONT_SANS, FS_TINY, COL_FAINT);
+                    text_wrap(state, "What was sent and what is to come: each command once \xC2\xB7 scroll or drag back for the past \xC2\xB7 hover a row for the whole command \xC2\xB7 click it to show it on the timeline and the globe", FONT_SANS, FS_TINY, COL_FAINT);
                 else if (o3)
                     text_wrap(state, "Right-click the track to add an activity there, at the snapped time \xC2\xB7 shift-drag an activity to move it along the track \xC2\xB7 hover a command's label for the whole command \xC2\xB7 drag to turn the globe \xC2\xB7 scroll to zoom where the pointer is \xC2\xB7 scroll sideways or with shift to move along the orbit \xC2\xB7 double-click a pass to make it the uplink", FONT_SANS, FS_TINY, COL_FAINT);
                 else
@@ -558,8 +571,9 @@ static void timeline_panel(State *state)
             if (state->screen.css_w < 1380 && state->orbit.loaded == 1) {
                 double age_d = (double) (now_ms() - state->orbit.epoch_ms) / 86400000.0;
                 char s[48];
-                snprintf(s, sizeof s, "TLE %.1f d old", age_d);
-                chip(state, CLAY_ID("tlechip2"), age_d < 2 ? COL_OK : age_d < 5 ? COL_WARN : COL_ERROR, s, 0);
+                if (state->orbit.home) snprintf(s, sizeof s, "TLE %.1f d old", age_d);
+                else snprintf(s, sizeof s, "Old week's TLE");
+                chip(state, CLAY_ID("tlechip2"), !state->orbit.home ? COL_UPLINK : age_d < 2 ? COL_OK : age_d < 5 ? COL_WARN : COL_ERROR, s, 0);
             }
             if (cw >= 1000) {
                 legend_dot(state, COL_CUSP, "cusp");
@@ -568,16 +582,16 @@ static void timeline_panel(State *state)
                 legend_dot(state, o3 || bd ? COL_TRACK_UMBRA : COL_UMBRA, "umbra");
                 legend_dot(state, COL_UPLINK, "uplink");
             }
+            // The buttons for this view first, then the ones every view has,
+            // the view switch last: those stay put as the view changes
             if (o3 && button(state, CLAY_ID("sunleft"), "Sun at left", BTN_SUBTLE, state->orbit.loaded == 1)) orbit3d_sun_left(state);
             // Once the axis leans, a way to stand it up again
             if (o3 && fabs(state->o3.cam_roll) > 0.01 && button(state, CLAY_ID("northup"), "North up", BTN_SUBTLE, 1)) state->o3.cam_roll = 0.0;
-            CLAY(CLAY_ID("views"), { .layout = { .sizing = { SZ_FIT, SZ_FIT }, .childGap = 3 } }) {
-                if (seg_chip(state, CLAY_ID("vtl"), "Timeline", !o3 && !bd)) set_view(state, 0);
-                if (seg_chip(state, CLAY_ID("v3d"), "3D orbit", o3)) set_view(state, 1);
-                if (seg_chip(state, CLAY_ID("vbd"), "Departures", bd)) set_view(state, 2);
-            }
             if (!bd && button(state, CLAY_ID("zfit"), "Fit plan", BTN_SUBTLE, 1)) timeline_fit_plan(state);
+            if (!bd && button(state, CLAY_ID("zweek"), "Week", BTN_SUBTLE, state->orbit.loaded == 1)) timeline_goto(state, (double) state->orbit.t0_ms, (double) state->orbit.t1_ms);
             if (button(state, CLAY_ID("znow"), "Now", BTN_SUBTLE, 1)) {
+                // This week's orbit again, after an old one
+                record_home(state);
                 if (bd) {
                     board_follow_now(state);
                 } else {
@@ -586,7 +600,11 @@ static void timeline_panel(State *state)
                     timeline_goto(state, t - span * 0.2, t + span * 0.8);
                 }
             }
-            if (!bd && button(state, CLAY_ID("zweek"), "Week", BTN_SUBTLE, state->orbit.loaded == 1)) timeline_goto(state, (double) state->orbit.t0_ms, (double) state->orbit.t1_ms);
+            CLAY(CLAY_ID("views"), { .layout = { .sizing = { SZ_FIT, SZ_FIT }, .childGap = 3 } }) {
+                if (seg_chip(state, CLAY_ID("vtl"), "Timeline", !o3 && !bd)) set_view(state, 0);
+                if (seg_chip(state, CLAY_ID("v3d"), "3D orbit", o3)) set_view(state, 1);
+                if (seg_chip(state, CLAY_ID("vbd"), "Departures", bd)) set_view(state, 2);
+            }
         }
         if (bd) {
             CLAY(CLAY_ID("board"), { .layout = { .sizing = { SZ_GROW, SZ_GROW } }, .custom = { .customData = custom(state, CUSTOM_BOARD, 0, 0, 0, NULL) } }) {}
@@ -1278,7 +1296,7 @@ static void help_body(State *state)
         { "MPI run + crossing", "select the run, then click an auroral crossing or the umbra" },
         { "Double-click a pass", "to make it the uplink pass, in the list, on the timeline or on the 3D track; or right-click it and choose \"Make this the uplink pass\"" },
         { "3D orbit  (O)", "the track over the Earth for the timeline's window. Right-click the track to add an activity there, at the time snapped to the step chosen above it (the half orbit, orbit and day count from the uplink LOS); shift-drag an activity's marker to move it along the track, snapped the same way. Each command, once by its @tssent, is a dot where it runs, labelled with its time and name where there is room (zoom in for more); hover one for the whole command, as on the departures board, and Commands at the globe's top right hides them. Drag turns the globe, scrolling zooms in on what is under the pointer, scrolling sideways or with shift moves along the orbit. Beside ORBITS, \xE2\x80\xB9 \xE2\x80\xBA step an orbit earlier or later and the slider sets how many orbits show (1 to 15), on from the first shown; the \xE2\x80\xB9 \xE2\x80\xBA beside UPLINK step to the pass before or after; Sun at left puts the Sun straight to the left, the Earth's axis leaning by its declination until North up" },
-        { "Departures  (B)", "the agenda as an airport departures board: one row per command, in the order they run, each @tssent once however many copies the agenda sends (the copies are counted beside its @tssent). The time is in split-flap tiles; OVER says what the satellite is over then (the pass, a region it crosses, sunlight or umbra); STATUS counts down to it, NEXT marks the next one, HELD the ones the checks hold back. What has run sits above the red line for now; the board keeps now in sight until you scroll or drag it, and Now brings it back. Hover a row for the whole command, click it to select its activity" },
+        { "Departures  (B)", "what was sent and what is to come, as an airport departures board: one row per command, in the order they run, each once however many copies were sent (counted beside its @tssent). Served by serve.sh, it shows every agenda in rao's pass folders (~/FrontierSat/Operations) with this plan's own commands marked DRAFT; elsewhere this plan alone. The time is in split-flap tiles; FROM gives the pass it went up in or the activity that built it; OVER what the satellite is over then; NEXT marks the next command sent, HELD this plan's when the checks hold them. What is due sits above the red line for now: sent, not confirmed on board. The board keeps now in sight until you scroll, drag or pull its scrollbar; Now brings it back. Hover a row for the whole command; click it to show it on the timeline and the globe, with an old week's orbit from the TLE nearest it" },
         { "Scroll / pinch", "zoom about the pointer; sideways or shift-scroll pans" },
         { "Drag the background", "pan; drag in the week strip to jump" },
         { "F  U  N  W", "fit the plan, the uplink, now, the whole week" },
@@ -1299,7 +1317,7 @@ static void help_body(State *state)
         }
     }
     divider();
-    text_wrap(state, "Everything runs in this page: the orbit (SGP4), the auroral regions (IGRF-14 quasi-dipole), the checks and the agenda are the same C code as mission_planner and simple_sat_ops, compiled to WebAssembly. The only thing it fetches is the latest TLE.",
+    text_wrap(state, "Everything runs in this page: the orbit (SGP4), the auroral regions (IGRF-14 quasi-dipole), the checks and the agenda are the same C code as mission_planner and simple_sat_ops, compiled to WebAssembly. All it fetches is the latest TLE, and from the local server the record of what was sent.",
               FONT_SANS, FS_SMALL, COL_FAINT);
     CLAY_TEXT(strf(state, "Build %s", BUILD_VERSION), tc(FONT_MONO, FS_TINY, COL_FAINT));
 }
@@ -1638,6 +1656,7 @@ static void shortcut(State *state, int key, int shift)
     if (c == 'b' || c == 'B') set_view(state, state->board.open ? 0 : 2);
     if ((c == 'u' || c == 'U') && m->plan.aos_ms) timeline_goto(state, (double) m->plan.aos_ms - 20 * 60000.0, (double) m->plan.los_ms + 60 * 60000.0);
     if (c == 'n' || c == 'N') {
+        record_home(state);
         double span = state->tl.goal_t1 - state->tl.goal_t0;
         double t = (double) now_ms();
         timeline_goto(state, t - span * 0.2, t + span * 0.8);
