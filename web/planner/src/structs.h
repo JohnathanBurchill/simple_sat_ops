@@ -396,6 +396,9 @@ typedef struct
     // press that moves drags the board
     int hover, press, dragging;
     float press_x, press_y, press_scroll;
+    // GetTime() from which the tooltip may show: it hides while the board
+    // scrolls, and comes back once it has been still a moment
+    double tip_at;
 } Board;
 
 typedef struct

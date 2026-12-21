@@ -424,6 +424,8 @@ void board_input(State *state)
     float k = GetFrameTime() * 14.0f;
     b->scroll += (b->goal - b->scroll) * (k > 1 ? 1 : k);
     if (fabsf(b->goal - b->scroll) < 0.3f) b->scroll = b->goal;
+    // Scrolling, by wheel, drag or the ease, hides the tooltip till still
+    if (in->wheel_px_y != 0 || b->dragging || b->goal != b->scroll) b->tip_at = GetTime() + BOARD_TIP_REST_S;
 }
 
 // ---- drawing ------------------------------------------------------------------------------
@@ -666,7 +668,7 @@ void board_draw(State *state, Clay_BoundingBox box)
 void board_draw_overlay(State *state)
 {
     Board *b = &state->board;
-    if (!b->open || b->hover < 0 || b->hover >= state->model.n_cmds || state->ui.modal != MODAL_NONE || state->ui.menu_open) return;
+    if (!b->open || b->hover < 0 || b->hover >= state->model.n_cmds || state->ui.modal != MODAL_NONE || state->ui.menu_open || GetTime() < b->tip_at) return;
     Tip t = { 0 };
     board_cmd_tip(state, &t, b->hover);
     tip_add(&t, COL_FAINT, "%s", state->model.cmds[b->hover].act >= 0 ? "Click to select its activity and show it on the timeline" : "Click to show it on the timeline and the globe");

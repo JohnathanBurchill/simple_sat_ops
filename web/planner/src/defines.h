@@ -102,6 +102,8 @@
 #define BOARD_NOW_GAP 22.0f
 #define BOARD_HEAD_H 50.0f
 #define BOARD_COLS_H 22.0f
+// How long the board must be still before a row's tooltip shows again
+#define BOARD_TIP_REST_S 0.25
 #define FLAP_W 11.0f
 #define FLAP_H 20.0f
 #define FLAP_GAP 1.5f
