@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on the `planner` branch, commit
-`d99ab52` (2026-12-20). This is a working draft.
+`a3fdc95` (2026-12-20). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -2161,7 +2161,7 @@ become the UTC date and `HHMMSS` of the step they belong to.
 
 | Activity | What it sends |
 |----------|---------------|
-| Pass preamble | What the team sends at the start of every pass (its sheets of 28 and 29 November 2026): `TCMD_require_unique_tssent=1` on arrival, then 10 s apart the extended-beacon blob (v5, `9000;5`), the GNSS ring blob (v2, `9000;5`), the 30-day maximum uptime, the MPI's 60 C cut-out off, the ADCS on (run mode 1, then CubeControl and the three wheels), the ADCS time, and the ADCS orbit (`adcs_set_sgp4_orbit_params`) from the planner's TLE. Each step can be switched off. The steps of earlier agendas (the `SSO+` clock sync, the HSE clock, EPS time and UHF logging) are switches too, off. |
+| Pass preamble | What the team sends at the start of every pass (its sheets of 28 and 29 November 2026): `TCMD_require_unique_tssent=1` on arrival, then 10 s apart the extended-beacon blob (v7, `9000;8`, as sent since 18 December), the GNSS ring blob (v2, `9000;5`), the 30-day maximum uptime, the MPI's 60 C cut-out off, the ADCS on (run mode 1, then CubeControl and the three wheels), the ADCS time, and the ADCS orbit (`adcs_set_sgp4_orbit_params`) from the planner's TLE. Each step can be switched off. The steps of earlier agendas (the `SSO+` clock sync, the HSE clock, EPS time and UHF logging) are switches too, off. |
 | Beacon | The extended-beacon blob, the firmware beacon's period or message (41 characters at most), or `agenda_delete_by_name(exec_blob_from_fs)` -- which stops *every* self-rescheduling blob, the GNSS ring as well as the beacon. |
 | ADCS | Run mode, the wheel and CubeControl power preset, estimation parameters, estimation and control modes by name, commanded angles, and SD logging on (the team's `adcs_generic_command(104,...)` preset) or off, in the order the team sets them up. |
 | MPI run | Pointing, the recording (for its Length, 30 s by default; until Stop with a Length of 0) in segments (`on_s`/`off_s`, each segment its own `mpi_data/` file), then the angles back to zero and the SD log stopped. Pointing is `hold`, `fixed` angles (`0,-60,0` by default), a `pitch_scan` of `pitch:seconds` steps, or a `yaw_sweep` (see [Aiming an MPI run](#aiming-an-mpi-run)). `mpi_enable_active_mode` switches the MPI on and waits the 5 s it takes to boot, and each `mpi_disable_active_mode` switches it off, so a run has no power lines. The exception is an MPI command (a configuration): `mpi_5v` and `mpi_12v` come on just before the start, and the command goes once the MPI has booted. A run split into segments has the MPI switched off after each one, so the command reaches only the first; the checks warn of that. |
