@@ -57,6 +57,10 @@
 #define OUT_DIR "/out"
 
 // Layout, in CSS pixels
+// The least page the planner lays out in: a smaller one (zoomed in, or a
+// small window) gets the planner drawn smaller to fit (main.c, layout_zoom)
+#define MIN_LAYOUT_W 1200.0f
+#define MIN_LAYOUT_H 640.0f
 #define TOPBAR_H 56
 #define LEFT_W 268
 #define RIGHT_W 344
@@ -104,6 +108,10 @@
 #define BOARD_COLS_H 22.0f
 // How long the board must be still before a row's tooltip shows again
 #define BOARD_TIP_REST_S 0.25
+// Two commands went up in the same pass when their uplink AOS agree
+// within this (two agendas of one pass can differ by a few seconds);
+// passes are never this close together
+#define SAME_PASS_MS (20LL * 60 * 1000)
 #define FLAP_W 11.0f
 #define FLAP_H 20.0f
 #define FLAP_GAP 1.5f

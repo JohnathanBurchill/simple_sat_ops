@@ -200,6 +200,20 @@ void gfx_triangle(State *state, float x, float y, float size, Clay_Color c)
     DrawTriangle(top, left, right, gfx_color(c));
 }
 
+void gfx_arrow(State *state, float x, float y, float size, float dx, float dy, Clay_Color c)
+{
+    // A triangle centred on (x, y) pointing along (dx, dy), a unit step;
+    // raylib wants the corners counter-clockwise on the screen
+    float d = state->screen.dpr;
+    float h = size * 0.88f;
+    Vector2 tip = { (x + dx * h / 2) * d, (y + dy * h / 2) * d };
+    Vector2 a = { (x - dx * h / 2 - dy * size / 2) * d, (y - dy * h / 2 + dx * size / 2) * d };
+    Vector2 b = { (x - dx * h / 2 + dy * size / 2) * d, (y - dy * h / 2 - dx * size / 2) * d };
+    float cross = (a.x - tip.x) * (b.y - tip.y) - (a.y - tip.y) * (b.x - tip.x);
+    if (cross < 0) DrawTriangle(tip, a, b, gfx_color(c));
+    else DrawTriangle(tip, b, a, gfx_color(c));
+}
+
 static void clip_apply(State *state)
 {
     Screen *s = &state->screen;

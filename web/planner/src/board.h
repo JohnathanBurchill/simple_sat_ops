@@ -20,6 +20,11 @@ void board_draw_overlay(State *state);
 void board_open(State *state, int open);
 // Bring now into sight and keep it there
 void board_follow_now(State *state);
+// Scroll to the first command of the next uplink pass (dir 1), or back to
+// the start of this pass, or the one before when already there (dir -1)
+void board_step_pass(State *state, int dir);
+// Whether the board can scroll that way at all
+int board_can_step(const State *state, int dir);
 // A command's tooltip, for the board and the globe alike: what it is,
 // when it runs and is sent, what built it and where the satellite is
 void board_cmd_tip(State *state, Tip *t, int cmd);

@@ -853,11 +853,31 @@ void timeline_draw(State *state, Clay_BoundingBox box)
     }
     draw_activities(state);
     draw_findings(state);
-    float nx = t_to_x(tl, (double) now_ms());
-    gfx_rect(state, nx - 0.5f, box.y + OVERVIEW_H, 1.5f, bottom - box.y - OVERVIEW_H, COL_NOW);
-    float tag = nx - 15 < x0 ? x0 : nx - 15;
-    gfx_rrect(state, tag, box.y + OVERVIEW_H + AXIS_H - 14, 30, 13, 3, COL_NOW);
-    gfx_text(state, FONT_SANS_BOLD, FS_TINY, tag + 3, box.y + OVERVIEW_H + AXIS_H - 14, COL_TEXT, "NOW", 3);
+    double now = (double) now_ms();
+    float nx = t_to_x(tl, now);
+    float ty = box.y + OVERVIEW_H + AXIS_H - 14;
+    if (nx >= x0 && nx <= x0 + w) {
+        gfx_rect(state, nx - 0.5f, box.y + OVERVIEW_H, 1.5f, bottom - box.y - OVERVIEW_H, COL_NOW);
+        float tag = nx - 15 < x0 ? x0 : nx + 15 > x0 + w ? x0 + w - 30 : nx - 15;
+        gfx_rrect(state, tag, ty, 30, 13, 3, COL_NOW);
+        gfx_text(state, FONT_SANS_BOLD, FS_TINY, tag + 3, ty, COL_TEXT, "NOW", 3);
+    } else {
+        // Now is off to one side: its tag waits at that edge, an arrow
+        // pointing the way, with how far past the edge it is
+        int dir = nx < x0 ? -1 : 1;
+        char d[32];
+        fmt_dur((dir < 0 ? tl->t0 - now : now - tl->t1) / 1000.0, d, sizeof d);
+        float lw = gfx_measure(state, FONT_SANS_BOLD, FS_TINY, "NOW", 3);
+        float dw = gfx_measure(state, FONT_SANS_SEMI, FS_TINY, d, (int) strlen(d));
+        float tw = 15 + lw + 5 + dw + 5;
+        float tag = dir < 0 ? x0 : x0 + w - tw;
+        // The text after the arrow on the left, before it on the right
+        float tx = dir < 0 ? tag + 15 : tag + 5;
+        gfx_rrect(state, tag, ty, tw, 13, 3, COL_NOW);
+        gfx_arrow(state, dir < 0 ? tag + 7.5f : tag + tw - 7.5f, ty + 6.5f, 7, (float) dir, 0, COL_TEXT);
+        gfx_text(state, FONT_SANS_BOLD, FS_TINY, tx, ty, COL_TEXT, "NOW", 3);
+        gfx_text(state, FONT_SANS_SEMI, FS_TINY, tx + lw + 5, ty, col_alpha(COL_TEXT, 0.85f), d, (int) strlen(d));
+    }
     // Where the right-click menu will add
     if (state->ui.menu_open) gfx_rect(state, t_to_x(tl, (double) state->ui.menu_t) - 0.75f, box.y + OVERVIEW_H + AXIS_H, 1.5f, bottom - box.y - OVERVIEW_H - AXIS_H, COL_ACCENT);
     gfx_clip_pop(state);

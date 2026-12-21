@@ -98,7 +98,8 @@ typedef enum
     CUSTOM_IMAGE_FIT,
     CUSTOM_ORBIT3D,
     CUSTOM_SLIDER,
-    CUSTOM_BOARD
+    CUSTOM_BOARD,
+    CUSTOM_ARROW
 } CustomKind;
 
 // What a time picked on the 3D orbit's track rounds to: the clock steps

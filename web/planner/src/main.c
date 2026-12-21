@@ -30,14 +30,28 @@ static void clay_error(Clay_ErrorData e)
     printf("clay: %.*s\n", (int) e.errorText.length, e.errorText.chars);
 }
 
+// The planner lays itself out in its own pixels: CSS pixels, unless the page
+// is too small for it (zoomed in, or a small window), when it takes more of
+// them and is drawn smaller to fit. The steps keep a window being resized
+// from rasterising the fonts afresh every frame.
+static float layout_zoom(const float *v)
+{
+    float z = fminf(v[0] / MIN_LAYOUT_W, v[1] / MIN_LAYOUT_H);
+    if (z >= 1.0f) return 1.0f;
+    z = floorf(z * 64.0f) / 64.0f;
+    return z < 1.0f / 64.0f ? 1.0f / 64.0f : z;
+}
+
 static void sync_screen(State *state, const float *v)
 {
     Screen *s = &state->screen;
-    float dpr = v[2];
-    if (dpr < 1.0f) dpr = 1.0f;
-    if (dpr > 3.0f) dpr = 3.0f;
-    int fw = (int) lroundf(v[0] * dpr), fh = (int) lroundf(v[1] * dpr);
-    if (fabsf(dpr - s->dpr) > 0.01f) {
+    // The canvas backs every device pixel at every browser zoom: its
+    // size in CSS pixels shrinks as the pixel ratio grows
+    float page_dpr = v[2] > 0.0f ? v[2] : 1.0f;
+    float zoom = layout_zoom(v);
+    float dpr = page_dpr * zoom;
+    int fw = (int) lroundf(v[0] * page_dpr), fh = (int) lroundf(v[1] * page_dpr);
+    if (dpr != s->dpr) {
         s->dpr = dpr;
         gfx_fonts_flush(state);
         Clay_ResetMeasureTextCache();
@@ -47,8 +61,9 @@ static void sync_screen(State *state, const float *v)
         s->fb_w = fw;
         s->fb_h = fh;
     }
-    s->css_w = v[0];
-    s->css_h = v[1];
+    s->zoom = zoom;
+    s->css_w = v[0] / zoom;
+    s->css_h = v[1] / zoom;
 }
 
 static void read_input(State *state, const float *v)
@@ -73,18 +88,20 @@ static void read_input(State *state, const float *v)
         in->down = down;
     }
     // A press is placed where the pointer went down, even when it has
-    // moved on since
-    in->x = in->pressed ? v[11] : v[3];
-    in->y = in->pressed ? v[12] : v[4];
-    in->wheel_px_x = v[6];
-    in->wheel_px_y = v[7];
+    // moved on since. The page gives CSS pixels; the planner works in its
+    // own (sync_screen).
+    float z = state->screen.zoom;
+    in->x = (in->pressed ? v[11] : v[3]) / z;
+    in->y = (in->pressed ? v[12] : v[4]) / z;
+    in->wheel_px_x = v[6] / z;
+    in->wheel_px_y = v[7] / z;
     // Right and later are positive sideways; up (zoom in) is positive
     in->wheel_x = v[6] / WHEEL_NOTCH_PX;
     in->wheel_y = -v[7] / WHEEL_NOTCH_PX;
     in->ctrl = v[8] > 0.5f;
     in->right_pressed = v[13] > 0.5f;
-    in->right_x = v[14];
-    in->right_y = v[15];
+    in->right_x = v[14] / z;
+    in->right_y = v[15] / z;
     // Shift as the pointer last saw it, or as the keyboard has it
     in->shift = v[16] > 0.5f || IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
     in->taken = 0;
@@ -218,12 +235,15 @@ int main(void)
     mkdir("/in", 0777);
     float v[INPUT_SLOTS] = { 0 };
     js_frame_input(v);
-    float dpr = v[2] < 1.0f ? 1.0f : v[2] > 3.0f ? 3.0f : v[2];
-    state->screen.dpr = dpr;
-    state->screen.css_w = v[0];
-    state->screen.css_h = v[1];
-    state->screen.fb_w = (int) lroundf(v[0] * dpr);
-    state->screen.fb_h = (int) lroundf(v[1] * dpr);
+    // As sync_screen has it, before there is a window to resize
+    float page_dpr = v[2] > 0.0f ? v[2] : 1.0f;
+    float zoom = layout_zoom(v);
+    state->screen.zoom = zoom;
+    state->screen.dpr = page_dpr * zoom;
+    state->screen.css_w = v[0] / zoom;
+    state->screen.css_h = v[1] / zoom;
+    state->screen.fb_w = (int) lroundf(v[0] * page_dpr);
+    state->screen.fb_h = (int) lroundf(v[1] * page_dpr);
     SetTraceLogLevel(LOG_NONE);
     SetConfigFlags(FLAG_MSAA_4X_HINT);
     InitWindow(state->screen.fb_w, state->screen.fb_h, "FrontierSat Mission Planner");

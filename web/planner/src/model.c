@@ -543,6 +543,37 @@ static void merge_record(State *state, int np)
     }
 }
 
+// Marks each command that is the first, in the order they run, to have
+// gone up in its pass: where the departures board's pass buttons stop. A
+// pass's stragglers, run after a later pass's commands, are not marked.
+static void mark_pass_firsts(State *state)
+{
+    PlanModel *m = &state->model;
+    const Record *r = &state->record;
+    // The passes seen so far, by uplink AOS, in order
+    long long *seen = malloc((size_t) (r->n_agendas + 1) * sizeof *seen);
+    if (seen == NULL) return;
+    int n_seen = 0;
+    for (int i = 0; i < m->n_cmds; i++) {
+        Cmd *c = &m->cmds[i];
+        long long aos = c->rec >= 0 ? r->agendas[r->lines[c->rec].agenda].aos_ms : m->plan.aos_ms;
+        int lo = 0, hi = n_seen;
+        while (lo < hi) {
+            int mid = (lo + hi) / 2;
+            if (seen[mid] < aos) lo = mid + 1;
+            else hi = mid;
+        }
+        int known = (lo < n_seen && seen[lo] - aos < SAME_PASS_MS) || (lo > 0 && aos - seen[lo - 1] < SAME_PASS_MS);
+        c->pass_first = !known;
+        if (!known && n_seen <= r->n_agendas) {
+            memmove(seen + lo + 1, seen + lo, (size_t) (n_seen - lo) * sizeof *seen);
+            seen[lo] = aos;
+            n_seen++;
+        }
+    }
+    free(seen);
+}
+
 // The commands as they run: the entries gathered by @tssent, ordered by
 // when they run, among the record's
 static void compute_cmds(State *state, int built)
@@ -589,6 +620,7 @@ static void compute_cmds(State *state, int built)
     free(k);
     qsort(m->cmds, (size_t) m->n_cmds, sizeof *m->cmds, by_run);
     if (state->record.n_cmds > 0) merge_record(state, m->n_cmds);
+    mark_pass_firsts(state);
 }
 
 void model_recompute(State *state)

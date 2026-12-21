@@ -164,6 +164,23 @@ static int button(State *state, Clay_ElementId id, const char *label, ButtonStyl
     return enabled && clicked(state, id);
 }
 
+// A subtle button with an arrow drawn in it, pointing along (dx, dy):
+// the fonts have no arrows
+static int arrow_button(State *state, Clay_ElementId id, int dx, int dy, int enabled)
+{
+    int hov = enabled && hovered(state, id, CURSOR_POINTER);
+    Clay_Color bg = hov ? COL_CARD_HI : COL_CARD, border = COL_BORDER;
+    if (!enabled) {
+        bg = col_alpha(bg, 0.4f);
+        border = col_alpha(border, 0.4f);
+    }
+    CLAY(id, { .layout = { .sizing = { SZ_FIXED(30), SZ_FIXED(26) } }, .backgroundColor = bg, .cornerRadius = CLAY_CORNER_RADIUS(7),
+               .border = { .color = border, .width = CLAY_BORDER_OUTSIDE(1) } }) {
+        CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_GROW } }, .custom = { .customData = custom(state, CUSTOM_ARROW, dx, dy, (float) enabled, NULL) } }) {}
+    }
+    return enabled && clicked(state, id);
+}
+
 static void spacer(void)
 {
     CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIXED(1) } } }) {}
@@ -492,43 +509,93 @@ static void step_uplink(State *state, int dir)
     ui_toast(state, COL_UPLINK, "Uplink pass set: %s, %.0f\xC2\xB0", t, p->max_el);
 }
 
-// Under the 3D orbit view's header: what a time picked on the track snaps
-// to, a step along the orbit, and the uplink pass, a step either way
-static void orbit3d_bar(State *state)
+// Widths as Clay lays them out, to choose what shares a row: a label, a
+// subtle button's (button) and a choice's (seg_chip, lit, the wider)
+static float label_w(State *state, int font, int size, const char *s)
+{
+    return gfx_measure(state, font, size, s, (int) strlen(s));
+}
+
+static float subtle_w(State *state, const char *s)
+{
+    return label_w(state, FONT_SANS_SEMI, FS_SMALL, s) + 24;
+}
+
+static float seg_w(State *state, const char *s)
+{
+    return label_w(state, FONT_SANS_BOLD, FS_SMALL, s) + 16;
+}
+
+// The middle panel's width
+static float center_w(State *state)
+{
+    return state->screen.css_w - state->ui.left_w - state->ui.right_w - 4 * GAP;
+}
+
+static void o3_snaps(State *state)
 {
     Orbit3d *v = &state->o3;
+    text(state, "SNAP", FONT_SANS_BOLD, FS_TINY, COL_FAINT);
+    CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIXED(4), SZ_FIXED(1) } } }) {}
+    for (int k = 0; k < SNAP_COUNT; k++)
+        if (seg_chip(state, CLAY_IDI("snap", k), orbit3d_snap_label((SnapStep) k), (int) v->snap == k)) v->snap = (SnapStep) k;
+}
+
+// The arrows step the stretch shown an orbit; the slider sets how many
+// orbits it covers, on from its first. Then the uplink pass, a step
+// either way.
+static void o3_steps(State *state, const char *uplink)
+{
     PlanModel *m = &state->model;
     int loaded = state->orbit.loaded == 1;
+    long long per = orbit3d_period_ms(state);
+    text(state, "ORBITS", FONT_SANS_BOLD, FS_TINY, COL_FAINT);
+    if (button(state, CLAY_ID("o3prev"), "\xE2\x80\xB9", BTN_SUBTLE, per > 0)) orbit3d_step(state, -1);
+    if (button(state, CLAY_ID("o3next"), "\xE2\x80\xBA", BTN_SUBTLE, per > 0)) orbit3d_step(state, 1);
+    int shown = orbit3d_orbits(state);
+    int want = slider(state, CLAY_ID("o3count"), shown, 1, O3_MAX_ORBITS, 72, &state->ui.orbits_drag);
+    if (per > 0 && want != shown) orbit3d_set_orbits(state, want);
+    CLAY_TEXT(strf(state, "%d", want), tc(FONT_SANS_SEMI, FS_SMALL, COL_MUTED));
+    CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIXED(10), SZ_FIXED(1) } } }) {}
+    text(state, "UPLINK", FONT_SANS_BOLD, FS_TINY, COL_FAINT);
+    if (button(state, CLAY_ID("upprev"), "\xE2\x80\xB9", BTN_SUBTLE, loaded)) step_uplink(state, -1);
+    text(state, uplink, FONT_SANS_SEMI, FS_SMALL, m->plan.aos_ms ? COL_UPLINK : COL_FAINT);
+    if (button(state, CLAY_ID("upnext"), "\xE2\x80\xBA", BTN_SUBTLE, loaded)) step_uplink(state, 1);
+}
+
+// Under the 3D orbit view's header: what a time picked on the track snaps
+// to, a step along the orbit, and the uplink pass, on one row when they
+// fit and on two when they do not
+static void orbit3d_bar(State *state)
+{
+    PlanModel *m = &state->model;
+    char s[64] = "none";
+    if (m->plan.aos_ms) {
+        char t[32];
+        fmt_local(m->plan.aos_ms, "%a %d %b %H:%M L", t, sizeof t);
+        int pi = orbit_pass_at(state, m->plan.aos_ms);
+        if (pi >= 0) snprintf(s, sizeof s, "%s  %.0f\xC2\xB0", t, state->orbit.passes[pi].max_el);
+        else snprintf(s, sizeof s, "%s", t);
+    }
+    float snaps = label_w(state, FONT_SANS_BOLD, FS_TINY, "SNAP") + 8;
+    for (int k = 0; k < SNAP_COUNT; k++) snaps += seg_w(state, orbit3d_snap_label((SnapStep) k)) + 4;
+    float arrow = subtle_w(state, "\xE2\x80\xB9") + 4;
+    float steps = label_w(state, FONT_SANS_BOLD, FS_TINY, "ORBITS") + 2 * arrow + 76 + label_w(state, FONT_SANS_SEMI, FS_SMALL, "88") + 18
+                  + label_w(state, FONT_SANS_BOLD, FS_TINY, "UPLINK") + 2 * arrow + label_w(state, FONT_SANS_SEMI, FS_SMALL, s) + 8;
+    int one_row = 24 + snaps + 16 + steps <= center_w(state);
     CLAY(CLAY_ID("o3bar"), { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .padding = { 14, 10, 6, 2 }, .childGap = 4, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } },
                              .clip = { .horizontal = true } }) {
-        text(state, "SNAP", FONT_SANS_BOLD, FS_TINY, COL_FAINT);
-        CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIXED(4), SZ_FIXED(1) } } }) {}
-        for (int k = 0; k < SNAP_COUNT; k++)
-            if (seg_chip(state, CLAY_IDI("snap", k), orbit3d_snap_label((SnapStep) k), (int) v->snap == k)) v->snap = (SnapStep) k;
-        spacer();
-        long long per = orbit3d_period_ms(state);
-        // The arrows step the stretch shown an orbit; the slider sets how
-        // many orbits it covers, on from its first
-        text(state, "ORBITS", FONT_SANS_BOLD, FS_TINY, COL_FAINT);
-        if (button(state, CLAY_ID("o3prev"), "\xE2\x80\xB9", BTN_SUBTLE, per > 0)) orbit3d_step(state, -1);
-        if (button(state, CLAY_ID("o3next"), "\xE2\x80\xBA", BTN_SUBTLE, per > 0)) orbit3d_step(state, 1);
-        int shown = orbit3d_orbits(state);
-        int want = slider(state, CLAY_ID("o3count"), shown, 1, O3_MAX_ORBITS, 72, &state->ui.orbits_drag);
-        if (per > 0 && want != shown) orbit3d_set_orbits(state, want);
-        CLAY_TEXT(strf(state, "%d", want), tc(FONT_SANS_SEMI, FS_SMALL, COL_MUTED));
-        CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIXED(10), SZ_FIXED(1) } } }) {}
-        text(state, "UPLINK", FONT_SANS_BOLD, FS_TINY, COL_FAINT);
-        if (button(state, CLAY_ID("upprev"), "\xE2\x80\xB9", BTN_SUBTLE, loaded)) step_uplink(state, -1);
-        char s[64] = "none";
-        if (m->plan.aos_ms) {
-            char t[32];
-            fmt_local(m->plan.aos_ms, "%a %d %b %H:%M L", t, sizeof t);
-            int pi = orbit_pass_at(state, m->plan.aos_ms);
-            if (pi >= 0) snprintf(s, sizeof s, "%s  %.0f\xC2\xB0", t, state->orbit.passes[pi].max_el);
-            else snprintf(s, sizeof s, "%s", t);
+        o3_snaps(state);
+        if (one_row) {
+            spacer();
+            o3_steps(state, s);
         }
-        text(state, s, FONT_SANS_SEMI, FS_SMALL, m->plan.aos_ms ? COL_UPLINK : COL_FAINT);
-        if (button(state, CLAY_ID("upnext"), "\xE2\x80\xBA", BTN_SUBTLE, loaded)) step_uplink(state, 1);
+    }
+    if (!one_row) {
+        CLAY(CLAY_ID("o3bar2"), { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .padding = { 14, 10, 4, 2 }, .childGap = 4, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } },
+                                  .clip = { .horizontal = true } }) {
+            o3_steps(state, s);
+        }
     }
 }
 
@@ -540,6 +607,27 @@ static void set_view(State *state, int view)
     if ((view == 2) != state->board.open) board_open(state, view == 2);
 }
 
+// The header's buttons for the view shown (timeline_panel)
+static void view_buttons(State *state, int o3, int bd, int north_up)
+{
+    // A switch: the Earth's axis held upright in the plane of the screen
+    if (o3 && seg_chip(state, CLAY_ID("axisv"), "Axis vertical", state->o3.axis_lock)) orbit3d_set_axis_lock(state, !state->o3.axis_lock);
+    if (o3 && button(state, CLAY_ID("sunleft"), "Sun at left", BTN_SUBTLE, state->orbit.loaded == 1)) orbit3d_sun_left(state);
+    // Once the axis leans, a way to stand it up again
+    if (north_up && button(state, CLAY_ID("northup"), "North up", BTN_SUBTLE, 1)) state->o3.cam_roll = 0.0;
+    if (!bd && button(state, CLAY_ID("zfit"), "Fit plan", BTN_SUBTLE, 1)) timeline_fit_plan(state);
+    if (!bd && button(state, CLAY_ID("zweek"), "Week", BTN_SUBTLE, state->orbit.loaded == 1)) timeline_goto(state, (double) state->orbit.t0_ms, (double) state->orbit.t1_ms);
+    // The board, a pass's commands at a time
+    if (bd) {
+        CLAY_AUTO_ID({ .layout = { .childGap = 4, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } } }) {
+            text(state, "PASS", FONT_SANS_BOLD, FS_TINY, COL_FAINT);
+            CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIXED(2), SZ_FIXED(1) } } }) {}
+            if (arrow_button(state, CLAY_ID("bdup"), 0, -1, board_can_step(state, -1))) board_step_pass(state, -1);
+            if (arrow_button(state, CLAY_ID("bddown"), 0, 1, board_can_step(state, 1))) board_step_pass(state, 1);
+        }
+    }
+}
+
 static void timeline_panel(State *state)
 {
     PlanModel *m = &state->model;
@@ -547,68 +635,90 @@ static void timeline_panel(State *state)
     int o3 = state->o3.open && !bd;
     CLAY(CLAY_ID("tlpanel"), { .layout = { .sizing = { SZ_GROW, SZ_GROW }, .layoutDirection = CLAY_TOP_TO_BOTTOM },
                                .backgroundColor = COL_PANEL, .cornerRadius = CLAY_CORNER_RADIUS(RADIUS), .border = { .color = COL_BORDER, .width = CLAY_BORDER_OUTSIDE(1) } }) {
-        float cw = state->screen.css_w - state->ui.left_w - state->ui.right_w - 4 * GAP;
-        CLAY(CLAY_ID("tlhead"), { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .padding = { 14, 10, 10, 2 }, .childGap = 12, .childAlignment = { .y = CLAY_ALIGN_Y_TOP } } }) {
-            CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM } }) {
-                text(state, m->plan.title[0] ? m->plan.title : "Untitled plan", FONT_SANS_BOLD, FS_TITLE, COL_TEXT);
-                // An old week's orbit, loaded to look back at the record
-                if (state->orbit.loaded == 1 && !state->orbit.home) {
-                    char a[40], b[40], e[40], s[240];
-                    fmt_local(state->orbit.t0_ms, "%a %d %b", a, sizeof a);
-                    fmt_local(state->orbit.t1_ms, "%a %d %b", b, sizeof b);
-                    fmt_utc(state->orbit.epoch_ms, "%d %b %H:%MZ", e, sizeof e);
-                    snprintf(s, sizeof s, "Looking back: the orbit from %s to %s, from the TLE of %s, the nearest to it \xC2\xB7 Now brings back this week", a, b, e);
-                    text_wrap(state, s, FONT_SANS_SEMI, FS_TINY, COL_UPLINK);
+        float cw = center_w(state);
+        // The header's row: the title, then the buttons, the view switch
+        // last, where it stays as the view changes. This view's own buttons
+        // drop to a row of their own when they do not fit beside the rest,
+        // and the legend shows only where it fits.
+        const char *title = m->plan.title[0] ? m->plan.title : "Untitled plan";
+        int tle_chip = state->screen.css_w < 1380 && state->orbit.loaded == 1;
+        int north_up = o3 && !state->o3.axis_lock && fabs(state->o3.cam_roll) > 0.01;
+        float row = 24 + fminf(label_w(state, FONT_SANS_BOLD, FS_TITLE, title), 220) + 12 + subtle_w(state, "Now") + 12
+                    + seg_w(state, "Timeline") + seg_w(state, "3D orbit") + seg_w(state, "Departures") + 6;
+        if (tle_chip) row += label_w(state, FONT_SANS_SEMI, FS_SMALL, "TLE 10.0 d old") + 37 + 12;
+        float own = 0;
+        if (o3) own += seg_w(state, "Axis vertical") + subtle_w(state, "Sun at left") + 24;
+        if (north_up) own += subtle_w(state, "North up") + 12;
+        if (!bd) own += subtle_w(state, "Fit plan") + subtle_w(state, "Week") + 24;
+        if (bd) own += label_w(state, FONT_SANS_BOLD, FS_TINY, "PASS") + 6 + 4 + 30 + 4 + 30 + 12;
+        int own_below = row + own > cw;
+        if (!own_below) row += own;
+        static const char *const LEGEND[5] = { "cusp", "aurora", "STEVE", "umbra", "uplink" };
+        float legend_w = 0;
+        for (int k = 0; k < 5; k++) legend_w += label_w(state, FONT_SANS, FS_TINY, LEGEND[k]) + 15 + 12;
+        int legend = cw >= 1000 && row + legend_w <= cw;
+        CLAY(CLAY_ID("tlhead"), { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .padding = { 14, 10, 10, 2 }, .childGap = 6, .layoutDirection = CLAY_TOP_TO_BOTTOM } }) {
+            CLAY(CLAY_ID("tlrow"), { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .childGap = 12, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } } }) {
+                // A long title is cut short rather than push the buttons off
+                CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT } }, .clip = { .horizontal = true } }) {
+                    text(state, title, FONT_SANS_BOLD, FS_TITLE, COL_TEXT);
                 }
-                if (bd)
-                    text_wrap(state, "What was sent and what is to come: each command once \xC2\xB7 scroll or drag back for the past \xC2\xB7 hover a row for the whole command \xC2\xB7 click it to show it on the timeline and the globe", FONT_SANS, FS_TINY, COL_FAINT);
-                else if (o3)
-                    text_wrap(state, "Right-click the track to add an activity there, at the snapped time \xC2\xB7 shift-drag an activity to move it along the track \xC2\xB7 hover a command's label for the whole command \xC2\xB7 drag to turn the globe \xC2\xB7 scroll to zoom where the pointer is \xC2\xB7 scroll sideways or with shift to move along the orbit \xC2\xB7 double-click a pass to make it the uplink", FONT_SANS, FS_TINY, COL_FAINT);
-                else
-                    text_wrap(state, "Right-click to add an activity there \xC2\xB7 scroll to zoom \xC2\xB7 drag to pan \xC2\xB7 drag a block to move it \xC2\xB7 select an MPI run, then click a crossing to snap it", FONT_SANS, FS_TINY, COL_FAINT);
-            }
-            // The elements' age lives here when the top bar has no room
-            if (state->screen.css_w < 1380 && state->orbit.loaded == 1) {
-                double age_d = (double) (now_ms() - state->orbit.epoch_ms) / 86400000.0;
-                char s[48];
-                if (state->orbit.home) snprintf(s, sizeof s, "TLE %.1f d old", age_d);
-                else snprintf(s, sizeof s, "Old week's TLE");
-                chip(state, CLAY_ID("tlechip2"), !state->orbit.home ? COL_UPLINK : age_d < 2 ? COL_OK : age_d < 5 ? COL_WARN : COL_ERROR, s, 0);
-            }
-            if (cw >= 1000) {
-                legend_dot(state, COL_CUSP, "cusp");
-                legend_dot(state, COL_AURORA, "aurora");
-                legend_dot(state, COL_STEVE, "STEVE");
-                legend_dot(state, o3 || bd ? COL_TRACK_UMBRA : COL_UMBRA, "umbra");
-                legend_dot(state, COL_UPLINK, "uplink");
-            }
-            // The buttons for this view first, then the ones every view has,
-            // the view switch last: those stay put as the view changes
-            // A switch: the Earth's axis held upright in the plane of the screen
-            if (o3 && seg_chip(state, CLAY_ID("axisv"), "Axis vertical", state->o3.axis_lock)) orbit3d_set_axis_lock(state, !state->o3.axis_lock);
-            if (o3 && button(state, CLAY_ID("sunleft"), "Sun at left", BTN_SUBTLE, state->orbit.loaded == 1)) orbit3d_sun_left(state);
-            // Once the axis leans, a way to stand it up again
-            if (o3 && !state->o3.axis_lock && fabs(state->o3.cam_roll) > 0.01 && button(state, CLAY_ID("northup"), "North up", BTN_SUBTLE, 1)) state->o3.cam_roll = 0.0;
-            if (!bd && button(state, CLAY_ID("zfit"), "Fit plan", BTN_SUBTLE, 1)) timeline_fit_plan(state);
-            if (!bd && button(state, CLAY_ID("zweek"), "Week", BTN_SUBTLE, state->orbit.loaded == 1)) timeline_goto(state, (double) state->orbit.t0_ms, (double) state->orbit.t1_ms);
-            if (button(state, CLAY_ID("znow"), "Now", BTN_SUBTLE, 1)) {
-                // This week's orbit again, after an old one
-                record_home(state);
-                // The globe turned to the satellite, where it is now
-                orbit3d_face_now(state);
-                if (bd) {
-                    board_follow_now(state);
-                } else {
-                    double span = state->tl.goal_t1 - state->tl.goal_t0;
-                    double t = (double) now_ms();
-                    timeline_goto(state, t - span * 0.2, t + span * 0.8);
+                // The elements' age lives here when the top bar has no room
+                if (tle_chip) {
+                    double age_d = (double) (now_ms() - state->orbit.epoch_ms) / 86400000.0;
+                    char s[48];
+                    if (state->orbit.home) snprintf(s, sizeof s, "TLE %.1f d old", age_d);
+                    else snprintf(s, sizeof s, "Old week's TLE");
+                    chip(state, CLAY_ID("tlechip2"), !state->orbit.home ? COL_UPLINK : age_d < 2 ? COL_OK : age_d < 5 ? COL_WARN : COL_ERROR, s, 0);
+                }
+                if (legend) {
+                    legend_dot(state, COL_CUSP, LEGEND[0]);
+                    legend_dot(state, COL_AURORA, LEGEND[1]);
+                    legend_dot(state, COL_STEVE, LEGEND[2]);
+                    legend_dot(state, o3 || bd ? COL_TRACK_UMBRA : COL_UMBRA, LEGEND[3]);
+                    legend_dot(state, COL_UPLINK, LEGEND[4]);
+                }
+                if (!own_below) view_buttons(state, o3, bd, north_up);
+                if (button(state, CLAY_ID("znow"), "Now", BTN_SUBTLE, 1)) {
+                    // This week's orbit again, after an old one
+                    record_home(state);
+                    // The globe turned to the satellite, where it is now
+                    orbit3d_face_now(state);
+                    if (bd) {
+                        board_follow_now(state);
+                    } else {
+                        double span = state->tl.goal_t1 - state->tl.goal_t0;
+                        double t = (double) now_ms();
+                        timeline_goto(state, t - span * 0.2, t + span * 0.8);
+                    }
+                }
+                CLAY(CLAY_ID("views"), { .layout = { .sizing = { SZ_FIT, SZ_FIT }, .childGap = 3 } }) {
+                    if (seg_chip(state, CLAY_ID("vtl"), "Timeline", !o3 && !bd)) set_view(state, 0);
+                    if (seg_chip(state, CLAY_ID("v3d"), "3D orbit", o3)) set_view(state, 1);
+                    if (seg_chip(state, CLAY_ID("vbd"), "Departures", bd)) set_view(state, 2);
                 }
             }
-            CLAY(CLAY_ID("views"), { .layout = { .sizing = { SZ_FIT, SZ_FIT }, .childGap = 3 } }) {
-                if (seg_chip(state, CLAY_ID("vtl"), "Timeline", !o3 && !bd)) set_view(state, 0);
-                if (seg_chip(state, CLAY_ID("v3d"), "3D orbit", o3)) set_view(state, 1);
-                if (seg_chip(state, CLAY_ID("vbd"), "Departures", bd)) set_view(state, 2);
+            if (own_below) {
+                CLAY(CLAY_ID("tlrow2"), { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .childGap = 12, .childAlignment = { .x = CLAY_ALIGN_X_RIGHT, .y = CLAY_ALIGN_Y_CENTER } } }) {
+                    view_buttons(state, o3, bd, north_up);
+                }
             }
+            // An old week's orbit, loaded to look back at the record
+            if (state->orbit.loaded == 1 && !state->orbit.home) {
+                char a[40], b[40], e[40], s[240];
+                fmt_local(state->orbit.t0_ms, "%a %d %b", a, sizeof a);
+                fmt_local(state->orbit.t1_ms, "%a %d %b", b, sizeof b);
+                fmt_utc(state->orbit.epoch_ms, "%d %b %H:%MZ", e, sizeof e);
+                snprintf(s, sizeof s, "Looking back: the orbit from %s to %s, from the TLE of %s, the nearest to it \xC2\xB7 Now brings back this week", a, b, e);
+                text_wrap(state, s, FONT_SANS_SEMI, FS_TINY, COL_UPLINK);
+            }
+            // What the view does, across the panel's width
+            if (bd)
+                text_wrap(state, "What was sent and what is to come: each command once \xC2\xB7 scroll or drag back for the past \xC2\xB7 hover a row for the whole command \xC2\xB7 click it to show it on the timeline and the globe", FONT_SANS, FS_TINY, COL_FAINT);
+            else if (o3)
+                text_wrap(state, "Right-click the track to add an activity there, at the snapped time \xC2\xB7 shift-drag an activity to move it along the track \xC2\xB7 hover a command's label for the whole command \xC2\xB7 drag to turn the globe \xC2\xB7 scroll to zoom where the pointer is \xC2\xB7 scroll sideways or with shift to move along the orbit \xC2\xB7 double-click a pass to make it the uplink", FONT_SANS, FS_TINY, COL_FAINT);
+            else
+                text_wrap(state, "Right-click to add an activity there \xC2\xB7 scroll to zoom \xC2\xB7 drag to pan \xC2\xB7 drag a block to move it \xC2\xB7 select an MPI run, then click a crossing to snap it", FONT_SANS, FS_TINY, COL_FAINT);
         }
         if (bd) {
             CLAY(CLAY_ID("board"), { .layout = { .sizing = { SZ_GROW, SZ_GROW } }, .custom = { .customData = custom(state, CUSTOM_BOARD, 0, 0, 0, NULL) } }) {}
@@ -688,7 +798,9 @@ static void bottom_panel(State *state)
 {
     PlanModel *m = &state->model;
     Ui *u = &state->ui;
-    CLAY(CLAY_ID("bottom"), { .layout = { .sizing = { SZ_GROW, SZ_FIXED(BOTTOM_H) }, .layoutDirection = CLAY_TOP_TO_BOTTOM },
+    // Shorter on a short page, to leave the view above it room
+    float h = fminf(BOTTOM_H, fmaxf(180.0f, 0.3f * state->screen.css_h));
+    CLAY(CLAY_ID("bottom"), { .layout = { .sizing = { SZ_GROW, SZ_FIXED(h) }, .layoutDirection = CLAY_TOP_TO_BOTTOM },
                               .backgroundColor = COL_PANEL, .cornerRadius = CLAY_CORNER_RADIUS(RADIUS), .border = { .color = COL_BORDER, .width = CLAY_BORDER_OUTSIDE(1) } }) {
         CLAY(CLAY_ID("tabs"), { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .padding = { 10, 10, 8, 6 }, .childGap = 4, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } } }) {
             for (int t = 0; t < TAB_COUNT; t++) {
@@ -1250,7 +1362,9 @@ static void publish_copy_hot(State *state)
         int ok = u->copy_ok[k] && !u->menu_open && (u->modal == MODAL_NONE) == (k != COPY_SLOT_PICTURE);
         Clay_ElementData d = { 0 };
         if (ok) d = Clay_GetElementData(ids[k]);
-        if (ok && d.found) js_set_copy_hot(k, d.boundingBox.x, d.boundingBox.y, d.boundingBox.width, d.boundingBox.height);
+        // The page tests presses in CSS pixels
+        float z = state->screen.zoom;
+        if (ok && d.found) js_set_copy_hot(k, d.boundingBox.x * z, d.boundingBox.y * z, d.boundingBox.width * z, d.boundingBox.height * z);
         else js_set_copy_hot(k, 0, 0, 0, 0);
     }
 }
@@ -1859,6 +1973,9 @@ void ui_draw_custom(State *state, void *data, Clay_BoundingBox b)
             gfx_circle(state, kx, cy, 5.5f, COL_ACCENT);
             break;
         }
+        case CUSTOM_ARROW:
+            gfx_arrow(state, b.x + b.width / 2, b.y + b.height / 2, 9, (float) c->a, (float) c->b, c->value > 0.5f ? COL_MUTED : COL_FAINT);
+            break;
         case CUSTOM_TOGGLE: {
             int on = c->a;
             gfx_rrect(state, b.x, b.y, b.width, b.height, b.height / 2, on ? COL_ACCENT : COL_BORDER);

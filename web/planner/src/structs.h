@@ -15,9 +15,13 @@
 
 typedef struct
 {
-    // The page's size in CSS pixels, and device pixels per CSS pixel
+    // The page's size in the planner's own pixels, and device pixels per
+    // one of them. They are CSS pixels unless the page is too small for
+    // the planner (MIN_LAYOUT_W, MIN_LAYOUT_H): then zoom, CSS pixels per
+    // planner pixel, is below 1 and the planner is drawn smaller to fit.
     float css_w, css_h;
     float dpr;
+    float zoom;
     int fb_w, fb_h;
     // Nested clip rectangles, CSS pixels, applied as their intersection
     float clip[16][4];
@@ -112,6 +116,9 @@ typedef struct
     // Its first line in the record (or -1), and how many agendas sent it
     // and which of the board's two tints its agenda's run of rows takes
     int rec, agendas, band;
+    // 1 when it is the first, in the order they run, to have gone up in its
+    // pass (model.c, mark_pass_firsts)
+    int pass_first;
     // When it runs: its @tsexec, or the uplink AOS when it runs on arrival
     long long t;
     // The activity that built it, or -1

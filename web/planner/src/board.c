@@ -295,6 +295,51 @@ void board_cmd_tip(State *state, Tip *t, int cmd)
     if (g) tip_add(t, COL_FAINT, "%s", "sent, by rao's record; not confirmed on board");
 }
 
+// The first row whose top is in sight where the board is heading
+static int top_row(const State *state, int n_past)
+{
+    const PlanModel *m = &state->model;
+    float g = state->board.goal - 1.0f;
+    int i = g <= 0 ? 0 : (int) ceilf(g / BOARD_ROW_H);
+    if (i >= n_past) {
+        int k = g - BOARD_NOW_GAP <= 0 ? 0 : (int) ceilf((g - BOARD_NOW_GAP) / BOARD_ROW_H);
+        i = k > n_past ? k : n_past;
+    }
+    return i < m->n_cmds ? i : m->n_cmds - 1;
+}
+
+// Down (dir 1): the next pass's first command (Cmd pass_first). Up: this
+// pass's, or the one before's when the board already starts there. -1
+// when there is none.
+static int pass_target(const State *state, int dir)
+{
+    const PlanModel *m = &state->model;
+    if (m->n_cmds == 0) return -1;
+    int j = top_row(state, past_count(m, now_ms())) + dir;
+    while (j > 0 && j < m->n_cmds && !m->cmds[j].pass_first) j += dir;
+    return j >= 0 && j < m->n_cmds ? j : -1;
+}
+
+int board_can_step(const State *state, int dir)
+{
+    const Board *b = &state->board;
+    if (dir < 0 ? b->goal <= 0.5f : b->goal >= max_scroll(b, &state->model) - 0.5f) return 0;
+    return pass_target(state, dir) >= 0;
+}
+
+void board_step_pass(State *state, int dir)
+{
+    Board *b = &state->board;
+    PlanModel *m = &state->model;
+    int j = pass_target(state, dir);
+    if (j < 0) return;
+    // Its row at the top, with the line for now above it when it is the
+    // first to come
+    int n_past = past_count(m, now_ms());
+    b->goal = row_y(j, n_past) - (j == n_past ? BOARD_NOW_GAP : 0.0f);
+    b->follow = 0;
+}
+
 void board_follow_now(State *state)
 {
     state->board.follow = 1;

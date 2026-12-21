@@ -24,6 +24,7 @@ void gfx_grad_v(State *state, float x, float y, float w, float h, Clay_Color a, 
 void gfx_line(State *state, float x0, float y0, float x1, float y1, float thick, Clay_Color c);
 void gfx_circle(State *state, float x, float y, float r, Clay_Color c);
 void gfx_triangle(State *state, float x, float y, float size, Clay_Color c);
+void gfx_arrow(State *state, float x, float y, float size, float dx, float dy, Clay_Color c);
 
 void gfx_clip_push(State *state, float x, float y, float w, float h);
 void gfx_clip_pop(State *state);
