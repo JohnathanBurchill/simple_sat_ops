@@ -29,6 +29,10 @@ void js_fetch_tle(const char *url);
 // when it differs from the copy fetched before, and never when it is missing
 void js_fetch_text(const char *url, const char *path, int kind);
 void js_set_cursor(int kind);
+// Which view this browser last showed: 1 simple (also when it has shown
+// none), 0 advanced; and remembering it
+int js_load_simple(void);
+void js_save_simple(int simple);
 // Text pasted since the last call (Cmd/Ctrl+V). Returns its length.
 int js_take_paste(char *out, int n);
 // Control keys pressed since the last call, oldest first: KEYQ_* codes,

@@ -303,6 +303,11 @@ typedef struct
     // The sheet view: the plan as a section of the team's Google Sheet,
     // full width under the panels
     int sheet_open;
+    // The simple view: the passes, a short timeline, the plan as a list and
+    // each activity's main fields; 0 shows everything (the advanced view)
+    int simple;
+    // In the simple view, show all of the selected activity's fields
+    int more_fields;
 } Ui;
 
 // The 3D orbit view: the Earth, fixed, with the satellite's track over it

@@ -17,7 +17,8 @@ void model_recompute(State *state);
 
 void model_set_uplink(State *state, const Pass *p);
 // Append an activity of PLAN_KINDS[kind] with its times moved so that its
-// first one falls at t. Returns its index, or -1 with err set.
+// first one falls at t (0 leaves them at the kind's own, after the uplink
+// pass). Returns its index, or -1 with err set.
 int model_add_activity(State *state, int kind, long long t, char *err, int errn);
 void model_delete_activity(State *state, int act);
 int model_duplicate_activity(State *state, int act);

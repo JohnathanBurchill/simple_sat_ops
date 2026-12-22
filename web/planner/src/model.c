@@ -282,7 +282,7 @@ int model_add_activity(State *state, int kind, long long t, char *err, int errn)
     int f = first_time_field(a);
     long long t0;
     char e[200];
-    if (f >= 0 && plan_time_ms(p, a->val[f], &t0, e, sizeof e) == 0 && t0 != 0) {
+    if (t != 0 && f >= 0 && plan_time_ms(p, a->val[f], &t0, e, sizeof e) == 0 && t0 != 0) {
         // Move every default time together, so a downlink keeps its window
         char orig[PLAN_MAX_FIELDS][PLAN_VAL_MAX];
         memcpy(orig, a->val, sizeof orig);

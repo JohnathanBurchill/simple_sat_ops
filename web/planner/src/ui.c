@@ -20,7 +20,7 @@
 
 // One line under each kind of activity in the right-click menu
 static const char *const KIND_BLURB[] = {
-    "Beacon, GNSS ring, ADCS on, orbit from the TLE: every uplink starts here",
+    "Unique tssent, and the ADCS orbit when the TLE is new",
     "The extended beacon on or off, its message",
     "Run mode, estimation, control, SD log",
     "Record the MPI over a region; fixed pointing or a yaw sweep",
@@ -29,6 +29,10 @@ static const char *const KIND_BLURB[] = {
     "Bulk downlink of a file, in requests",
     "One telecommand, once or at intervals",
 };
+
+// The kinds the simple view offers to add (PLAN_KINDS order); the pass
+// preamble too, when the plan has none (simple_kind)
+static const int SIMPLE_KIND[] = { 0, 0, 0, 1, 0, 1, 1, 1 };
 
 // ---- frame arena and text --------------------------------------------------------------
 
@@ -257,6 +261,7 @@ void ui_stop_edit(State *state, int commit)
 void ui_select(State *state, int act, int pass)
 {
     ui_stop_edit(state, 1);
+    if (act != state->ui.selected_act) state->ui.more_fields = 0;
     state->ui.selected_act = act;
     state->ui.selected_pass = pass;
     state->ui.enum_open_field = -1;
@@ -284,6 +289,140 @@ static int toggle(State *state, Clay_ElementId id, int on)
     return clicked(state, id);
 }
 
+// One of a row of choices, lit when chosen
+static int seg_chip(State *state, Clay_ElementId id, const char *label, int on)
+{
+    int hov = hovered(state, id, CURSOR_POINTER);
+    CLAY(id, { .layout = { .sizing = { SZ_FIT, SZ_FIXED(24) }, .padding = { 8, 8, 0, 0 }, .childAlignment = { .x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_CENTER } },
+               .backgroundColor = on ? col_alpha(COL_ACCENT, 0.18f) : hov ? COL_CARD_HI : COL_CARD, .cornerRadius = CLAY_CORNER_RADIUS(6),
+               .border = { .color = on ? col_alpha(COL_ACCENT, 0.7f) : COL_BORDER, .width = CLAY_BORDER_OUTSIDE(1) } }) {
+        text(state, label, on ? FONT_SANS_BOLD : FONT_SANS_SEMI, FS_SMALL, on ? COL_ACCENT : COL_MUTED);
+    }
+    return clicked(state, id);
+}
+
+// Show the timeline (0), the 3D orbit (1) or the departures board (2)
+static void set_view(State *state, int view)
+{
+    state->ui.menu_open = 0;
+    state->o3.open = view == 1;
+    if ((view == 2) != state->board.open) board_open(state, view == 2);
+}
+
+// Widths as Clay lays them out, to choose what shares a row: a label, a
+// subtle button's (button) and a choice's (seg_chip, lit, the wider)
+static float label_w(State *state, int font, int size, const char *s)
+{
+    return gfx_measure(state, font, size, s, (int) strlen(s));
+}
+
+static float subtle_w(State *state, const char *s)
+{
+    return label_w(state, FONT_SANS_SEMI, FS_SMALL, s) + 24;
+}
+
+static float seg_w(State *state, const char *s)
+{
+    return label_w(state, FONT_SANS_BOLD, FS_SMALL, s) + 16;
+}
+
+// ---- the simple and advanced views --------------------------------------------------------
+
+static void set_simple(State *state, int simple)
+{
+    Ui *u = &state->ui;
+    if (u->simple == simple) return;
+    ui_stop_edit(state, 1);
+    u->enum_open_field = -1;
+    u->more_fields = 0;
+    // The simple view has the timeline only
+    set_view(state, 0);
+    u->simple = simple;
+    js_save_simple(simple);
+}
+
+// Whether the simple view offers a kind of activity to add
+static int simple_kind(const State *state, int kind)
+{
+    if (SIMPLE_KIND[kind]) return 1;
+    if (strcmp(PLAN_KINDS[kind]->name, "preamble") != 0) return 0;
+    const plan_t *p = &state->model.plan;
+    for (int i = 0; i < p->n_act; i++)
+        if (p->act[i].kind == PLAN_KINDS[kind]) return 0;
+    return 1;
+}
+
+static int is_val(const plan_activity_t *a, const char *key, const char *v)
+{
+    return strcmp(plan_get(a, key), v) == 0;
+}
+
+// Whether the simple view shows a field: the ones a plan usually sets, and
+// only where the activity's other settings use them
+static int simple_field(const plan_activity_t *a, const char *key)
+{
+    static const struct { const char *kind, *key; } MAIN[] = {
+        { "preamble", "adcs_orbit" },
+        { "beacon", "action" }, { "beacon", "at" },
+        { "adcs", "at" }, { "adcs", "control" }, { "adcs", "angles" },
+        { "mpi_run", "target" }, { "mpi_run", "start" }, { "mpi_run", "length" }, { "mpi_run", "pointing" },
+        { "gnss", "action" }, { "gnss", "at" },
+        { "camera", "at" }, { "camera", "light" },
+        { "downlink", "file" }, { "downlink", "from" }, { "downlink", "to" },
+        { "raw", "at" }, { "raw", "cmd" },
+    };
+    const char *k = a->kind->name;
+    for (int i = 0; i < (int) (sizeof MAIN / sizeof MAIN[0]); i++)
+        if (strcmp(MAIN[i].kind, k) == 0 && strcmp(MAIN[i].key, key) == 0) return 1;
+    if (strcmp(k, "mpi_run") == 0) {
+        double len = 0.0;
+        plan_dur_s(plan_get(a, "length"), &len);
+        if (strcmp(key, "hemi") == 0) return !is_val(a, "target", "time") && !is_val(a, "target", "umbra");
+        if (strcmp(key, "stop") == 0) return len <= 0.0;
+        if (strcmp(key, "angles") == 0) return is_val(a, "pointing", "fixed") || is_val(a, "pointing", "yaw_sweep");
+        if (strcmp(key, "pitch_scan") == 0) return is_val(a, "pointing", "pitch_scan");
+        if (strcmp(key, "yaw_sweep") == 0) return is_val(a, "pointing", "yaw_sweep");
+    }
+    if (strcmp(k, "beacon") == 0) {
+        if (strcmp(key, "message") == 0) return is_val(a, "action", "message");
+        if (strcmp(key, "interval_ms") == 0) return is_val(a, "action", "basic_interval");
+    }
+    if (strcmp(k, "gnss") == 0) {
+        if (strcmp(key, "duration") == 0) return is_val(a, "action", "firehose");
+        if (strcmp(key, "command") == 0) return is_val(a, "action", "command");
+    }
+    if (strcmp(k, "raw") == 0 && (strcmp(key, "end") == 0 || strcmp(key, "every") == 0)) return is_val(a, "mode", "interval");
+    return 0;
+}
+
+// How many fields the simple view leaves out, and how many of those are
+// not at their defaults. A time left out is one the activity does not use,
+// and 'snapped' is a snap's own note.
+static int simple_hidden(const plan_activity_t *a, int *changed)
+{
+    int n = 0;
+    *changed = 0;
+    for (int i = 0; i < a->kind->n_fields; i++) {
+        const plan_field_t *f = &a->kind->fields[i];
+        if (simple_field(a, f->key)) continue;
+        n++;
+        if (f->type != F_TIME && strcmp(f->key, "snapped") != 0 && strcmp(a->val[i], f->def) != 0) (*changed)++;
+    }
+    return n;
+}
+
+static float mode_switch_w(State *state)
+{
+    return seg_w(state, "Simple") + 3 + seg_w(state, "Advanced");
+}
+
+// The window's width less the view switch's: what the rest of the top bar
+// has to fit in
+static float bar_w(State *state)
+{
+    return state->screen.css_w - mode_switch_w(state) - 10;
+}
+
 // ---- top bar ----------------------------------------------------------------------------
 
 static void top_bar(State *state)
@@ -292,11 +431,17 @@ static void top_bar(State *state)
     Orbit *o = &state->orbit;
     CLAY(CLAY_ID("top"), { .layout = { .sizing = { SZ_GROW, SZ_FIXED(TOPBAR_H) }, .padding = { 16, GAP, 0, 0 }, .childGap = 10, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } } }) {
         CLAY(CLAY_ID("logo"), { .layout = { .sizing = { SZ_FIXED(34), SZ_FIXED(34) } }, .custom = { .customData = custom(state, CUSTOM_LOGO, 0, 0, 0, NULL) } }) {}
-        // What fits shows: the narrower the window, the less of the bar
-        float w = state->screen.css_w;
+        // What fits shows: the narrower the window, the less of the bar;
+        // the simple view has fewer buttons, and room to name them in full
+        float w = bar_w(state);
+        int simple = state->ui.simple;
         CLAY(CLAY_ID("brand"), { .layout = { .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 0 } }) {
             text(state, w >= 1180 ? "FrontierSat Mission Planner" : "FrontierSat", FONT_SANS_BOLD, FS_BIG, COL_TEXT);
             text(state, w >= 1500 ? "CTS-SAT-1  \xC2\xB7  plans for the RAO ground station" : "CTS-SAT-1 planner", FONT_SANS, FS_SMALL, COL_MUTED);
+        }
+        CLAY(CLAY_ID("modes"), { .layout = { .sizing = { SZ_FIT, SZ_FIT }, .childGap = 3 } }) {
+            if (seg_chip(state, CLAY_ID("msimple"), "Simple", simple)) set_simple(state, 1);
+            if (seg_chip(state, CLAY_ID("madv"), "Advanced", !simple)) set_simple(state, 0);
         }
         spacer();
         // The elements, and how old they are
@@ -326,7 +471,7 @@ static void top_bar(State *state)
         } else {
             chip(state, CLAY_ID("upchip"), COL_FAINT, "No uplink pass", 0);
         }
-        if (w >= 1260) {
+        {
             char s[96];
             int bad = m->count[SEV_ERROR] + m->count[SEV_DANGER];
             Clay_Color c = m->count[SEV_DANGER] ? COL_DANGER : bad ? COL_ERROR : m->count[SEV_WARN] ? COL_WARN : COL_OK;
@@ -355,12 +500,12 @@ static void top_bar(State *state)
             }
         }
         if (button(state, CLAY_ID("bopen"), "Open\xE2\x80\xA6", BTN_GHOST, 1)) js_pick_file();
-        if (button(state, CLAY_ID("bcsv"), w >= 1380 ? "Team CSV" : "CSV", BTN_GHOST, m->plan.aos_ms != 0)) share_download_csv(state);
-        if (button(state, CLAY_ID("bsheet"), w >= 1380 ? "Copy table" : "Table", BTN_GHOST, m->plan.aos_ms != 0)) share_copy_sheet(state);
+        if (!simple && button(state, CLAY_ID("bcsv"), w >= 1380 ? "Team CSV" : "CSV", BTN_GHOST, m->plan.aos_ms != 0)) share_download_csv(state);
+        if (button(state, CLAY_ID("bsheet"), simple || w >= 1380 ? "Copy table" : "Table", BTN_GHOST, m->plan.aos_ms != 0)) share_copy_sheet(state);
         state->ui.copy_ok[COPY_SLOT_SHEET] = m->plan.aos_ms != 0;
-        if (button(state, CLAY_ID("bsheetv"), state->ui.sheet_open ? "Hide sheet" : "Sheet", BTN_GHOST, 1)) state->ui.sheet_open = !state->ui.sheet_open;
+        if (!simple && button(state, CLAY_ID("bsheetv"), state->ui.sheet_open ? "Hide sheet" : "Sheet", BTN_GHOST, 1)) state->ui.sheet_open = !state->ui.sheet_open;
         if (button(state, CLAY_ID("bprev"), "Preview", BTN_GHOST, m->plan.aos_ms != 0)) ui_open_preview(state);
-        if (button(state, CLAY_ID("bsave"), w >= 1380 ? "Save agenda" : "Save", BTN_PRIMARY, m->plan.aos_ms != 0)) share_download_agenda(state);
+        if (button(state, CLAY_ID("bsave"), simple || w >= 1380 ? "Save agenda" : "Save", BTN_PRIMARY, m->plan.aos_ms != 0)) share_download_agenda(state);
         if (button(state, CLAY_ID("bhelp"), "?", BTN_GHOST, 1)) state->ui.modal = MODAL_HELP;
     }
 }
@@ -371,7 +516,7 @@ static void pass_list(State *state)
 {
     Orbit *o = &state->orbit;
     PlanModel *m = &state->model;
-    section(state, "UPLINK PASSES", "double-click to choose");
+    section(state, "UPLINK PASSES", state->ui.simple ? "click to choose" : "double-click to choose");
     CLAY(CLAY_ID("passes"), { .layout = { .sizing = { SZ_GROW, SZ_GROW }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 2 },
                               .clip = { .vertical = true, .childOffset = Clay_GetScrollOffset() } }) {
         long long now = now_ms();
@@ -409,8 +554,9 @@ static void pass_list(State *state)
                 tl->last_click_hit = HIT_PASS;
                 tl->last_click_index = i;
                 tl->last_click_s = GetTime();
-                ui_select(state, -1, i);
-                if (dbl) {
+                // The simple view takes one click, and shows the plan again
+                ui_select(state, -1, state->ui.simple ? -1 : i);
+                if (state->ui.simple ? !up : dbl) {
                     model_set_uplink(state, p);
                     ui_toast(state, COL_UPLINK, "Uplink pass set: %s %s", day, hm);
                 }
@@ -440,18 +586,6 @@ static void legend_dot(State *state, Clay_Color c, const char *label)
         CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIXED(10), SZ_FIXED(10) } }, .backgroundColor = c, .cornerRadius = CLAY_CORNER_RADIUS(3) }) {}
         text(state, label, FONT_SANS, FS_TINY, COL_MUTED);
     }
-}
-
-// One of a row of choices, lit when chosen
-static int seg_chip(State *state, Clay_ElementId id, const char *label, int on)
-{
-    int hov = hovered(state, id, CURSOR_POINTER);
-    CLAY(id, { .layout = { .sizing = { SZ_FIT, SZ_FIXED(24) }, .padding = { 8, 8, 0, 0 }, .childAlignment = { .x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_CENTER } },
-               .backgroundColor = on ? col_alpha(COL_ACCENT, 0.18f) : hov ? COL_CARD_HI : COL_CARD, .cornerRadius = CLAY_CORNER_RADIUS(6),
-               .border = { .color = on ? col_alpha(COL_ACCENT, 0.7f) : COL_BORDER, .width = CLAY_BORDER_OUTSIDE(1) } }) {
-        text(state, label, on ? FONT_SANS_BOLD : FONT_SANS_SEMI, FS_SMALL, on ? COL_ACCENT : COL_MUTED);
-    }
-    return clicked(state, id);
 }
 
 // A slider of whole numbers lo to hi, w wide: pressed anywhere along it,
@@ -507,23 +641,6 @@ static void step_uplink(State *state, int dir)
     char t[32];
     fmt_local(p->aos_ms, "%a %d %b %H:%M L", t, sizeof t);
     ui_toast(state, COL_UPLINK, "Uplink pass set: %s, %.0f\xC2\xB0", t, p->max_el);
-}
-
-// Widths as Clay lays them out, to choose what shares a row: a label, a
-// subtle button's (button) and a choice's (seg_chip, lit, the wider)
-static float label_w(State *state, int font, int size, const char *s)
-{
-    return gfx_measure(state, font, size, s, (int) strlen(s));
-}
-
-static float subtle_w(State *state, const char *s)
-{
-    return label_w(state, FONT_SANS_SEMI, FS_SMALL, s) + 24;
-}
-
-static float seg_w(State *state, const char *s)
-{
-    return label_w(state, FONT_SANS_BOLD, FS_SMALL, s) + 16;
 }
 
 // The middle panel's width
@@ -599,14 +716,6 @@ static void orbit3d_bar(State *state)
     }
 }
 
-// Show the timeline (0), the 3D orbit (1) or the departures board (2)
-static void set_view(State *state, int view)
-{
-    state->ui.menu_open = 0;
-    state->o3.open = view == 1;
-    if ((view == 2) != state->board.open) board_open(state, view == 2);
-}
-
 // The header's buttons for the view shown (timeline_panel)
 static void view_buttons(State *state, int o3, int bd, int north_up)
 {
@@ -633,7 +742,8 @@ static void timeline_panel(State *state)
     PlanModel *m = &state->model;
     int bd = state->board.open;
     int o3 = state->o3.open && !bd;
-    CLAY(CLAY_ID("tlpanel"), { .layout = { .sizing = { SZ_GROW, SZ_GROW }, .layoutDirection = CLAY_TOP_TO_BOTTOM },
+    int simple = state->ui.simple;
+    CLAY(CLAY_ID("tlpanel"), { .layout = { .sizing = { SZ_GROW, simple ? SZ_FIT : SZ_GROW }, .layoutDirection = CLAY_TOP_TO_BOTTOM },
                                .backgroundColor = COL_PANEL, .cornerRadius = CLAY_CORNER_RADIUS(RADIUS), .border = { .color = COL_BORDER, .width = CLAY_BORDER_OUTSIDE(1) } }) {
         float cw = center_w(state);
         // The header's row: the title, then the buttons, the view switch
@@ -641,10 +751,10 @@ static void timeline_panel(State *state)
         // drop to a row of their own when they do not fit beside the rest,
         // and the legend shows only where it fits.
         const char *title = m->plan.title[0] ? m->plan.title : "Untitled plan";
-        int tle_chip = state->screen.css_w < 1380 && state->orbit.loaded == 1;
+        int tle_chip = bar_w(state) < 1380 && state->orbit.loaded == 1;
         int north_up = o3 && !state->o3.axis_lock && fabs(state->o3.cam_roll) > 0.01;
-        float row = 24 + fminf(label_w(state, FONT_SANS_BOLD, FS_TITLE, title), 220) + 12 + subtle_w(state, "Now") + 12
-                    + seg_w(state, "Timeline") + seg_w(state, "3D orbit") + seg_w(state, "Departures") + 6;
+        float row = 24 + fminf(label_w(state, FONT_SANS_BOLD, FS_TITLE, title), 220) + 12 + subtle_w(state, "Now") + 12;
+        if (!simple) row += seg_w(state, "Timeline") + seg_w(state, "3D orbit") + seg_w(state, "Departures") + 6;
         if (tle_chip) row += label_w(state, FONT_SANS_SEMI, FS_SMALL, "TLE 10.0 d old") + 37 + 12;
         float own = 0;
         if (o3) own += seg_w(state, "Axis vertical") + subtle_w(state, "Sun at left") + 24;
@@ -692,7 +802,7 @@ static void timeline_panel(State *state)
                         timeline_goto(state, t - span * 0.2, t + span * 0.8);
                     }
                 }
-                CLAY(CLAY_ID("views"), { .layout = { .sizing = { SZ_FIT, SZ_FIT }, .childGap = 3 } }) {
+                if (!simple) CLAY(CLAY_ID("views"), { .layout = { .sizing = { SZ_FIT, SZ_FIT }, .childGap = 3 } }) {
                     if (seg_chip(state, CLAY_ID("vtl"), "Timeline", !o3 && !bd)) set_view(state, 0);
                     if (seg_chip(state, CLAY_ID("v3d"), "3D orbit", o3)) set_view(state, 1);
                     if (seg_chip(state, CLAY_ID("vbd"), "Departures", bd)) set_view(state, 2);
@@ -717,6 +827,8 @@ static void timeline_panel(State *state)
                 text_wrap(state, "What was sent and what is to come: each command once \xC2\xB7 scroll or drag back for the past \xC2\xB7 hover a row for the whole command \xC2\xB7 click it to show it on the timeline and the globe", FONT_SANS, FS_TINY, COL_FAINT);
             else if (o3)
                 text_wrap(state, "Right-click the track to add an activity there, at the snapped time \xC2\xB7 shift-drag an activity to move it along the track \xC2\xB7 hover a command's label for the whole command \xC2\xB7 drag to turn the globe \xC2\xB7 scroll to zoom where the pointer is \xC2\xB7 scroll sideways or with shift to move along the orbit \xC2\xB7 double-click a pass to make it the uplink", FONT_SANS, FS_TINY, COL_FAINT);
+            else if (simple)
+                text_wrap(state, "Click a block to change it \xC2\xB7 drag it to move it \xC2\xB7 right-click to add something at that time \xC2\xB7 scroll to zoom \xC2\xB7 drag to pan", FONT_SANS, FS_TINY, COL_FAINT);
             else
                 text_wrap(state, "Right-click to add an activity there \xC2\xB7 scroll to zoom \xC2\xB7 drag to pan \xC2\xB7 drag a block to move it \xC2\xB7 select an MPI run, then click a crossing to snap it", FONT_SANS, FS_TINY, COL_FAINT);
         }
@@ -726,7 +838,7 @@ static void timeline_panel(State *state)
             orbit3d_bar(state);
             CLAY(CLAY_ID("orbit3d"), { .layout = { .sizing = { SZ_GROW, SZ_GROW } }, .custom = { .customData = custom(state, CUSTOM_ORBIT3D, 0, 0, 0, NULL) } }) {}
         } else {
-            CLAY(CLAY_ID("timeline"), { .layout = { .sizing = { SZ_GROW, SZ_GROW } }, .custom = { .customData = custom(state, CUSTOM_TIMELINE, 0, 0, 0, NULL) } }) {}
+            CLAY(CLAY_ID("timeline"), { .layout = { .sizing = { SZ_GROW, simple ? SZ_FIXED(SIMPLE_TIMELINE_H) : SZ_GROW } }, .custom = { .customData = custom(state, CUSTOM_TIMELINE, 0, 0, 0, NULL) } }) {}
         }
     }
     if (bd) {
@@ -847,6 +959,169 @@ static void bottom_panel(State *state)
     }
 }
 
+// ---- the simple view's plan list ------------------------------------------------------------
+
+// What an activity does, in a line. Returns 0 when it still lacks
+// something it needs, which out then says.
+static int act_detail(const plan_activity_t *a, char *out, int n)
+{
+    const char *k = a->kind->name;
+    if (strcmp(k, "preamble") == 0) {
+        snprintf(out, (size_t) n, "Set-up at the start of the pass");
+    } else if (strcmp(k, "mpi_run") == 0) {
+        const char *tg = plan_get(a, "target"), *pt = plan_get(a, "pointing");
+        double len = 0.0;
+        char d[32] = "until Stop", where[32] = "", point[64] = "no pointing";
+        if (plan_dur_s(plan_get(a, "length"), &len) == 0 && len > 0.0) fmt_dur(len, d, sizeof d);
+        if (strcmp(tg, "umbra") == 0) snprintf(where, sizeof where, "umbra  \xC2\xB7  ");
+        else if (strcmp(tg, "time") != 0) snprintf(where, sizeof where, "%s %s  \xC2\xB7  ", tg, plan_get(a, "hemi"));
+        if (strcmp(pt, "fixed") == 0) snprintf(point, sizeof point, "pointed at %.40s", plan_get(a, "angles"));
+        else if (strcmp(pt, "pitch_scan") == 0) snprintf(point, sizeof point, "pitch scan");
+        else if (strcmp(pt, "yaw_sweep") == 0) snprintf(point, sizeof point, "yaw sweep %.40s", plan_get(a, "yaw_sweep"));
+        snprintf(out, (size_t) n, "%s%s  \xC2\xB7  %s", where, d, point);
+    } else if (strcmp(k, "camera") == 0) {
+        const char *l = plan_get(a, "light");
+        snprintf(out, (size_t) n, "%s", l[0] == 'd' ? "Day light" : l[0] == 'm' ? "Medium light" : l[0] == 'n' ? "Night" : "Light setting s");
+    } else if (strcmp(k, "downlink") == 0) {
+        const char *f = plan_get(a, "file");
+        snprintf(out, (size_t) n, "%s", f[0] ? f : "Which file? Click to say");
+        return f[0] != '\0';
+    } else if (strcmp(k, "raw") == 0) {
+        const char *c = plan_get(a, "cmd");
+        int blank = c[0] == '\0' || strcmp(c, "CTS1+") == 0;
+        snprintf(out, (size_t) n, "%s", blank ? "Which command? Click to say" : c);
+        return !blank;
+    } else if (strcmp(k, "adcs") == 0) {
+        // What it sets: the choices not left at "keep", and the angles
+        int o = 0;
+        out[0] = '\0';
+        for (int i = 0; i < a->kind->n_fields && o < n; i++) {
+            const plan_field_t *f = &a->kind->fields[i];
+            int angles = strcmp(f->key, "angles") == 0;
+            if (angles ? a->val[i][0] == '\0' : f->type != F_ENUM || strcmp(a->val[i], "keep") == 0) continue;
+            o += snprintf(out + o, (size_t) (n - o), "%s%s %s", o ? "  \xC2\xB7  " : "", f->label, a->val[i]);
+        }
+        if (o == 0) snprintf(out, (size_t) n, "Sets nothing yet");
+        return o > 0;
+    } else {
+        timeline_act_label(a, out, n);
+    }
+    return 1;
+}
+
+// One activity: when it starts, what it is and does, and the worst of what
+// the checks say of it. Returns 1 when clicked.
+static int plan_card(State *state, int act)
+{
+    PlanModel *m = &state->model;
+    const plan_activity_t *a = &m->plan.act[act];
+    Clay_Color kc = kind_color(kind_index(a->kind));
+    Clay_ElementId id = CLAY_IDI("card", act);
+    int hov = hovered(state, id, CURSOR_POINTER);
+    int sel = state->ui.selected_act == act;
+    // No time: it counts from an uplink pass not chosen yet
+    char when[40] = "No time yet", rel[48] = "", what[PLAN_VAL_MAX];
+    long long t = model_act_start(state, act);
+    if (t) {
+        fmt_local(t, "%a %H:%M:%S L", when, sizeof when);
+        // What runs on arrival is placed at the uplink's AOS
+        if (t == m->plan.aos_ms) snprintf(rel, sizeof rel, "on arrival");
+        else if (m->plan.los_ms) fmt_relative("los", t - m->plan.los_ms, rel, sizeof rel);
+    }
+    int ready = act_detail(a, what, sizeof what);
+    int bad = 0, warn = 0;
+    for (int i = 0; i < m->findings.n; i++) {
+        if (m->findings.v[i].act != act) continue;
+        if (m->findings.v[i].sev >= SEV_ERROR) bad++;
+        else if (m->findings.v[i].sev == SEV_WARN) warn++;
+    }
+    CLAY(id, { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .padding = { 10, 12, 7, 7 }, .childGap = 12, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } },
+               .backgroundColor = sel ? COL_CARD_HI : hov ? COL_CARD : COL_NONE, .cornerRadius = CLAY_CORNER_RADIUS(8),
+               .border = { .color = sel ? col_alpha(kc, 0.8f) : COL_BORDER, .width = CLAY_BORDER_OUTSIDE(1) } }) {
+        CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIXED(108), SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 2 } }) {
+            text(state, when, FONT_SANS_SEMI, FS_LABEL, COL_TEXT);
+            text(state, rel, FONT_MONO, FS_TINY, COL_FAINT);
+        }
+        CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIXED(46), SZ_FIXED(26) }, .childAlignment = { .x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_CENTER } },
+                       .backgroundColor = col_alpha(kc, 0.16f), .cornerRadius = CLAY_CORNER_RADIUS(6), .border = { .color = col_alpha(kc, 0.55f), .width = CLAY_BORDER_OUTSIDE(1) } }) {
+            text(state, kind_short(kind_index(a->kind)), FONT_SANS_BOLD, FS_TINY, kc);
+        }
+        // The second line is drawn cut to fit. A clip here would do it too,
+        // but Clay ends an off-screen element's clip without having begun
+        // it, which would undo the list's own.
+        CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 2 } }) {
+            text(state, a->kind->title, FONT_SANS_BOLD, FS_LABEL, COL_TEXT);
+            CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIXED(FS_SMALL + 2) } }, .custom = { .customData = custom(state, CUSTOM_TEXT_FIT, ready, 0, 0, what) } }) {}
+        }
+        if (bad) CLAY_TEXT(strf(state, "%d error%s", bad, bad == 1 ? "" : "s"), tc(FONT_SANS_SEMI, FS_SMALL, COL_ERROR));
+        else if (warn) CLAY_TEXT(strf(state, "%d warning%s", warn, warn == 1 ? "" : "s"), tc(FONT_SANS_SEMI, FS_SMALL, COL_WARN));
+    }
+    return clicked(state, id);
+}
+
+// Add an activity at its kind's own time after the uplink pass, select it
+// and bring the whole plan into view
+static void add_simple(State *state, int kind)
+{
+    char err[200] = "";
+    int i = model_add_activity(state, kind, 0, err, sizeof err);
+    if (i < 0) {
+        ui_toast(state, COL_ERROR, "%s", err);
+        return;
+    }
+    ui_select(state, i, -1);
+    state->ui.tab = TAB_AGENDA;
+    model_recompute(state);
+    timeline_fit_plan(state);
+    ui_toast(state, kind_color(kind), "Added %s: set it up on the right", PLAN_KINDS[kind]->title);
+}
+
+// Under the simple view's timeline: what to add, and the plan in the order
+// it starts, or what the checks found
+static void plan_panel(State *state)
+{
+    PlanModel *m = &state->model;
+    Ui *u = &state->ui;
+    int add = -1, pick = -1, n = m->plan.n_act, checks = u->tab == TAB_FINDINGS;
+    CLAY(CLAY_ID("plan"), { .layout = { .sizing = { SZ_GROW, SZ_GROW }, .layoutDirection = CLAY_TOP_TO_BOTTOM },
+                            .backgroundColor = COL_PANEL, .cornerRadius = CLAY_CORNER_RADIUS(RADIUS), .border = { .color = COL_BORDER, .width = CLAY_BORDER_OUTSIDE(1) } }) {
+        CLAY(CLAY_ID("plantabs"), { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .padding = { 10, 10, 8, 6 }, .childGap = 4, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } } }) {
+            for (int t = 0; t < 2; t++) {
+                Clay_ElementId id = CLAY_IDI("ptab", t);
+                int on = checks == t, hov = hovered(state, id, CURSOR_POINTER);
+                CLAY(id, { .layout = { .sizing = { SZ_FIT, SZ_FIXED(28) }, .padding = { 12, 12, 0, 0 }, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } },
+                           .backgroundColor = on ? COL_CARD_HI : hov ? COL_CARD : COL_NONE, .cornerRadius = CLAY_CORNER_RADIUS(7) }) {
+                    CLAY_TEXT(strf(state, t == 0 ? "Plan  %d" : "Checks  %d", t == 0 ? n : m->findings.n), tc(on ? FONT_SANS_BOLD : FONT_SANS_SEMI, FS_LABEL, on ? COL_TEXT : COL_MUTED));
+                }
+                if (clicked(state, id)) u->tab = t == 0 ? TAB_AGENDA : TAB_FINDINGS;
+            }
+        }
+        CLAY(CLAY_ID("planadd"), { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .padding = { 14, 10, 0, 8 }, .childGap = 6, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } } }) {
+            text(state, "ADD", FONT_SANS_BOLD, FS_TINY, COL_FAINT);
+            for (int k = 0; k < PLAN_KIND_COUNT; k++)
+                if (simple_kind(state, k) && button(state, CLAY_IDI("padd", k), PLAN_KINDS[k]->title, BTN_SUBTLE, m->plan.aos_ms != 0)) add = k;
+        }
+        divider();
+        CLAY(CLAY_ID("cards"), { .layout = { .sizing = { SZ_GROW, SZ_GROW }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .padding = { 10, 10, 8, 8 }, .childGap = 6 },
+                                 .clip = { .vertical = true, .childOffset = Clay_GetScrollOffset() } }) {
+            int *order = checks ? NULL : arena(state, (n ? n : 1) * (int) sizeof *order);
+            if (checks) findings_list(state);
+            else if (n == 0) text(state, "Nothing planned yet: add something above.", FONT_SANS, FS_BODY, COL_FAINT);
+            for (int i = 0; i < n && order; i++) {
+                long long t = model_act_start(state, i);
+                int k = i;
+                for (; k > 0 && model_act_start(state, order[k - 1]) > t; k--) order[k] = order[k - 1];
+                order[k] = i;
+            }
+            for (int i = 0; i < n && order; i++)
+                if (plan_card(state, order[i])) pick = order[i];
+        }
+    }
+    // Once the panel is laid out: both change what it was drawn from
+    if (pick >= 0) ui_select(state, pick, -1);
+    if (add >= 0) add_simple(state, add);
+}
+
 // ---- inspector ----------------------------------------------------------------------------
 
 static void resolved_time(State *state, const char *v)
@@ -934,7 +1209,7 @@ static void field_row(State *state, int act, int i)
         CLAY(lid, { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } } }) {
             text(state, f->label, FONT_SANS_SEMI, FS_SMALL, tip ? COL_TEXT : COL_MUTED);
             spacer();
-            text(state, f->key, FONT_MONO, FS_TINY, COL_FAINT);
+            if (!u->simple) text(state, f->key, FONT_MONO, FS_TINY, COL_FAINT);
             if (tip) {
                 CLAY(CLAY_IDI("ftip", i), { .layout = { .sizing = { SZ_FIXED(u->right_w - 36), SZ_FIT }, .padding = { 10, 10, 7, 8 } },
                                             .backgroundColor = { 16, 24, 44, 250 }, .cornerRadius = CLAY_CORNER_RADIUS(8),
@@ -1055,9 +1330,24 @@ static void inspector_activity(State *state, int act)
     }
     // Duplicate can move the plan's activities: look this one up again
     a = &m->plan.act[act];
-    text_wrap(state, a->kind->help, FONT_SANS, FS_LABEL, COL_MUTED);
+    Ui *u = &state->ui;
+    text_wrap(state, u->simple ? KIND_BLURB[kind] : a->kind->help, FONT_SANS, FS_LABEL, COL_MUTED);
     divider();
-    for (int i = 0; i < a->kind->n_fields; i++) field_row(state, act, i);
+    for (int i = 0; i < a->kind->n_fields; i++)
+        if (!u->simple || u->more_fields || simple_field(a, a->kind->fields[i].key)) field_row(state, act, i);
+    if (u->simple) {
+        // What is left out, and that some of it is not as it comes
+        int changed, hidden = simple_hidden(a, &changed);
+        char s[64];
+        if (u->more_fields) snprintf(s, sizeof s, "Fewer settings");
+        else if (changed) snprintf(s, sizeof s, "%d more settings, %d changed", hidden, changed);
+        else snprintf(s, sizeof s, "%d more settings", hidden);
+        if (hidden > 0 && button(state, CLAY_ID("morefields"), s, BTN_SUBTLE, 1)) {
+            ui_stop_edit(state, 1);
+            u->enum_open_field = -1;
+            u->more_fields = !u->more_fields;
+        }
+    }
     if (strcmp(a->kind->name, "mpi_run") == 0) {
         divider();
         candidates(state, act);
@@ -1118,6 +1408,26 @@ static void inspector_pass(State *state, int i)
     text_wrap(state, "Times relative to the uplink (aos+N, los+N) move with it; times written as UTC stay put.", FONT_SANS, FS_SMALL, COL_FAINT);
 }
 
+// The simple view's way through a plan
+static void inspector_steps(State *state)
+{
+    static const char *const steps[][2] = {
+        { "1  Choose the pass", "Click the uplink pass in the list on the left." },
+        { "2  Add what to do", "Use the ADD buttons under the timeline, or right-click the timeline at the time you want. Click an activity to set it up here." },
+        { "3  Clear the errors", "Checks lists what is wrong. While there is an error the commands are held, so none can be sent." },
+        { "4  Get it approved", "Copy table, then paste into column B of the day's tab in the team's Google Sheet. Preview has the picture for the Discord post." },
+        { "5  Save the agenda", "Save agenda downloads the file simple_sat_ops sends. Open reads it back to change the plan." },
+    };
+    divider();
+    for (int i = 0; i < (int) (sizeof steps / sizeof steps[0]); i++) {
+        CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 3 } }) {
+            text(state, steps[i][0], FONT_SANS_BOLD, FS_LABEL, COL_TEXT);
+            text_wrap(state, steps[i][1], FONT_SANS, FS_LABEL, COL_MUTED);
+        }
+    }
+    text_wrap(state, "Advanced, at the top, has everything else: a row for each subsystem, every setting, the agenda's own text, the 3D orbit and the departures board.", FONT_SANS, FS_SMALL, COL_FAINT);
+}
+
 static void inspector_plan(State *state)
 {
     PlanModel *m = &state->model;
@@ -1141,7 +1451,11 @@ static void inspector_plan(State *state)
             CLAY_TEXT(strf(state, "agenda %s_agenda.txt", m->name), tc(FONT_MONO, FS_TINY, COL_FAINT));
         }
     } else {
-        text_wrap(state, "No uplink pass yet: double-click one in the list or on the timeline.", FONT_SANS, FS_LABEL, COL_WARN);
+        text_wrap(state, state->ui.simple ? "No uplink pass yet: click one in the list on the left." : "No uplink pass yet: double-click one in the list or on the timeline.", FONT_SANS, FS_LABEL, COL_WARN);
+    }
+    if (state->ui.simple) {
+        inspector_steps(state);
+        return;
     }
     text(state, "@tssent", FONT_SANS_SEMI, FS_SMALL, COL_MUTED);
     CLAY(CLAY_ID("tss"), { .layout = { .sizing = { SZ_GROW, SZ_FIXED(30) }, .padding = { 3, 3, 3, 3 }, .childGap = 3 }, .backgroundColor = COL_BG0, .cornerRadius = CLAY_CORNER_RADIUS(7),
@@ -1408,11 +1722,12 @@ static void preview_body(State *state, float w)
 static void help_body(State *state)
 {
     static const char *const rows[][2] = {
+        { "Simple, Advanced", "how much the page shows; the browser remembers which. Simple has the passes, a short timeline, the plan as a list and each activity's main settings; Advanced has the rest. The plan is the same in both" },
         { "Right-click the timeline", "add an activity at that time (control-click or a two-finger click on a Mac); an MPI run added on a crossing or the umbra snaps to it" },
         { "Click a block", "to edit its fields on the right; drag it to move it" },
         { "Rest on a field's name", "for 2 s to see what the field means" },
         { "MPI run + crossing", "select the run, then click an auroral crossing or the umbra" },
-        { "Double-click a pass", "to make it the uplink pass, in the list, on the timeline or on the 3D track; or right-click it and choose \"Make this the uplink pass\"" },
+        { "Double-click a pass", "to make it the uplink pass, in the list (where one click does in the simple view), on the timeline or on the 3D track; or right-click it and choose \"Make this the uplink pass\"" },
         { "3D orbit  (O)", "the track over the Earth for the timeline's window. Right-click the track to add an activity there, at the time snapped to the step chosen above it (the half orbit, orbit and day count from the uplink LOS); shift-drag an activity's marker to move it along the track, snapped the same way. Each command, once by its @tssent, is a dot where it runs, labelled with its time and name where there is room (zoom in for more); hover one for the whole command, as on the departures board, and Commands at the globe's top right hides them. Drag turns the globe, scrolling zooms in on what is under the pointer, scrolling sideways or with shift moves along the orbit. Beside ORBITS, \xE2\x80\xB9 \xE2\x80\xBA step an orbit earlier or later and the slider sets how many orbits show (1 to 15), on from the first shown; the \xE2\x80\xB9 \xE2\x80\xBA beside UPLINK step to the pass before or after; Now turns the globe to put the satellite, where it is now, in the middle; Axis vertical keeps the Earth's axis upright in the plane of the screen, so a drag only spins the globe; Sun at left puts the Sun straight to the left, the Earth's axis leaning by its declination until North up (or upright, with Axis vertical on)" },
         { "Departures  (B)", "what was sent and what is to come, as an airport departures board: one row per command, in the order they run, each once however many copies were sent (counted beside its @tssent). Served by serve.sh, it shows every agenda in rao's pass folders (~/FrontierSat/Operations) with this plan's own commands marked DRAFT; elsewhere this plan alone. The time is in split-flap tiles; FROM gives the pass it went up in or the activity that built it; OVER what the satellite is over then; the rows of one agenda share a faint tint and the next agenda's rows the other; NEXT marks the next command sent, HELD this plan's when the checks hold them. What is due sits above the red line for now: sent, not confirmed on board. The board keeps now in sight until you scroll, drag or pull its scrollbar; Now brings it back. Hover a row for the whole command; click it to show it on the timeline and the globe, with an old week's orbit from the TLE nearest it" },
         { "Scroll / pinch", "zoom about the pointer; sideways or shift-scroll pans" },
@@ -1426,6 +1741,8 @@ static void help_body(State *state)
     CLAY(CLAY_ID("helprows"), { .layout = { .sizing = { SZ_GROW, SZ_FIT }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = 12 },
                                 .clip = { .vertical = true, .childOffset = Clay_GetScrollOffset() } }) {
         for (int i = 0; i < (int) (sizeof rows / sizeof rows[0]); i++) {
+            // The views the simple one leaves out
+            if (state->ui.simple && (strncmp(rows[i][0], "3D orbit", 8) == 0 || strncmp(rows[i][0], "Departures", 10) == 0)) continue;
             CLAY_AUTO_ID({ .layout = { .sizing = { SZ_GROW, SZ_FIT }, .childGap = 12 } }) {
                 CLAY_AUTO_ID({ .layout = { .sizing = { SZ_FIXED(170), SZ_FIT } } }) {
                     text(state, rows[i][0], FONT_SANS_BOLD, FS_LABEL, COL_TEXT);
@@ -1492,7 +1809,9 @@ static void add_menu(State *state)
     if (!u->menu_open) return;
     int up = u->menu_pass >= 0 && u->menu_pass < state->orbit.n_passes;
     float sw = state->screen.css_w, sh = state->screen.css_h;
-    float h = 12 + 44 + (float) (PLAN_KIND_COUNT + up) * (ADD_MENU_ROW_H + 2);
+    int kinds = 0;
+    for (int k = 0; k < PLAN_KIND_COUNT; k++) kinds += !u->simple || simple_kind(state, k);
+    float h = 12 + 44 + (float) (kinds + up) * (ADD_MENU_ROW_H + 2);
     // Beside the pointer, kept on the page
     float x = u->menu_x + 6, y = u->menu_y + 6;
     if (x + ADD_MENU_W > sw - 8) x = u->menu_x - ADD_MENU_W - 6;
@@ -1544,6 +1863,7 @@ static void add_menu(State *state)
             }
         }
         for (int k = 0; k < PLAN_KIND_COUNT; k++) {
+            if (u->simple && !simple_kind(state, k)) continue;
             Clay_ElementId id = CLAY_IDI("addk", k);
             int hov = hovered(state, id, CURSOR_POINTER);
             Clay_Color kc = kind_color(k);
@@ -1577,6 +1897,7 @@ void ui_init(State *state)
     u->tip_field = -1;
     u->tab = TAB_AGENDA;
     u->menu_pass = -1;
+    u->simple = js_load_simple();
     state->o3.snap = SNAP_1M;
     state->o3.hover_act = -1;
     state->o3.last_click_pass = -1;
@@ -1621,18 +1942,21 @@ Clay_RenderCommandArray ui_layout(State *state)
         state->ui.menu_open = 0;
     }
     memset(state->ui.copy_ok, 0, sizeof state->ui.copy_ok);
-    // The sheet takes the lower part of the window, the full width; the
-    // agenda tabs give way to it
-    int sheet = state->ui.sheet_open;
     float sheet_h = 0.42f * state->screen.css_h < 240 ? 240 : 0.42f * state->screen.css_h;
     Clay_BeginLayout();
     CLAY(CLAY_ID("root"), { .layout = { .sizing = { SZ_GROW, SZ_GROW }, .layoutDirection = CLAY_TOP_TO_BOTTOM } }) {
         top_bar(state);
+        // After the top bar, whose buttons change both. The sheet takes the
+        // lower part of the window, the full width; the agenda tabs give
+        // way to it
+        int simple = state->ui.simple;
+        int sheet = state->ui.sheet_open && !simple;
         CLAY(CLAY_ID("body"), { .layout = { .sizing = { SZ_GROW, SZ_GROW }, .padding = { GAP, GAP, 0, GAP }, .childGap = GAP } }) {
             left_panel(state);
             CLAY(CLAY_ID("center"), { .layout = { .sizing = { SZ_GROW, SZ_GROW }, .layoutDirection = CLAY_TOP_TO_BOTTOM, .childGap = GAP } }) {
                 timeline_panel(state);
-                if (!sheet) bottom_panel(state);
+                if (simple) plan_panel(state);
+                else if (!sheet) bottom_panel(state);
             }
             right_panel(state);
         }
@@ -1770,8 +2094,8 @@ static void shortcut(State *state, int key, int shift)
         }
     }
     if (c == 'f' || c == 'F') timeline_fit_plan(state);
-    if (c == 'o' || c == 'O') set_view(state, state->o3.open && !state->board.open ? 0 : 1);
-    if (c == 'b' || c == 'B') set_view(state, state->board.open ? 0 : 2);
+    if (!u->simple && (c == 'o' || c == 'O')) set_view(state, state->o3.open && !state->board.open ? 0 : 1);
+    if (!u->simple && (c == 'b' || c == 'B')) set_view(state, state->board.open ? 0 : 2);
     if ((c == 'u' || c == 'U') && m->plan.aos_ms) timeline_goto(state, (double) m->plan.aos_ms - 20 * 60000.0, (double) m->plan.los_ms + 60 * 60000.0);
     if (c == 'n' || c == 'N') {
         record_home(state);
@@ -1973,6 +2297,9 @@ void ui_draw_custom(State *state, void *data, Clay_BoundingBox b)
             gfx_circle(state, kx, cy, 5.5f, COL_ACCENT);
             break;
         }
+        case CUSTOM_TEXT_FIT:
+            if (c->text) gfx_text_fit(state, FONT_SANS, FS_SMALL, b.x, b.y, b.width, c->a ? COL_MUTED : COL_WARN, c->text);
+            break;
         case CUSTOM_ARROW:
             gfx_arrow(state, b.x + b.width / 2, b.y + b.height / 2, 9, (float) c->a, (float) c->b, c->value > 0.5f ? COL_MUTED : COL_FAINT);
             break;

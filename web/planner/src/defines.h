@@ -65,6 +65,8 @@
 #define LEFT_W 268
 #define RIGHT_W 344
 #define BOTTOM_H 238
+// The simple view's timeline: the orbit's lanes and one for the plan
+#define SIMPLE_TIMELINE_H 236
 #define GAP 10
 #define RADIUS 10
 #define LANE_LABEL_W 104

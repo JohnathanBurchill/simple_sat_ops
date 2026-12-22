@@ -99,7 +99,9 @@ typedef enum
     CUSTOM_ORBIT3D,
     CUSTOM_SLIDER,
     CUSTOM_BOARD,
-    CUSTOM_ARROW
+    CUSTOM_ARROW,
+    // A line of text cut to the element's width
+    CUSTOM_TEXT_FIT
 } CustomKind;
 
 // What a time picked on the 3D orbit's track rounds to: the clock steps

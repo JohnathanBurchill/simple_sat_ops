@@ -5,6 +5,13 @@ FrontierSat's passes over RAO, the Earth's shadow and the auroral regions
 to add activities there; edit them; check the agenda; save it; download
 the team's sheet; and preview the picture to post for approval.
 
+**Simple | Advanced**, at the top, sets how much the page shows. Simple,
+which a new browser starts in, has the passes (one click chooses the
+uplink), a short timeline with one lane for the plan, the plan as a list
+with **ADD** buttons, the checks, and each activity's main settings, the
+rest behind **more settings**. Advanced has everything below. Both edit
+the same plan, and the browser remembers the choice.
+
 **3D orbit** (or `O`) swaps the timeline for a globe with the track over
 it, for the timeline's window: right-click the track to add an activity
 there, at the time rounded to the snap chosen above it (30 s to 30 min

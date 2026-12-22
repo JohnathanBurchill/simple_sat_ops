@@ -261,6 +261,16 @@ addToLibrary({
     if (Module.canvas.style.cursor !== c) Module.canvas.style.cursor = c;
   },
 
+  // localStorage throws where the browser blocks it: the view is then
+  // simple at every load
+  js_load_simple: function () {
+    try { return localStorage.getItem('planner.view') === 'advanced' ? 0 : 1; } catch (e) { return 1; }
+  },
+
+  js_save_simple: function (simple) {
+    try { localStorage.setItem('planner.view', simple ? 'simple' : 'advanced'); } catch (e) { }
+  },
+
   js_take_keys__deps: ['$sso_input'],
   js_take_keys: function (out, max) {
     const S = sso_input();

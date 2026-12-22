@@ -140,7 +140,15 @@ void timeline_fit_plan(State *state)
 
 // ---- lanes and hit testing ---------------------------------------------------------
 
-static void layout_lanes(Timeline *tl)
+// An activity's lane: its kind's, or the simple view's one lane for all
+static int act_lane(const State *state, int kind)
+{
+    return state->ui.simple ? LANE_K_PREAMBLE : kind_lane(kind);
+}
+
+// The simple view has one lane for the plan, the first; the rest have no
+// height there
+static void layout_lanes(Timeline *tl, int simple)
 {
     static const float orbit_h[4] = { 34, 18, 24, 24 };
     float y = OVERVIEW_H + AXIS_H;
@@ -150,15 +158,15 @@ static void layout_lanes(Timeline *tl)
         y += orbit_h[i];
     }
     y += 6;
-    int n = LANE_TOTAL - 4;
+    int n = simple ? 1 : LANE_TOTAL - 4;
     float avail = tl->box.height - y - 6;
     float h = avail / (float) n;
     if (h < 22) h = 22;
-    if (h > 46) h = 46;
+    if (h > 46 && !simple) h = 46;
     for (int i = 4; i < LANE_TOTAL; i++) {
         tl->lane_y[i] = y;
-        tl->lane_h[i] = h;
-        y += h;
+        tl->lane_h[i] = i < 4 + n ? h : 0;
+        y += tl->lane_h[i];
     }
     tl->lanes_top = OVERVIEW_H + AXIS_H;
     tl->lanes_bottom = y;
@@ -193,8 +201,8 @@ static int finding_marker(State *state, int i, float *mx, float *my)
     Timeline *tl = &state->tl;
     const plan_finding_t *f = &state->model.findings.v[i];
     if (f->t_ms == 0 || f->sev < SEV_WARN) return 0;
-    int lane = LANE_K_RAW;
-    if (f->act >= 0 && f->act < state->model.plan.n_act) lane = kind_lane(kind_index(state->model.plan.act[f->act].kind));
+    int lane = act_lane(state, LANE_K_RAW - LANE_K_PREAMBLE);
+    if (f->act >= 0 && f->act < state->model.plan.n_act) lane = act_lane(state, kind_index(state->model.plan.act[f->act].kind));
     *mx = t_to_x(tl, (double) f->t_ms);
     *my = tl->box.y + tl->lane_y[lane] + 6;
     return 1;
@@ -616,9 +624,12 @@ static void draw_lane_frames(State *state)
     Timeline *tl = &state->tl;
     for (int i = 0; i < LANE_TOTAL; i++) {
         float y = tl->box.y + tl->lane_y[i], h = tl->lane_h[i];
+        if (h <= 0) continue;
         if (i % 2 == 1) gfx_rect(state, tl->box.x + 6, y, tl->box.width - 12, h, col_alpha(COL_PANEL_HI, 0.35f));
         Clay_Color lc = COL_MUTED;
-        if (i >= LANE_K_PREAMBLE) {
+        if (state->ui.simple && i == LANE_K_PREAMBLE) {
+            gfx_text_fit(state, FONT_SANS_SEMI, FS_SMALL, tl->box.x + 14, y + h / 2 - 7, LANE_LABEL_W - 18, lc, "Plan");
+        } else if (i >= LANE_K_PREAMBLE) {
             Clay_Color kc = kind_color(i - LANE_K_PREAMBLE);
             gfx_circle(state, tl->box.x + 18, y + h / 2, 3.5f, kc);
             gfx_text_fit(state, FONT_SANS_SEMI, FS_SMALL, tl->box.x + 28, y + h / 2 - 7, LANE_LABEL_W - 32, lc, LANE_NAMES[i]);
@@ -730,8 +741,9 @@ static void draw_activities(State *state)
         tl->act_rect_cap = cap;
     }
     for (int i = 0; i < n; i++) tl->act_rect[i] = (Rectangle) { 0, 0, 0, 0 };
-    // What the on-board walk says is on, as a faint band under the blocks
-    for (int i = 0; i < m->spans.n; i++) {
+    // What the on-board walk says is on, as a faint band under the blocks;
+    // the simple view's one lane has no room for them
+    for (int i = 0; i < m->spans.n && !state->ui.simple; i++) {
         const plan_span_t *s = &m->spans.v[i];
         static const int lane_of[LANE_COUNT] = { LANE_K_MPI, LANE_K_GNSS, LANE_K_ADCS, LANE_K_CAMERA, LANE_K_BEACON, LANE_K_DOWNLINK };
         int lane = lane_of[s->lane];
@@ -750,7 +762,7 @@ static void draw_activities(State *state)
     for (int i = 0; i < n; i++) {
         if (m->ext == NULL || !m->ext[i].valid) continue;
         int kind = kind_index(m->plan.act[i].kind);
-        int lane = kind_lane(kind);
+        int lane = act_lane(state, kind);
         float a = t_to_x(tl, (double) m->ext[i].t0), b = t_to_x(tl, (double) m->ext[i].t1);
         if (b - a < 10) b = a + 10;
         int row = 0;
@@ -792,7 +804,7 @@ static void draw_activities(State *state)
         if (e->row < 0 || e->row >= m->rows.n) continue;
         int a = m->rows.v[e->row].act;
         if (a < 0 || a >= n) continue;
-        int lane = kind_lane(kind_index(m->plan.act[a].kind));
+        int lane = act_lane(state, kind_index(m->plan.act[a].kind));
         float x = t_to_x(tl, (double) e->tsexec_ms);
         if (x < plot_x0(tl) || x > plot_x0(tl) + plot_w(tl)) continue;
         float ly = tl->box.y + tl->lane_y[lane], lh = tl->lane_h[lane];
@@ -820,7 +832,7 @@ void timeline_draw(State *state, Clay_BoundingBox box)
 {
     Timeline *tl = &state->tl;
     tl->box = box;
-    layout_lanes(tl);
+    layout_lanes(tl, state->ui.simple);
     if (!tl->inited) return;
     PlanModel *m = &state->model;
     float x0 = plot_x0(tl), w = plot_w(tl);
