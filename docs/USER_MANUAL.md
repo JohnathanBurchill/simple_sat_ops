@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on the `planner` branch, commit
-`a02bd44` (2026-12-21). This is a working draft.
+`4f389dc` (2026-12-22). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -2347,6 +2347,27 @@ compiled to WebAssembly and drawn with raylib and Clay, so its agendas
 are the ones the terminal planner writes. Everything runs in the page;
 all it fetches is the latest TLE, and from the local server the
 operations record (see Departures below).
+
+The page has two views, switched by **Simple | Advanced** beside its
+name. A browser that has not used the planner starts in Simple, and it
+remembers the view you last chose. Both work on the same plan, so you can
+switch at any time without losing anything.
+
+**Simple** has what an ordinary plan needs. Click a pass on the left to
+make it the uplink pass. Under a short timeline, with one lane for the
+whole plan, the **ADD** buttons add an MPI run, a picture, a file downlink
+or a telecommand after the pass (and the pass preamble, if the plan has
+none). The plan is listed below them in the order it runs, each activity
+with its time, what it does and any errors; click one to set it up on the
+right. Only its main settings show there. The **more settings** button
+shows the others, and says how many of them are not at their defaults.
+**Checks** lists what the checks found. Beacon, ADCS and GNSS activities in
+a plan you open are listed and can be edited, but adding one takes
+Advanced.
+
+**Advanced** is the whole planner, and the rest of this section describes
+it. The timeline, the right-click menu (with fewer kinds), **Copy table**,
+**Preview** and **Save agenda** work the same way in Simple.
 
 On the left are this week's passes over the station: double-click one
 to make it the uplink pass. In the middle is the timeline (the passes,
