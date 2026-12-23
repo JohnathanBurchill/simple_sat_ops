@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on the `planner` branch, commit
-`4f389dc` (2026-12-22). This is a working draft.
+`2ad6453` (2026-12-23). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -2244,7 +2244,11 @@ line. On top of it, as errors (which hold the agenda's commands back) unless not
   5 s after its power comes on (it is not ready before), an MPI channel
   switched off in the middle of a recording, an MPI command that later
   segments of a run go without, a picture without its set-up, and
-  power, recording, SD logging or angles left on at the end.
+  power, recording, SD logging or angles left on at the end. A picture
+  with `camera_capture_v3.blob` needs no set-up, since that blob switches
+  the camera on itself when it is off; it is warned about only when a
+  `camera_setup()` comes less than 8 s before it, because the blob then
+  finds the camera on and does not wait for it to be ready.
 
 
 A note, which holds nothing back, says when the preamble leaves the ADCS
