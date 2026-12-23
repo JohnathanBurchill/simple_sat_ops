@@ -171,6 +171,15 @@ static void test_line_rules(void)
             "analyze with a keyword argument passes");
     tap_okf(one("CTS1+exec_blob_from_fs(blobs/bulk_downlink_start_v2.blob,10,mpi_data/a.mpi;0;0)", "blob-buffer") == 1,
             "load buffer 10 is an error");
+#define V3(args) "CTS1+exec_blob_from_fs(blobs/camera_capture_v3.blob,0," args ")"
+    tap_okf(one(V3("camera/2026-12-23/2026-12-23_041330Z.img;n"), "blob-unknown") == 0
+            && one(V3("camera/2026-12-23/2026-12-23_041330Z.img;n"), "blob-args") == 0,
+            "camera v3 as the team sends it passes");
+    tap_okf(one(V3("camera/a.img;d;keep_img=true;power_after=off"), "blob-args") == 0,
+            "camera v3 with both of its options passes");
+    tap_okf(one(V3("camera/a.img;d;power_after=of"), "blob-args") == 1,
+            "camera v3 with an option value it refuses is an error");
+    tap_okf(one(V3("camera/a.img;x"), "blob-args") == 1, "camera v3 with light x is an error");
     tap_okf(one("CTS1+exec_blob_from_fs(blobs/mystery_v9.blob,0,1)", "blob-unknown") == 1,
             "an unknown blob is a warning");
 
@@ -504,6 +513,35 @@ static void test_simulation(void)
     raw(&p, "los+200s", "CTS1+camera_capture(camera/a.img,d)");
     run(&p, -1, &r);
     tap_okf(count_code(&r, "camera-setup") == 1, "set up 140 s before: a warning");
+    done(&r);
+    plan_free(&p);
+    // camera_capture_v3 sets the camera up itself; v2 does not
+    base_plan(&p);
+    raw(&p, "los+60s", V3("camera/a.img;n"));
+    run(&p, -1, &r);
+    tap_okf(r.f.n == 0, "a v3 picture with no camera_setup: clean");
+    if (r.f.n) dump(&r);
+    done(&r);
+    plan_free(&p);
+    base_plan(&p);
+    raw(&p, "los+60s", "CTS1+camera_setup()");
+    raw(&p, "los+68s", V3("camera/a.img;n"));
+    raw(&p, "los+390s", V3("camera/b.img;n"));
+    run(&p, -1, &r);
+    tap_okf(count_code(&r, "camera-setup") == 0, "v3 pictures 8 s and 330 s after a set-up: no warning");
+    done(&r);
+    plan_free(&p);
+    base_plan(&p);
+    raw(&p, "los+60s", "CTS1+camera_setup()");
+    raw(&p, "los+67s", V3("camera/a.img;n"));
+    run(&p, -1, &r);
+    tap_okf(count_code(&r, "camera-setup") == 1, "a v3 picture 7 s after a set-up: a warning");
+    done(&r);
+    plan_free(&p);
+    base_plan(&p);
+    raw(&p, "los+60s", "CTS1+exec_blob_from_fs(blobs/camera_capture_v2.blob,0,camera/a.img;n)");
+    run(&p, -1, &r);
+    tap_okf(count_code(&r, "camera-setup") == 1, "a v2 picture with no camera_setup: still a warning");
     done(&r);
     plan_free(&p);
     base_plan(&p);

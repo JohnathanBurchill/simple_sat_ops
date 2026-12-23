@@ -33,6 +33,9 @@
 // and this long after it the camera has been switched off again.
 #define CAMERA_SETUP_MIN_MS  20000
 #define CAMERA_SETUP_MAX_MS 120000
+// camera_capture_v3 sets the camera up itself and waits this long, but
+// does neither when it finds the camera on
+#define CAMERA_V3_WAIT_MS     8000
 #define MAX_FILES 256
 
 void plan_sim_init_unknown(plan_sim_init_t *s)
@@ -367,10 +370,17 @@ int plan_simulate(const plan_t *p, const plan_rows_t *rows, const plan_entries_t
                 } else if (b && (b->effects & BLOB_DOWNLINKS)) {
                     span_add(spans, LANE_DL, t, t, "dl", act);
                 } else if (strstr(path, "camera_capture")) {
-                    if (cam_setup == 0 || t - cam_setup < CAMERA_SETUP_MIN_MS
-                        || t - cam_setup > CAMERA_SETUP_MAX_MS)
+                    if (strstr(path, "camera_capture_v3")) {
+                        if (cam_setup != 0 && t - cam_setup < CAMERA_V3_WAIT_MS)
+                            plan_findings_add(f, SEV_WARN, "camera-setup", act, row, t,
+                                              "camera_setup() less than %d s before this picture: "
+                                              "v3 finds the camera on and does not wait for it",
+                                              CAMERA_V3_WAIT_MS / 1000);
+                    } else if (cam_setup == 0 || t - cam_setup < CAMERA_SETUP_MIN_MS
+                               || t - cam_setup > CAMERA_SETUP_MAX_MS) {
                         plan_findings_add(f, SEV_WARN, "camera-setup", act, row, t,
                                           "no camera_setup() 20-120 s before this picture");
+                    }
                     span_add(spans, LANE_CAM, t, t, "cam", act);
                 }
             }

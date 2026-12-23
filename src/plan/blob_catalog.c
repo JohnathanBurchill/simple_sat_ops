@@ -28,6 +28,12 @@ static const char *const RING_KEYWORDS[] = {
     "STOP", "FAKE", "TRACK_MPI", "NO_EPS_CTRL", "GOOD_ONLY", NULL,
 };
 
+// The key=value arguments camera_capture_v3 takes; it refuses any other
+static const char *const CAMERA_V3_OPTIONS[] = {
+    "power_after=auto", "power_after=on", "power_after=off",
+    "keep_img=true", "keep_img=false", NULL,
+};
+
 #define BEACON(v) { "blobs/extended_beacon_" v ".blob", "uu", 1, NULL, BLOB_RESCHEDULES, \
     "<interval_ms>[;<history_count>]", \
     "Extended beacon every interval (0: once; at least 2500 ms); v5 and later also " \
@@ -74,6 +80,10 @@ const blob_info_t BLOB_CATALOG[] = {
       "Change one field of an ADCS configuration frame." },
     { "blobs/camera_capture_v2.blob", "fl", 2, NULL, BLOB_WRITES_FILE,
       "<img_file>;<d|m|n|s>", "Picture without v1's early cut-off; also writes a .jpg." },
+    { "blobs/camera_capture_v3.blob", "flk*", 2, CAMERA_V3_OPTIONS, BLOB_WRITES_FILE,
+      "<img_file>;<d|m|n|s>[;power_after=auto|on|off][;keep_img=true|false]",
+      "As v2, and sets the camera up itself when it is off; keeps only the .jpg unless "
+      "keep_img=true." },
 };
 const int BLOB_CATALOG_COUNT = (int)(sizeof BLOB_CATALOG / sizeof BLOB_CATALOG[0]);
 

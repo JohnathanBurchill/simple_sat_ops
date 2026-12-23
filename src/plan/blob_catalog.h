@@ -4,9 +4,10 @@
 
     The blobs FrontierSat can run with exec_blob_from_fs(<path>,0,<args>):
     their argument patterns and side effects, from the firmware repo's
-    docs/Mission_Operations/Blobs_List.md (main, 2026-11-27). The ground
-    linter checks the three telecommand arguments; this checks what goes
-    inside the third, where the blob's own arguments are separated by ';'.
+    docs/Mission_Operations/Blobs_List.md (main, 2026-11-27; the camera
+    blobs, 2026-12-20). The ground linter checks the three telecommand
+    arguments; this checks what goes inside the third, where the blob's
+    own arguments are separated by ';'.
 
     Copyright (C) 2026  Johnathan K Burchill
 
