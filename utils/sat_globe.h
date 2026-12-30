@@ -180,6 +180,10 @@ typedef struct {
     // 1 if the angles were interpolated between two records rather than
     // taken from the nearer one.
     int    interp;
+
+    // 1 if they came from the picture's own header instead: the satellite's
+    // reading of its ADCS as the shutter went. from_log and interp are then 0.
+    int    from_picture;
 } globe_attitude_t;
 
 typedef struct {

@@ -26,6 +26,7 @@
 
 #include "cam_jpeg.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -336,6 +337,86 @@ long cam_jpeg_repair_onboard(uint8_t *jpg, long len, const uint8_t *present,
         changed++;
     }
     return changed;
+}
+
+// The JSON of an on-board JPEG's EXIF segment sits this near its start, and is
+// no longer than this. Those flown so far run to about 250 characters.
+#define ONBOARD_JSON_SEARCH  1024
+#define ONBOARD_JSON_MAX     1024
+
+// Step over one JSON value. Returns the character after it, or NULL when the
+// text is not JSON. The blob writes no spaces, escapes or exponents, so any of
+// those is damage too.
+static const char *skip_json(const char *p)
+{
+    if (*p == '{' || *p == '[') {
+        const char close = *p == '{' ? '}' : ']';
+        if (*++p == close) return p + 1;
+        for (;;) {
+            if (close == '}') {
+                if (*p != '"' || (p = skip_json(p)) == NULL || *p++ != ':') return NULL;
+            }
+            if ((p = skip_json(p)) == NULL) return NULL;
+            if (*p == close) return p + 1;
+            if (*p++ != ',') return NULL;
+        }
+    }
+    if (*p == '"') {
+        for (p++; *p != '"'; p++)
+            if (*p == '\0' || *p == '\\') return NULL;
+        return p + 1;
+    }
+    if (strncmp(p, "true", 4) == 0 || strncmp(p, "null", 4) == 0) return p + 4;
+    if (strncmp(p, "false", 5) == 0) return p + 5;
+    if (*p == '-') p++;
+    if (p[0] == '0' && p[1] >= '0' && p[1] <= '9') return NULL;
+    size_t digits = strspn(p, "0123456789");
+    if (digits == 0) return NULL;
+    p += digits;
+    if (*p != '.') return p;
+    digits = strspn(++p, "0123456789");
+    return digits > 0 ? p + digits : NULL;
+}
+
+int cam_jpeg_onboard_attitude(const uint8_t *jpg, long len, const uint8_t *present,
+                              int *est_mode, double rpy_deg[3])
+{
+    static const char open[] = "{\"blob\":";
+    const long nopen = (long) sizeof open - 1;
+    long at = -1;
+    for (long b = 0; at < 0 && b + nopen <= len && b < ONBOARD_JSON_SEARCH; b++)
+        if (memcmp(jpg + b, open, (size_t) nopen) == 0) at = b;
+    if (at < 0) return 0;
+
+    // Copy out what arrived in one piece from there, up to the first byte that
+    // is missing or is not text. JSON cut short by either does not close.
+    char text[ONBOARD_JSON_MAX + 1];
+    long n = 0;
+    while (n < ONBOARD_JSON_MAX && at + n < len && present[at + n]
+           && jpg[at + n] >= 0x20 && jpg[at + n] <= 0x7e) {
+        text[n] = (char) jpg[at + n];
+        n++;
+    }
+    text[n] = '\0';
+    const char *end = skip_json(text);
+    if (end == NULL) return 0;
+    text[end - text] = '\0';
+
+    static const char mode_key[] = "\"est_mode\":", rpy_key[] = "\"rpy_deg\":[";
+    const char *m = strstr(text, mode_key), *r = strstr(text, rpy_key);
+    int mode;
+    double a[3];
+    char close;
+    if (m == NULL || r == NULL
+        || sscanf(m + sizeof mode_key - 1, "%d", &mode) != 1
+        || sscanf(r + sizeof rpy_key - 1, "%lf,%lf,%lf%c", &a[0], &a[1], &a[2], &close) != 4
+        || close != ']') return 0;
+    // No attitude has an angle past half a turn; a damaged digit can make one.
+    for (int k = 0; k < 3; k++)
+        if (a[k] < -180.0 || a[k] > 180.0) return 0;
+    *est_mode = mode;
+    memcpy(rpy_deg, a, sizeof a);
+    return 1;
 }
 
 // BT.601 luma in integers. The weights 77, 150 and 29 add up to 256, so a grey

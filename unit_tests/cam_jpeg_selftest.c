@@ -41,6 +41,11 @@
     sorted places the percentiles land on, brightness as luma rather than a
     single channel, and the one-level-wide range of a flat picture.
 
+    cam_jpeg_onboard_attitude is checked on the header of a real picture,
+    2026-12-04 18:58:36: its angles and mode as printed there, and nothing
+    from it once a byte is missing, once it no longer reads as JSON, once an
+    angle is past half a turn, or once the file ends inside it.
+
     Exit status: 0 = all tests passed, non-zero = failure.
 
     Copyright (C) 2026  Johnathan K Burchill
@@ -363,6 +368,75 @@ int main(void)
             tap_okf(n4 == 0 && same, "bytes unlike the tables are left alone (changed %ld)", n4);
         }
         free(orig); free(jpg); free(present); free(settled); free(ref);
+    }
+
+    // --- the attitude in an on-board JPEG's header ----------------------
+    // The EXIF text of fs_boomcam_20261204_185836.jpg, as `strings` prints
+    // it, between bytes like those either side of it in the file.
+    {
+        static const char real[] =
+            "{\"blob\":\"camera_capture_v2\",\"lighting\":\"n\",\"epoch_ms\":1796410716428,"
+            "\"sync_src\":\"G\",\"sec_since_sync\":727,\"adcs\":{\"ok\":true,\"ctrl_mode\":7,"
+            "\"est_mode\":6,\"rpy_deg\":[-0.28,-4.48,0.09],\"target\":{\"lon_deg\":80.559998,"
+            "\"lat_deg\":72.889999,\"alt_m\":90458.0}}}";
+        enum { LEAD = 48, NTEXT = sizeof real - 1, NFILE = LEAD + NTEXT + 40 };
+        uint8_t jpg[NFILE], present[NFILE];
+        int mode;
+        double a[3];
+#define FRESH() do { \
+            memset(jpg, 0xFF, sizeof jpg); memset(present, 1, sizeof present); \
+            memcpy(jpg + LEAD, real, NTEXT); \
+            mode = -7; a[0] = a[1] = a[2] = 999.0; } while (0)
+#define UNTOUCHED() (mode == -7 && a[0] == 999.0 && a[1] == 999.0 && a[2] == 999.0)
+#define AT(s) (jpg + LEAD + (strstr(real, s) - real))
+
+        FRESH();
+        int got = cam_jpeg_onboard_attitude(jpg, NFILE, present, &mode, a);
+        tap_okf(got == 1 && mode == 6 && a[0] == -0.28 && a[1] == -4.48 && a[2] == 0.09,
+                "a real picture's header gives mode 6, roll -0.28, pitch -4.48, yaw 0.09 "
+                "(got %d: %d, %g %g %g)", got, mode, a[0], a[1], a[2]);
+
+        // One byte that never arrived, well away from the angles: the packet
+        // it was in may have been put together from guesses.
+        FRESH();
+        present[LEAD + 12] = 0;
+        got = cam_jpeg_onboard_attitude(jpg, NFILE, present, &mode, a);
+        tap_ok(got == 0 && UNTOUCHED(), "a header with a byte missing gives nothing");
+
+        // The angles still parse, but a quote elsewhere has turned into a #.
+        FRESH();
+        *AT("\"sync_src\"") = '#';
+        got = cam_jpeg_onboard_attitude(jpg, NFILE, present, &mode, a);
+        tap_ok(got == 0 && UNTOUCHED(), "a header that is not JSON gives nothing");
+
+        // -4.48 to -4.4x: a number that stops short.
+        FRESH();
+        *AT("8,0.09") = 'x';
+        got = cam_jpeg_onboard_attitude(jpg, NFILE, present, &mode, a);
+        tap_ok(got == 0 && UNTOUCHED(), "a damaged angle gives nothing");
+
+        // Damage that still reads as a number, but as no attitude there is.
+        FRESH();
+        memcpy(AT("-4.48"), "448.0", 5);
+        got = cam_jpeg_onboard_attitude(jpg, NFILE, present, &mode, a);
+        tap_ok(got == 0 && UNTOUCHED(), "a pitch of 448 degrees gives nothing");
+
+        // Cut off one byte before the closing brace: what is past `len` is
+        // the rest of a good header and must not be read.
+        FRESH();
+        got = cam_jpeg_onboard_attitude(jpg, LEAD + NTEXT - 1, present, &mode, a);
+        tap_ok(got == 0 && UNTOUCHED(), "a file that ends inside the header gives nothing");
+
+        // An ADCS that gave no angles leaves none to find.
+        static const char none[] = "{\"blob\":\"camera_capture_v2\",\"adcs\":{\"ok\":false}}";
+        FRESH();
+        memset(jpg, 0xFF, sizeof jpg);
+        memcpy(jpg + LEAD, none, sizeof none - 1);
+        got = cam_jpeg_onboard_attitude(jpg, NFILE, present, &mode, a);
+        tap_ok(got == 0 && UNTOUCHED(), "a header without angles gives nothing");
+#undef FRESH
+#undef UNTOUCHED
+#undef AT
     }
 
     // --- histogram equalization ---------------------------------------
