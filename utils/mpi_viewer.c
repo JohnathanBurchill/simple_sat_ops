@@ -14,15 +14,17 @@
     offset 0 and a {"uptime_ms":...,"timestamp_ms":N} footer after every
     20480-byte buffer flush. Those markers survive into the bulk_file packets. We
     cluster download bursts into experiments by the embedded marker time (all
-    markers of one recording fall within its <=15-minute window; different
-    experiments are days apart), then reassemble every contributing burst by
+    markers of one recording fall within its <=15-minute window) and by the run
+    command each belongs to in the command log, which tells apart recordings
+    made minutes from each other, then reassemble every contributing burst by
     absolute file offset into one stream. Reassembly by offset also deletes
     duplicates: the same byte range re-downloaded on a later pass just overwrites
     the same offsets.
 
     Capture times (not download times): each footer's timestamp_ms is the wall
     time that ~20 KB block finished filling on the satellite. We locate every
-    marker in the reassembled stream, build an (offset -> time) curve, and assign
+    marker in the reassembled stream (one that lost its timestamp has it worked
+    out from its uptime), build an (offset -> time) curve, and assign
     each frame a capture time by interpolating along it. An image's time is the
     time of its first frame.
 
@@ -192,7 +194,7 @@
     each integration period flown. At 1000: frames from the night side, in the
     Earth's shadow, with the MPI face at least 80 degrees off ram (the
     2026-11-05 and 2026-11-06 recordings, flown backward and pitched round). At
-    260: every frame in the Earth's shadow of the ten night recordings, whatever
+    260: every frame in the Earth's shadow of the twelve night recordings, whatever
     the attitude, none of them showing ions. Each is the pattern across the
     strip as a straight line in the aux temperature, plus a slow drift of the
     whole strip with the frame counter, taken off step 1's raw counts; the level
@@ -430,8 +432,9 @@ int main(int argc, char **argv)
 #define MPI_SESSION_MARGIN_MS (120.0 * 1000.0)
 
 // Experiment grouping: markers of one recording fall within its <=15-minute run,
-// while separate experiments are days apart, so a 1-hour gap cleanly separates
-// experiments while keeping one recording's markers together.
+// so markers more than an hour apart are never one recording's. Closer than
+// that they can still be two recordings', when the MPI was run again minutes
+// later; the command log tells those apart (see run_command_at).
 #define MPI_EXP_GAP_MS      (60.0 * 60.0 * 1000.0)
 // A recording lasts at most MPI_max_recording_duration_sec (900 s) in firmware;
 // allow a little slack when deciding which markers belong to one experiment.
@@ -457,7 +460,12 @@ int main(int argc, char **argv)
 // Room for an on-satellite path like "mpi_data/2026-08-08.mpi".
 #define MPI_SAT_PATH_LEN  128
 
-// A download command sent this long before a burst's first packet still counts
+// A recording's first marker is stamped just after its run command executes, and
+// by the same clock. The slack is for a command logged without an execution
+// time, which carries the ground's clock instead.
+#define MPI_CMD_SLACK_MS     (5.0 * 1000.0)
+
+// A download command run this long before a burst's first packet still counts
 // as the command that started that download.
 #define MPI_CMD_LOOKBACK_MS  (30.0 * 60.0 * 1000.0)
 
@@ -689,52 +697,6 @@ static double parse_marker_ts(const uint8_t *buf, long size, long pos)
     return parse_uint_after(buf, pos, lim, "timestamp_ms");
 }
 
-// Find every MPI JSON marker in buf. Returns count and fills *out_off (byte
-// offset of the "uptime_ms" key) and *out_ts (unix ms), ascending by offset.
-// Markers later than max_ts are rejected: a capture cannot be downlinked before
-// it happens, so a timestamp past the newest packet is a bit-flip. GNSS log
-// markers use the same JSON scheme, so a marker with "gnss" just before it is
-// skipped. Caller frees *out_off / *out_ts.
-static int scan_markers(const uint8_t *buf, long size, double max_ts,
-                        long **out_off, double **out_ts)
-{
-    long *off = NULL; double *ts = NULL; int n = 0, cap = 0;
-    for (long i = 0; i + 9 <= size; i++) {
-        if (memcmp(buf + i, "uptime_ms", 9) != 0) continue;
-        long g0 = i - 16; if (g0 < 0) g0 = 0;
-        int is_gnss = 0;
-        for (long j = g0; j + 4 <= i; j++)
-            if (memcmp(buf + j, "gnss", 4) == 0 || memcmp(buf + j, "gnsq", 4) == 0) { is_gnss = 1; break; }
-        if (is_gnss) { i += 8; continue; }
-        double t = parse_marker_ts(buf, size, i);
-        if (t < 0 || t > max_ts) { i += 8; continue; }
-        if (n == cap) {
-            cap = cap ? cap * 2 : 16;
-            off = (long *) realloc(off, (size_t) cap * sizeof *off);
-            ts  = (double *) realloc(ts, (size_t) cap * sizeof *ts);
-        }
-        off[n] = i; ts[n] = t; n++;
-        i += 8;
-    }
-    *out_off = off; *out_ts = ts;
-    return n;
-}
-
-// The byte span [*s, *e) occupied by the JSON object around a marker at `mo`
-// (the "uptime_ms" position): scan back to the opening '{' and forward to the
-// closing '}'. Bounded so corruption can't run away.
-static void marker_span(const uint8_t *buf, long size, long mo, long *s, long *e)
-{
-    long a = mo, alim = mo - 40; if (alim < 0) alim = 0;
-    while (a > alim && buf[a] != '{') a--;
-    if (buf[a] != '{') a = mo - 2 < 0 ? 0 : mo - 2;   // fallback if '{' flipped
-    long b = mo, blim = mo + 256; if (blim > size) blim = size;
-    while (b < blim && buf[b] != '}') b++;
-    if (b < blim && buf[b] == '}') b++;               // include the '}'
-    else b = mo + 180 < size ? mo + 180 : size;       // fallback typical length
-    *s = a; *e = b;
-}
-
 static int cmp_double(const void *a, const void *b)
 {
     double x = *(const double *) a, y = *(const double *) b;
@@ -752,6 +714,87 @@ static double median_time(const double *t, int n)
     double m = c[n / 2];
     free(c);
     return m;
+}
+
+// The uptime in the marker whose "uptime_ms" key is at buf+pos, or -1 unless
+// every byte of it came from a packet whose CRC passed. Nothing else in the
+// file would show up a wrong digit in it.
+static double parse_marker_uptime(const uint8_t *buf, const uint8_t *verified,
+                                  long size, long pos)
+{
+    static const char key[] = "uptime_ms\":";
+    long i = pos + (long) sizeof key - 1;
+    if (i >= size || memcmp(buf + pos, key, sizeof key - 1) != 0) return -1;
+    double v = 0;
+    int nd = 0;
+    for (; i < size && verified[i] && buf[i] >= '0' && buf[i] <= '9'; i++, nd++)
+        v = v * 10.0 + (buf[i] - '0');
+    return nd > 0 && i < size && verified[i] && buf[i] == ',' ? v : -1;
+}
+
+// Find every MPI JSON marker in buf. Returns count and fills *out_off (byte
+// offset of the "uptime_ms" key) and *out_ts (unix ms), ascending by offset.
+// Markers later than max_ts are rejected: a capture cannot be downlinked before
+// it happens, so a timestamp past the newest packet is a bit-flip. GNSS log
+// markers use the same JSON scheme, so a marker with "gnss" just before it is
+// skipped. Caller frees *out_off / *out_ts.
+//
+// A marker is some 100 bytes and often straddles two packets, so its uptime can
+// arrive without its timestamp. The satellite works the timestamp out from the
+// uptime, by an offset that changes only when its clock is set, so the offset
+// the recording's whole markers agree on gives the lost ones back.
+static int scan_markers(const uint8_t *buf, const uint8_t *verified, long size,
+                        double max_ts, long **out_off, double **out_ts)
+{
+    long *off = NULL; double *ts = NULL; int n = 0, cap = 0;
+    double *up = NULL, *boot = NULL; int nboot = 0;
+    for (long i = 0; i + 9 <= size; i++) {
+        if (memcmp(buf + i, "uptime_ms", 9) != 0) continue;
+        long g0 = i - 16; if (g0 < 0) g0 = 0;
+        int is_gnss = 0;
+        for (long j = g0; j + 4 <= i; j++)
+            if (memcmp(buf + j, "gnss", 4) == 0 || memcmp(buf + j, "gnsq", 4) == 0) { is_gnss = 1; break; }
+        if (is_gnss) { i += 8; continue; }
+        double t = parse_marker_ts(buf, size, i);
+        double u = parse_marker_uptime(buf, verified, size, i);
+        if (t > max_ts) t = -1;
+        if (t < 0 && u < 0) { i += 8; continue; }
+        if (n == cap) {
+            cap = cap ? cap * 2 : 16;
+            off  = (long *) realloc(off, (size_t) cap * sizeof *off);
+            ts   = (double *) realloc(ts, (size_t) cap * sizeof *ts);
+            up   = (double *) realloc(up, (size_t) cap * sizeof *up);
+            boot = (double *) realloc(boot, (size_t) cap * sizeof *boot);
+        }
+        if (t >= 0 && u >= 0) boot[nboot++] = t - u;
+        off[n] = i; ts[n] = t; up[n] = u; n++;
+        i += 8;
+    }
+    const double boot_ms = median_time(boot, nboot);
+    int m = 0;
+    for (int k = 0; k < n; k++) {
+        if (ts[k] < 0 && boot_ms > 0) ts[k] = boot_ms + up[k];
+        if (ts[k] < 0 || ts[k] > max_ts) continue;
+        off[m] = off[k]; ts[m] = ts[k]; m++;
+    }
+    free(up); free(boot);
+    *out_off = off; *out_ts = ts;
+    return m;
+}
+
+// The byte span [*s, *e) occupied by the JSON object around a marker at `mo`
+// (the "uptime_ms" position): scan back to the opening '{' and forward to the
+// closing '}'. Bounded so corruption can't run away.
+static void marker_span(const uint8_t *buf, long size, long mo, long *s, long *e)
+{
+    long a = mo, alim = mo - 40; if (alim < 0) alim = 0;
+    while (a > alim && buf[a] != '{') a--;
+    if (buf[a] != '{') a = mo - 2 < 0 ? 0 : mo - 2;   // fallback if '{' flipped
+    long b = mo, blim = mo + 256; if (blim > size) blim = size;
+    while (b < blim && buf[b] != '}') b++;
+    if (b < blim && buf[b] == '}') b++;               // include the '}'
+    else b = mo + 180 < size ? mo + 180 : size;       // fallback typical length
+    *s = a; *e = b;
 }
 
 // Linear interpolation of the (offset -> time) curve at byte offset x. Clamps at
@@ -867,7 +910,7 @@ fail:
 // the export writes a placeholder instead.
 
 typedef struct {
-    double ts_ms;
+    double ts_ms;       // when it was to run
     char   path[MPI_SAT_PATH_LEN];
     int    is_record;
 } mpicmd_t;
@@ -894,15 +937,17 @@ static int extract_mpi_path(const char *text, char *path, size_t n)
     return 0;
 }
 
-// Load every MPI-related telecommand, oldest first. Returns the count (0 if the
+// Load every MPI-related telecommand in the order they were to run. That is
+// @tsexec; @tssent stood for the same moment until 2026-10-29 and has been the
+// upload time since, often hours before the run. Returns the count (0 if the
 // table is absent, which is not an error).
 static int load_mpi_commands(sqlite3 *db, mpicmd_t **out)
 {
     *out = NULL;
     sqlite3_stmt *st = NULL;
     if (sqlite3_prepare_v2(db,
-            "SELECT ts_sent_ms, command_text FROM sent_tcmd "
-            "WHERE command_text LIKE '%.mpi%' ORDER BY ts_sent_ms",
+            "SELECT COALESCE(tsexec_ms, ts_sent_ms) AS t_run, command_text "
+            "FROM sent_tcmd WHERE command_text LIKE '%.mpi%' ORDER BY t_run",
             -1, &st, NULL) != SQLITE_OK)
         return 0;
 
@@ -980,27 +1025,30 @@ static void load_bulk_log(sqlite3 *db, bulk_size_table_t *sizes)
         "ORDER BY ts_received, id", sizes);
 }
 
-// Name the file an experiment was written to. The recording command carries the
-// name and is sent at the moment the recording starts, so the mpi_enable_active_mode
-// nearest the experiment's embedded start time is the reliable answer. Failing
-// that (the command log predates the recording, or the recording was commanded
-// elsewhere) fall back to whatever download command was sent while this
-// experiment's packets were coming down. Leaves sat_path empty when neither
-// matches.
+// The run command whose recording a marker stamped t_ms belongs to: the last
+// mpi_enable_active_mode to have run by then, or NULL if none ran in the
+// recording window before it.
+static const mpicmd_t *run_command_at(const mpicmd_t *cmds, int ncmds, double t_ms)
+{
+    const mpicmd_t *run = NULL;
+    for (int k = 0; k < ncmds && cmds[k].ts_ms <= t_ms + MPI_CMD_SLACK_MS; k++)
+        if (cmds[k].is_record) run = &cmds[k];
+    return run != NULL && t_ms - run->ts_ms <= MPI_REC_WINDOW_MS ? run : NULL;
+}
+
+// Name the file an experiment was written to: the one the run command that
+// started it gave. Failing that (the command log predates the recording, or the
+// recording was commanded elsewhere) fall back to whatever download command ran
+// while this experiment's packets were coming down. Leaves sat_path empty when
+// neither matches.
 static void label_experiment(experiment_t *e, const mpicmd_t *cmds, int ncmds)
 {
     e->sat_path[0] = '\0';
-    double best = -1;
-    for (int k = 0; k < ncmds; k++) {
-        if (!cmds[k].is_record) continue;
-        double d = fabs(cmds[k].ts_ms - e->t_start_ms);
-        if (d > MPI_REC_WINDOW_MS) continue;
-        if (best < 0 || d < best) {
-            best = d;
-            snprintf(e->sat_path, sizeof e->sat_path, "%s", cmds[k].path);
-        }
+    const mpicmd_t *run = run_command_at(cmds, ncmds, e->t_start_ms);
+    if (run != NULL) {
+        snprintf(e->sat_path, sizeof e->sat_path, "%s", run->path);
+        return;
     }
-    if (best >= 0) return;
 
     for (int k = 0; k < ncmds; k++) {
         if (cmds[k].is_record) continue;
@@ -1210,7 +1258,7 @@ static int build_experiment(const chunk_t *cs, const int *idx, int nidx,
     // Locate the JSON markers in the merged stream. They give the (offset ->
     // time) curve, and the byte spans to cut out of the frames they land in.
     long *mo = NULL; double *mt = NULL;
-    int nm = scan_markers(buf, size, max_ts, &mo, &mt);
+    int nm = scan_markers(buf, verified, size, max_ts, &mo, &mt);
     long *ms = (long *) malloc((size_t) (nm > 0 ? nm : 1) * sizeof(long));
     long *me = (long *) malloc((size_t) (nm > 0 ? nm : 1) * sizeof(long));
     if (ms == NULL || me == NULL) nm = 0;
@@ -1363,7 +1411,7 @@ static int load_experiments_from_db(sqlite3 *db, const char *since, long long af
         long size = reassemble(cs, idx, nidx, 0, 0, &buf, &present, &verified, &dropped);
         if (size >= MPI_MIN_FILE_BYTES && count_sync(buf, size) >= MPI_MIN_SYNC) {
             long *mo = NULL; double *mt = NULL;
-            int nm = scan_markers(buf, size, max_ts, &mo, &mt);
+            int nm = scan_markers(buf, verified, size, max_ts, &mo, &mt);
             double repr = median_time(mt, nm);
             free(mo); free(mt);
 
@@ -1385,9 +1433,19 @@ static int load_experiments_from_db(sqlite3 *db, const char *since, long long af
 
     if (nb == 0) goto done;
 
+    // The command log says which run each burst's markers belong to, and names
+    // the file each experiment was written to on the satellite, which the
+    // re-download export needs. An absent or unreadable sent_tcmd table just
+    // leaves the name blank.
+    mpicmd_t *cmds = NULL;
+    int ncmds = load_mpi_commands(db, &cmds);
+
     // Pass 2: cluster bursts into experiments by embedded marker time. Sort the
     // bursts that have a marker time, then split whenever the gap exceeds
-    // MPI_EXP_GAP_MS. Experiments come out in time order.
+    // MPI_EXP_GAP_MS, or two bursts were recorded by different run commands.
+    // On 2026-09-17 the MPI was run three times, 65 s apart; pieced together
+    // as one file, their packets overwrote each other at the same offsets.
+    // Experiments come out in time order.
     int *ord = (int *) malloc((size_t) nb * sizeof(int));
     int nord = 0;
     for (int b = 0; b < nb; b++) if (bs[b].repr_ms > 0) ord[nord++] = b;
@@ -1400,14 +1458,19 @@ static int load_experiments_from_db(sqlite3 *db, const char *since, long long af
     int nexp = 0;
     double *exp_hint = (double *) malloc((size_t) (nord + 1) * sizeof(double));
     double prev = -1;
+    const mpicmd_t *prev_run = NULL;
     for (int a = 0; a < nord; a++) {
         double t = bs[ord[a]].repr_ms;
-        if (a == 0 || t - prev > MPI_EXP_GAP_MS) {
+        const mpicmd_t *run = run_command_at(cmds, ncmds, t);
+        int other_run = run != NULL && prev_run != NULL
+                        && strcmp(run->path, prev_run->path) != 0;
+        if (a == 0 || t - prev > MPI_EXP_GAP_MS || other_run) {
             exp_hint[nexp] = t;           // first (earliest) marker time of the cluster
             nexp++;
         }
         bs[ord[a]].exp = nexp - 1;
         prev = t;
+        prev_run = run;
     }
 
     // Marker-less bursts (rare) attach to the nearest experiment by receive time.
@@ -1421,12 +1484,6 @@ static int load_experiments_from_db(sqlite3 *db, const char *since, long long af
         }
         bs[b].exp = best;   // -1 if no experiment had markers at all
     }
-
-    // The command log names the file each experiment was written to on the
-    // satellite, which the re-download export needs. An absent or unreadable
-    // sent_tcmd table just leaves the name blank.
-    mpicmd_t *cmds = NULL;
-    int ncmds = load_mpi_commands(db, &cmds);
 
     // What the satellite said each of those files is actually long.
     bulk_size_table_t sizes = {0};
@@ -1610,11 +1667,14 @@ static int by_newest_start(const void *a, const void *b)
 }
 
 // A freshly built experiment is the same recording as a cached one when their
-// start times sit closer than the clustering pass ever lets two recordings be.
+// start times sit within MPI_EXP_GAP_MS and the command log does not give them
+// different files, which is what the clustering pass goes by.
 static int is_cached(const experiment_t *e, const experiment_t *cached, int nc)
 {
     for (int k = 0; k < nc; k++)
-        if (fabs(e->t_start_ms - cached[k].t_start_ms) <= MPI_EXP_GAP_MS) return 1;
+        if (fabs(e->t_start_ms - cached[k].t_start_ms) <= MPI_EXP_GAP_MS
+            && (e->sat_path[0] == '\0' || cached[k].sat_path[0] == '\0'
+                || strcmp(e->sat_path, cached[k].sat_path) == 0)) return 1;
     return 0;
 }
 
@@ -2130,9 +2190,8 @@ static void apply_scan(view_t *v, const experiment_t *s)
 // A counter that steps back also starts a new image, even onto a sweep name
 // already seen. The counter starts again from zero when the instrument
 // restarts, and the sweeps after it reach the counters the sweeps before it
-// had; and the 2026-09-17 recording sends a second, different frame for
-// counters it has already used. Either way the frame is not the one already
-// drawn in that column, and must not be drawn over it.
+// had. The frame is not the one already drawn in that column, and must not be
+// drawn over it.
 //
 // Frames that are dropped, or whose column cannot be told, get fr_img < 0.
 static void rebuild_image_list(view_t *v, const experiment_t *s)
@@ -2598,7 +2657,7 @@ static int undo_onboard(view_t *v, const experiment_t *s, float *pix,
 // sat 81 to 89 degrees off ram once in shadow; its frames cover temperatures
 // 2080 to 2840 and predict the other nights, which ran as cold as 660, to only
 // 8 to 92 DN. So the 260 reference takes every frame at 260 in the Earth's
-// shadow, whatever the attitude, from the ten night recordings there are.
+// shadow, whatever the attitude, from the twelve night recordings there are.
 // That brings ram-facing frames in, and the case for it is that none of them
 // shows ions: each night's pattern is off the 1000 reference by the same small
 // ramp and no more (8 to 16 DN broad), where the ions on 2026-11-14 stand 135
@@ -2643,7 +2702,9 @@ static const refsrc_t g_ref_recordings[] = {
     { "2026-11-06 18:01:30", 1000, 0 },   // pitched -90, over through 180 to +90
     // 260: every frame in shadow (see above)
     { "2026-08-09 06:33:10", 260, 1 },
-    { "2026-09-17 07:12:33", 260, 1 },
+    { "2026-09-17 07:11:59", 260, 1 },
+    { "2026-09-17 07:13:03", 260, 1 },
+    { "2026-09-17 07:14:08", 260, 1 },
     { "2026-10-05 10:23:34", 260, 1 },
     { "2026-10-05 11:58:10", 260, 1 },
     { "2026-10-05 13:33:27", 260, 1 },
