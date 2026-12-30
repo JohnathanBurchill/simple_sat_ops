@@ -10,7 +10,7 @@ and talking to a satellite that only answers when you ask politely.*
 Version: 3 (working draft)
 
 Applies to `simple_sat_ops` and friends on `main`, commit
-`2c9dd6e` (2026-12-20). This is a working draft.
+`8f7c8bf` (2026-12-30). This is a working draft.
 
 Prepared by Johnathan K. Burchill and Claude Opus 4.8 at the University
 of Calgary.
@@ -2724,24 +2724,28 @@ the globe falls back to **where the satellite was when the picture was first
 downloaded** - a different place on a different pass. The panel's heading says
 which it is showing: `Ground track at capture` or `Ground track at downlink`.
 
-**Which way it was looking.** When an attitude is on record near the moment -
-from an extended beacon, or from the ADCS's own SD-card log - the globe also
-draws **where the camera was pointed**: a pale green ray from the satellite down
-to the point on the Earth the nadir face was aimed at, a cross on that point,
+**Which way it was looking.** When the attitude is known - from the picture's own
+header, or failing that from an extended beacon or the ADCS's own SD-card log
+near the moment - the globe also draws **where the camera was pointed**: a pale
+green ray from the satellite down to the point on the Earth the nadir face was aimed at, a cross on that point,
 and two short spokes at the dot for the body's X and Y axes, which say how the
 satellite was rolled about that look. The caption under the disc reads it out
 on two lines - *"34 deg off nadir, 22 left"* and *"looking at 51.2 N 112.8 W
 (beacon)"* - and says `looking past the limb` instead, with the ray dashed, when
 the face was aimed above the horizon. The word in brackets says where the
-attitude came from: `beacon` or `ADCS log`, with `interpolated` added when the
-moment fell between two records no more than two minutes apart and the attitude
-was slerped between them. The nadir face is the one the
-ADCS's nadir sensor is on, which is the boom camera itself, so at a level
+attitude came from: `picture header`, `beacon` or `ADCS log`, the last two with
+`interpolated` added when the moment fell between two records no more than two
+minutes apart and the attitude was slerped between them. The header comes first
+because the satellite read it as the shutter went, and when the satellite is
+turning to track a target a beacon half a minute off can be tens of degrees out.
+Only the JPEGs made on board since 2026-11-17 have one, and it is used only when
+every byte of its text arrived and still reads as it was written. The nadir face
+is the one the ADCS's nadir sensor is on, which is the boom camera itself, so at a level
 attitude the ray goes straight down and the picture is of the ground below.
 
-No ray is drawn when there is no attitude to draw, which is the common case: it
-needs an extended beacon or a log record within two minutes of the moment
-**and** the ADCS to have been in an estimation mode that computes an attitude.
+No ray is drawn when there is no attitude to draw: it needs a picture header, or
+an extended beacon or a log record within two minutes of the moment, **and** the
+ADCS to have been in an estimation mode that computes an attitude.
 A beacon is only heard while the satellite is over a ground station, except the
 history beacons blob version 5 and later send back, which fill in the rest of
 the orbit a stretch at a time; a log covers whatever stretch the team asked the
@@ -2776,7 +2780,7 @@ along the way it was facing, to where it meets the ground. Straight down from
 500 km that is a box about 460 x 350 km centred on the cross; tilted off nadir
 it stretches into a keystone, the far edge much longer than the near one, and
 any part of the picture that looked past the limb is left open. `p` again
-turns it off. A picture with no attitude near it gets no outline, and the
+turns it off. A picture with no attitude on record gets no outline, and the
 status line says so - an outline projected from an assumed attitude would be a
 confident box in the wrong place.
 
@@ -2807,8 +2811,8 @@ team's own interactive model at <https://www.calgarytospace.ca/cts-sat-1>,
 rather than imported from the CAD: that way the body axes are exact by
 construction, which is the whole point of drawing it.
 
-**Solid means measured; an outline means assumed.** With an attitude from a
-beacon the model is drawn filled. Without one, the orbit still says where the
+**Solid means measured; an outline means assumed.** With an attitude from any of
+those sources the model is drawn filled. Without one, the orbit still says where the
 satellite is and which way it is going, so the model is drawn in the orbit frame
 - nadir down, ram forward - as a **wireframe**, with the caption `no attitude on
 record here -- shown nadir-pointing, ram forward`. The two can never be mistaken
@@ -3160,10 +3164,13 @@ writes into each science file: a `{"mpi_start":...,"timestamp_ms":N}` header at
 the start of the recording and a `{"uptime_ms":...,"timestamp_ms":N}` footer
 after every 20 KB buffer it flushes. Those markers survive into the `bulk_file`
 packets. The viewer clusters download bursts into experiments by the embedded
-`timestamp_ms` (all markers of one recording fall within its <=15-minute run,
-while separate experiments are days apart), then reassembles every contributing
-burst by absolute file offset - which also deletes duplicates, since a byte
-range re-downloaded on a later pass just overwrites the same offsets. Markers are
+`timestamp_ms` (all markers of one recording fall within its <=15-minute run),
+then reassembles every contributing burst by absolute file offset - which also
+deletes duplicates, since a byte range re-downloaded on a later pass just
+overwrites the same offsets. Recordings made within an hour of each other are
+told apart by the command log: each marker belongs to the last
+`mpi_enable_active_mode` to have run before it. The three runs of 2026-09-17,
+65 s apart, are the case so far; they used to be pieced together as one. Markers are
 downlinked bytes like any other, so a bit-flipped timestamp is rejected (it must
 fall in a sane range and cannot post-date the newest packet), and the true start
 is voted from the many clean markers rather than trusted from one.
@@ -3171,8 +3178,10 @@ is voted from the many clean markers rather than trusted from one.
 Each frame's **capture time** (not its download time) is read off an
 offset-to-time curve built from the markers: a footer's `timestamp_ms` is when
 that 20 KB block finished filling on the satellite, so a frame's time is
-interpolated by its byte position between the surrounding footers. An image's
-time is the time of its first frame, shown in green above the picture.
+interpolated by its byte position between the surrounding footers. A footer whose
+timestamp was lost but whose `uptime_ms` arrived gets its time back from that,
+since the two differ by the same amount throughout a recording. An image's time is
+the time of its first frame, shown in green above the picture.
 
 The 20 KB flush is not frame-aligned, so once per ~20 KB (roughly one frame in
 134) a footer is written into the middle of a frame. The firmware still writes
@@ -3383,8 +3392,8 @@ exposure. What differs is 16-29 DN pixel to pixel and an 8-16 DN ramp across the
 strip, the same in every recording, and worth taking out. Only one recording at
 260 meets the rule above (2026-10-22, flown with roll 90), and on its own it
 predicts the colder nights badly (8-92 DN). So **the 260 background takes every
-frame at 260 in the Earth's shadow, whatever the attitude**, from the ten night
-recordings: 19834 frames, temperatures 370-2850. That lets ram-facing frames in;
+frame at 260 in the Earth's shadow, whatever the attitude**, from the twelve night
+recordings: 21047 frames, temperatures 370-2850. That lets ram-facing frames in;
 the case for it is that none of those nights shows ions - each sits off the 1000
 pattern by the same small ramp and no more, where the ions of 2026-11-14 stand
 135 DN above it - and that, fitted without one night, it predicts that night to
@@ -3771,10 +3780,10 @@ firmware's 1,000,000-byte per-command limit is split. The commands carry no
 pass plan needs it.
 
 The name of the file on the satellite comes from the `sent_tcmd` command log:
-the `mpi_enable_active_mode(...)` sent when the recording started, falling back
-to whatever download command was flown while the experiment's packets were
-coming down. The firmware writes a recording to exactly the path it is given,
-so the name may sit under `mpi_data/` or at the top of the file system, as the
+the `mpi_enable_active_mode(...)` that ran when the recording started (by its
+`@tsexec`, not when it was uploaded), falling back to whatever download command
+ran while the experiment's packets were coming down. The firmware writes a
+recording to exactly the path it is given, so the name may sit under `mpi_data/` or at the top of the file system, as the
 2026-10 recordings (`2026-10-05_102334Z.mpi`) do. When neither is in the log the commands still carry
 the right offsets but the path is written as `<file_path>` for you to fill in,
 and the viewer says so. The aux panel shows the resolved name as `satellite
