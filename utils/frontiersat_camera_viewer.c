@@ -102,10 +102,10 @@
     no camera_capture command is on record the capture time is not known, and
     the globe falls back to where the satellite was when the picture was first
     downloaded -- a different place entirely, which the panel's heading says.
-    When an extended beacon or ADCS log record near the moment carries an
-    attitude, p outlines on the globe the patch of ground the picture
-    covered: the camera's field of view projected from the satellite along
-    the way it was facing.
+    When the picture's own header, or else an extended beacon or ADCS log
+    record near the moment, carries an attitude, p outlines on the globe the
+    patch of ground the picture covered: the camera's field of view projected
+    from the satellite along the way it was facing.
 
     The list runs newest picture first. f tags the picture on show as a
     favourite (a gold star in the list and after the title), and shift-F
@@ -1070,6 +1070,28 @@ static void free_captures(capture_t *caps, int n)
 static double capture_moment(const capture_t *c)
 {
     return c->t_capture_ms > 0 ? c->t_capture_ms : c->t_first_ms;
+}
+
+// The attitude in the picture's own header, which the capture blob has written
+// into the JPEGs made on board since 2026-11-17. The satellite read it as the
+// shutter went, so while it was turning it beats a beacon some seconds off.
+// Returns 1 when there is one to use: the ADCS computes the angles only in
+// estimation modes 3 to 6 (as beacon_ext_attitude_is_valid has it), and it is
+// of no use to a globe showing the downlink because the capture time is unknown.
+static int header_attitude(const capture_t *c, globe_attitude_t *att)
+{
+    int mode;
+    double rpy[3];
+    if (!c->onboard_jpeg || c->t_capture_ms <= 0
+        || !cam_jpeg_onboard_attitude(c->buf, c->size, c->present, &mode, rpy)
+        || mode < 3 || mode > 6) return 0;
+    memset(att, 0, sizeof *att);
+    att->have = 1;
+    att->roll_deg = rpy[0];
+    att->pitch_deg = rpy[1];
+    att->yaw_deg = rpy[2];
+    att->from_picture = 1;
+    return 1;
 }
 
 static int by_newest_first(const void *a, const void *b)
@@ -2145,8 +2167,9 @@ int main(int argc, char **argv)
         fprintf(stderr, "frontiersat_camera_viewer: no FrontierSat TLEs in the "
                         "DB; the globe will show no ground track\n");
     // The attitudes the extended beacons and the ADCS's SD-card logs
-    // carry, for drawing which way the camera was facing. With neither
-    // near the moment, the globe shows the ground track on its own.
+    // carry, for drawing which way the camera was facing when the picture's
+    // own header does not say. With neither near the moment, the globe shows
+    // the ground track on its own.
     beacon_attitude_load(db_path, CAM_ATTITUDE_CACHE_NAME, rebuild);
 
 #ifdef __APPLE__
@@ -2508,14 +2531,17 @@ int main(int argc, char **argv)
         if (strcmp(globe.track_key, track_key) != 0) {
             globe_set_track(&globe, track_key,
                             dot_ms - CAM_TRACK_HALF_MS, dot_ms + CAM_TRACK_HALF_MS);
-            // Which way it was facing when the shutter went: slerped
-            // between the extended beacons or log records either side of
-            // it when they are close enough, else the nearest one. Most pictures have none -- the blob has to have
-            // been running, or a log covering the moment been downloaded,
-            // and the ADCS has to have been estimating -- and then the
-            // globe draws the track without a pointing direction.
+            // Which way it was facing when the shutter went: what the
+            // picture's own header says, else slerped between the extended
+            // beacons or log records either side of the moment when they are
+            // close enough, else the nearest one. Many pictures have none --
+            // the ADCS has to have been estimating, and before the blob
+            // wrote headers a beacon been heard or a log covering the moment
+            // been downloaded -- and then the globe draws the track without
+            // a pointing direction.
             globe_attitude_t att = {0};
-            beacon_attitude_at(dot_ms, BEACON_ATTITUDE_MAX_AGE_S, &att);
+            if (!header_attitude(c, &att))
+                beacon_attitude_at(dot_ms, BEACON_ATTITUDE_MAX_AGE_S, &att);
             globe_set_attitude(&globe, &att);
         }
 

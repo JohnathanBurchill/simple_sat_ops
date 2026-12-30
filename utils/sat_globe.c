@@ -953,6 +953,7 @@ static void draw_satellite(const globe_t *g, const globe_proj_t *pr,
              f.off_nadir_deg, fabs(f.cross_track_deg),
              f.cross_track_deg >= 0.0 ? "left" : "right",
              age, where,
+             g->att.from_picture ? "picture header" :
              g->att.from_log ? (g->att.interp ? "ADCS log, interpolated" : "ADCS log")
                              : (g->att.interp ? "beacons, interpolated" : "beacon"),
              footprint ? "\nheavy edge: picture top" : "");

@@ -98,6 +98,21 @@ uint8_t *cam_jpeg_decode(const uint8_t *file, long len, uint8_t fill,
 long cam_jpeg_repair_onboard(uint8_t *jpg, long len, const uint8_t *present,
                              uint8_t *settled);
 
+// The attitude the capture blob wrote into an on-board JPEG's EXIF segment:
+// the ADCS's own estimate at the moment of capture, read by the satellite
+// itself, as roll, pitch and yaw in degrees in rpy_deg[0..2], and the
+// estimation mode it was made in. The segment holds one line of JSON,
+//
+//   {"blob":"camera_capture_v3",...,"adcs":{"ok":true,"ctrl_mode":7,
+//    "est_mode":6,"rpy_deg":[-0.28,-4.48,0.09],...}}
+//
+// and it has no checksum of its own, so it is believed only when every byte of
+// it arrived (`present`) and it still reads as JSON from end to end. Returns 1
+// when it gives an attitude, else 0 with the outputs left alone. Whether the
+// mode is one that computes the angles is the caller's to judge.
+int cam_jpeg_onboard_attitude(const uint8_t *jpg, long len, const uint8_t *present,
+                              int *est_mode, double rpy_deg[3]);
+
 // Histogram-equalize a decoded picture's brightness in place, leaving its
 // colours alone. `rgb` holds `npix` pixels of 8-bit red, green, blue.
 // Brightness is the luma the JPEG itself codes (0.299 R + 0.587 G + 0.114 B,
